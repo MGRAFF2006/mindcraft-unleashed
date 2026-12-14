@@ -1,8 +1,9 @@
 <div align="center">
 
 <a href="https://mindcraft-ce.com/blog/mindcraft-unleashed">
-  <img src="https://mindcraft-ce.com/design/models/mindcraft-unleashed.png" alt="Mindcraft Unleashed — AI players inside the real Minecraft client" width="100%" />
+  <img src="https://github.com/user-attachments/assets/dcc1bd89-4f00-48b7-b107-11b0e674b712" alt="Mindcraft Unleashed — AI players inside the real Minecraft client" width="100%" />
 </a>
+
 
 <h1>Mindcraft Unleashed</h1>
 
