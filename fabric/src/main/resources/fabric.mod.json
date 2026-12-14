@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "id": "mindcraft-unleashed",
+  "version": "${version}",
+  "name": "Mindcraft Unleashed",
+  "description": "AI agents for Minecraft",
+  "authors": ["MrElmida","Sweaterdog","riqvip","uukelele"],
+  "contact": {
+    "homepage": "https://github.com/mindcraft-ce/mindcraft-unleashed",
+    "sources": "https://github.com/mindcraft-ce/mindcraft-unleashed",
+    "issues": "https://github.com/mindcraft-ce/mindcraft-unleashed/issues"
+  },
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "org.mindcraftce.mindcraftUnleashed.fabric.MindcraftFabric"
+    ]
+  },
+  "mixins": ["mindcraft-unleashed.mixins.json"],
+  "depends": {
+    "fabricloader": ">=${loader_version}",
+    "fabric-language-kotlin": ">=${kotlin_loader_version}",
+    "fabric-api": "*",
+    "minecraft": ">=${mc_min} <=${mc_max}"
+  },
+  "suggests": {
+    "baritone": "*",
+    "mindcraft-unleashed-scripting": "*"
+  }
+}

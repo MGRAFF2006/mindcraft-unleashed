@@ -1,0 +1,27 @@
+id: trade-villager
+title: Buy bread from a farmer villager with carried emeralds (specialist trade tool)
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 0.5 -60 0.5 -90 0
+  - give {bot} minecraft:emerald 3
+  # NoAI keeps it in place, trading still works
+  - summon minecraft:villager 4.5 -60 0.5 {NoAI:1b,PersistenceRequired:1b,Tags:["bench"],VillagerData:{profession:"minecraft:farmer",level:2,type:"minecraft:plains"},Offers:{Recipes:[{buy:{id:"minecraft:emerald",count:1},sell:{id:"minecraft:bread",count:6},maxUses:10}]}}
+  - rcon: "execute if entity @e[type=minecraft:villager,tag=bench]"
+    expect: { passed: true }
+task:
+  chat: { sender: Tester, message: "The farmer villager next to you sells bread for emeralds. Trade with it and buy some bread." }
+timeout: 5m
+success:
+  - rcon: "clear {bot} minecraft:bread 0"
+    expect: { countAtLeast: 6 }
+failure:
+  - event: death
+budget: { usd: 0.15 }

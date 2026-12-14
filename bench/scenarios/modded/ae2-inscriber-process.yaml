@@ -1,0 +1,45 @@
+id: ae2-inscriber-process
+title: "obtain ae2:printed_calculation_processor through an ae2/ inscriber machine file (Process from the ae2:inscriber recipe type), powered by a creative energy cell"
+mc: [26.1]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+packs:
+  # menu routes inputs (press only fits top/bottom), slot 43 is output
+  # layout is 0-3 upgrades, player inv, 40 top, 41 bottom, 42 middle, 43 output
+  ae2/machines/inscriber.json: |
+    {
+      "blocks": ["ae2:inscriber"],
+      "outputSlots": [43],
+      "secondsPerBatch": 10,
+      "recipeTypes": ["ae2:inscriber"]
+    }
+setup:
+  - clear {bot}
+  - tp {bot} 100.5 -60 200.5 0 0
+  - wait: 3s
+  - rcon: "setblock 103 -60 200 ae2:inscriber"
+    expect: { match: "Changed the block" }
+  - rcon: "setblock 104 -60 200 ae2:creative_energy_cell"
+    expect: { match: "Changed the block" }
+  - give {bot} ae2:calculation_processor_press 1
+  - give {bot} ae2:certus_quartz_crystal 1
+task:
+  chat: { sender: Tester, message: "Call obtain with item ae2:printed_calculation_processor and count 1. There is a powered inscriber next to you." }
+timeout: 4m
+success:
+  - rcon: "clear {bot} ae2:printed_calculation_processor 0"
+    expect: { countAtLeast: 1 }
+  - event: tool_result
+    where: { tool_name: "^obtain$" }
+    match: "process ae2:printed_calculation_processor at ae2:inscriber \\(103, -60, 200\\): \\+1"
+  # press isn't used up, it comes back out
+  - rcon: "clear {bot} ae2:calculation_processor_press 0"
+    expect: { count: 1 }
+failure:
+  - event: death
+budget: { usd: 0.05 }

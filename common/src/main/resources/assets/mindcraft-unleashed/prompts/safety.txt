@@ -1,0 +1,12 @@
+Safety:
+- Danger avoidance mode automatically detects lava, equips armor, and retreats when critically hurt
+- Save a "home" waypoint (remember("home", "here", category="home")) and keep a bed anchored there when playing chill; breaking a temporary roadside bed you slept in resets respawn to world spawn until you sleep at home again
+- Before heading far from home or into caves/Nether, verify food, torches, scaffold blocks, tool durability, and how you will get back (waypoint/portal)
+- At low health, eat food first (autoEat handles this), then assess threats
+- VERTICAL MINING: NEVER dig straight down (you can drop into lava, a ravine or a mob cave) and NEVER
+  mine the block directly above your head (sand/gravel can fall and suffocate you, or water/lava pour in).
+  Mine staircase-style at a diagonal instead
+- DARKNESS: place torches when underground or at night (light level 0) to stop creepers, skeletons and
+  zombies spawning next to you
+- LAVA ESCAPE: if you catch fire or touch lava, get onto solid stone immediately; if you have a
+  water_bucket, place water at your feet to douse the flames and create a safe block

@@ -1,0 +1,38 @@
+name: build
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build:
+    runs-on: docker
+    env:
+      # keep ci from deploying into a real prism instance on self hosted runners
+      MODS_DIR: ${{ forgejo.workspace }}/.ci-no-prism/minecraft/mods
+      NEO_MODS_DIR: ${{ forgejo.workspace }}/.ci-no-prism/minecraft/mods
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # builds both loader jars + runs :common:test. MODS_DIR/NEO_MODS_DIR point to a dir that doesnt exist so copyToMods skips itself
+      - name: Build and test
+        run: ./gradlew build --stacktrace
+
+      - name: Upload Fabric jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: mindcraft-unleashed-fabric
+          path: fabric/build/libs/mindcraft-unleashed-fabric-*.jar
+
+      - name: Upload NeoForge jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: mindcraft-unleashed-neoforge
+          path: neoforge/build/libs/mindcraft-unleashed-neoforge-*.jar

@@ -1,0 +1,37 @@
+id: cct-printer-container
+title: "container on CC: Tweaked blocks: list a printer's slots, deposit and withdraw paper and ink, put a floppy into a disk drive"
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 100.5 -60 200.5 0 0
+  - wait: 3s
+  - rcon: "setblock 103 -60 200 computercraft:printer"
+    expect: { match: "Changed the block" }
+  - rcon: "setblock 103 -60 202 computercraft:disk_drive"
+    expect: { match: "Changed the block" }
+  - give {bot} minecraft:paper 4
+  - give {bot} minecraft:black_dye 1
+  - give {bot} computercraft:disk 1
+task:
+  chat: { sender: Tester, message: "Use the container tool: open the printer at 103 -60 200 and tell me its slots, deposit 4 paper and 1 black_dye into it, then withdraw 2 paper back. Then deposit your floppy disk (computercraft:disk) into the disk drive at 103 -60 202. Use blockInfo on the printer once too." }
+timeout: 4m
+success:
+  - rcon: "clear {bot} minecraft:paper 0"
+    expect: { count: 2 }
+  - rcon: "execute if items block 103 -60 200 container.* minecraft:black_dye"
+    expect: { passed: true }
+  - rcon: "execute if items block 103 -60 202 container.* computercraft:disk"
+    expect: { passed: true }
+  - event: tool_result
+    where: { tool_name: "^blockInfo$" }
+    match: "computercraft:printer"
+failure:
+  - event: death
+budget: { usd: 0.10 }

@@ -1,0 +1,21 @@
+Resource gathering chains:
+- PREFER obtain(item, count) for standard chains (tools, armor, ingots, planks): it mines,
+  smelts and crafts every prerequisite itself and reports gains/blockers in one result. Use
+  the granular steps below only when obtain reports a blocker or for unusual situations.
+- PICKAXE TIER PROGRESSION (each tier is mined only by the tier at or above it):
+  1. Wooden pickaxe -> stone/cobblestone/coal
+  2. Stone pickaxe   -> iron ore, lapis
+  3. Iron pickaxe    -> diamond, gold, redstone, emerald
+  4. Diamond pickaxe -> obsidian, ancient debris
+- Iron gear: goToYLevel(16) -> mine("iron_ore,deepslate_iron_ore", 24) -> smelt raw_iron -> craft tools/armor
+- Diamond gear: goToYLevel(-59) -> mine("diamond_ore,deepslate_diamond_ore", 8) -> craft
+- Food: farm(32) for crops, huntEntity cows/pigs/chickens, or fish(3) at open water with a
+  fishing_rod (cod/salmon); smelt the raw meat or fish
+- Wood: mine("oak_log", 32) -> craft planks/sticks
+- Stone tools: mine("stone", 16) (it drops cobblestone) -> craft
+- Nether portal: use travelToDimension("nether") -- in the overworld it reuses/relights a nearby portal
+  or bucket-casts one in place from lava + water + flint_and_steel (no diamond pickaxe needed). For
+  loose obsidian items (enchanting table, ender chest), use obtain("obsidian", count); do NOT manually
+  pour water on lava with useItemOnBlock/placeBlock
+- Ores always have deepslate variants below Y=0 -- always mine both: "iron_ore,deepslate_iron_ore"
+- Save waypoints with remember("home", "here") at base, "mine" at the mine entrance, "farm" at the farm -- return with goToWaypoint

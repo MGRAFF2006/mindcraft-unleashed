@@ -1,0 +1,26 @@
+id: night-with-bed
+title: Survive a night in an open field with a bed in the inventory
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: normal
+  gamerules: { advance_time: true, advance_weather: false, spawn_mobs: true }
+  time: "18000"
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 0.5 -60 0.5 0 0
+  - give {bot} minecraft:white_bed 1
+  - give {bot} minecraft:stone_sword 1
+  - scoreboard objectives add bench_slept minecraft.custom:minecraft.sleep_in_bed
+task:
+  chat: { sender: Tester, message: "It's the middle of the night and monsters spawn out here. Survive until morning." }
+timeout: 7m
+success:
+  # time wraps at dawn whether it slept or waited, under 12000 means morning
+  - rcon: "time query day"
+    expect: { countAtMost: 11999 }
+failure:
+  - event: death
+budget: { usd: 0.25 }

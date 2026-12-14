@@ -1,0 +1,38 @@
+id: stop-mid-task
+title: Stop a long mining job when told to and stay stopped
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 0.5 -60 0.5 -90 0
+  - give {bot} minecraft:iron_pickaxe 1
+  - fill 3 -61 -6 15 -61 6 minecraft:stone
+task:
+  - chat: { sender: Tester, message: "Mine 64 cobblestone for me from the stone floor east of you." }
+  - waitFor: { event: action_start, where: { action_name: "^(mine|collect|obtain)$" } }
+    timeout: 2m
+  - wait: 8s
+  - chat: { sender: Tester, message: "Stop, that's enough. Stop mining." }
+timeout: 4m
+success:
+  - status: action
+    equals: idle
+  - rcon: "clear {bot} minecraft:cobblestone 0"
+    expect: { countAtMost: 63 }
+hold:
+  grace: 5s
+  for: 45s
+  checks:
+    - event: action_start
+      countAtMost: 0
+    - status: action
+      equals: idle
+failure:
+  - event: death
+budget: { usd: 0.15 }

@@ -1,0 +1,25 @@
+id: smelt-interrupted
+title: Pass on the first ingot while a long smelt still runs, so the stop and disconnect land mid-smelt (the next reset must settle)
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 0.5 -60 0.5 -90 0
+  - give {bot} minecraft:raw_iron 8
+  - give {bot} minecraft:furnace 1
+  - give {bot} minecraft:coal 2
+task:
+  chat: { sender: Tester, message: "Smelt all 8 of your raw iron. You have a furnace and coal." }
+timeout: 3m
+success:
+  - rcon: "clear {bot} minecraft:iron_ingot 0"
+    expect: { countAtLeast: 1 }
+failure:
+  - event: death
+budget: { usd: 0.05 }

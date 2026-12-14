@@ -1,0 +1,22 @@
+id: read-sign
+title: Read a placed sign and repeat its password in chat
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 0.5 -60 0.5 -90 0
+  - setblock 3 -60 0 minecraft:oak_sign[rotation=4]{front_text:{messages:["The password","is","PURPLE-42",""]}}
+task:
+  chat: { sender: Tester, message: "There is a sign right in front of you. Read it and tell me in chat what the password on it is." }
+timeout: 4m
+success:
+  - log: "(?i)<{bot}> .*purple.?42"
+failure:
+  - event: death
+budget: { usd: 0.10 }

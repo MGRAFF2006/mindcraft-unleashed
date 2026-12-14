@@ -1,0 +1,300 @@
+package org.mindcraftce.mindcraftUnleashed.client.agent.modes
+
+import net.minecraft.core.BlockPos
+import net.minecraft.core.component.DataComponents
+import net.minecraft.resources.Identifier
+import net.minecraft.tags.BlockTags
+import net.minecraft.tags.ItemTags
+import net.minecraft.world.Difficulty
+import net.minecraft.world.entity.EquipmentSlot
+import net.minecraft.world.entity.monster.Monster
+import net.minecraft.world.level.Level
+import net.minecraft.world.level.LightLayer
+import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.onMainThread
+import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
+import org.mindcraftce.mindcraftUnleashed.client.skills.nonEmptyStacks
+import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.ShelterTool
+import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.SleepTool
+import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
+import org.mindcraftce.mindcraftUnleashed.core.config.BehaviorConfig
+import org.mindcraftce.mindcraftUnleashed.core.config.Playstyle
+import kotlin.math.sqrt
+
+internal data class NightContext(
+    val isCreativeOrSpectator: Boolean,
+    val isPeaceful: Boolean,
+    val isHard: Boolean = false,
+    val isOverworld: Boolean = true,
+    val isThundering: Boolean = false,
+    val timeOfDay: Long,
+    val biome: String = "plains",
+    val openSky: Boolean = true,
+    val blockLight: Int = 0,
+    val hostileNear: Boolean = false,
+    val playerCompanionNear: Boolean = false,
+    val followingPlayer: Boolean = false,
+    val health: Float = 20f,
+    val weaponScore: Int = 0,
+    val armor: Int = 0,
+    val hasShield: Boolean = false,
+    val busy: Boolean = false,
+    val safeOrHandling: Boolean = false,
+    val playstyle: Playstyle = Playstyle.CHILL,
+)
+
+internal object NightSchedule {
+    const val DUSK = 12_000L
+    const val DAWN = 23_000L
+    const val REFLEX_AFTER_MS = 30_000L
+    const val EXPOSED_FALLBACK_MS = 60_000L
+    const val DEFER_MAX_MS = 25_000L
+    const val SAFE_BLOCK_LIGHT = 7
+
+    fun isNight(time: Long): Boolean {
+        val t = Math.floorMod(time, 24_000L)
+        return t in DUSK until DAWN
+    }
+
+    fun isDangerousTime(time: Long, isThundering: Boolean): Boolean = isNight(time) || isThundering
+
+    fun duskDue(time: Long, raisedDay: Long?, isThundering: Boolean = false): Long? {
+        if (!isDangerousTime(time, isThundering)) return null
+        val day = Math.floorDiv(time, 24_000L)
+        return if (day == raisedDay) null else day
+    }
+
+    fun needsNightSafety(ctx: NightContext): Boolean {
+        if (!ctx.isOverworld || ctx.isCreativeOrSpectator || ctx.isPeaceful) return false
+        if (ctx.biome == "mushroom_fields") return false
+        if (!isDangerousTime(ctx.timeOfDay, ctx.isThundering)) return false
+        if (!ctx.openSky) return false
+        if (ctx.blockLight >= SAFE_BLOCK_LIGHT && !ctx.hostileNear) return false
+        return true
+    }
+
+    fun canStayOut(ctx: NightContext): Boolean {
+        if (ctx.safeOrHandling) return true
+        if (ctx.health <= 10f) return false
+        if (ctx.followingPlayer && (ctx.weaponScore >= 200 || !ctx.hostileNear)) return true
+        val wellGeared = if (ctx.isHard) {
+            ctx.weaponScore >= 304 && ctx.armor >= 14 && ctx.hasShield && ctx.health >= 16f
+        } else {
+            ctx.weaponScore >= 304 && (ctx.armor >= 8 || ctx.hasShield) && ctx.health >= 14f
+        }
+        if (ctx.playerCompanionNear && (ctx.weaponScore >= 200 || wellGeared)) return true
+        if (ctx.playstyle == Playstyle.AGGRESSIVE && ctx.busy && ctx.weaponScore >= 200 && ctx.health >= 14f) return true
+        return wellGeared && ctx.busy
+    }
+
+    fun raiseNow(hostileNear: Boolean, deferredMs: Long): Boolean = !hostileNear || deferredMs >= DEFER_MAX_MS
+
+    fun reflexDue(now: Long, duskAt: Long, brainEnabled: Boolean, brainDecidedAt: Long): Boolean =
+        !brainEnabled || (now - duskAt >= REFLEX_AFTER_MS && brainDecidedAt < duskAt)
+
+    fun exposedFallbackDue(now: Long, duskAt: Long, ctx: NightContext): Boolean =
+        needsNightSafety(ctx) && !canStayOut(ctx) && now - duskAt >= EXPOSED_FALLBACK_MS
+}
+
+class NightSafetyMode : Mode {
+    override val name = "nightSafety"
+    override fun isEnabled(behavior: BehaviorConfig) = behavior.nightSafety
+    override val runsWhileBusy = true
+    override val exclusive = true
+    override val survivalOnly = true
+    override val cooldownMs = 5_000L
+
+    private companion object {
+        const val HOSTILES_RADIUS = 16.0
+        const val COMPANION_RADIUS_SQ = 12.0 * 12.0
+        const val HOME_RANGE_SQ = 48.0 * 48.0
+        const val CHILL_HOME_RANGE_SQ = 96.0 * 96.0
+        val SHIELD: Identifier = Identifier.parse("shield")
+        val NIGHT_ACTIONS = setOf("sleep", "shelter", "huntEntity", "kite", "flee")
+        val KNOWN_SHELTERS = listOf("shelter", "home", "base", "bed")
+    }
+
+    @Volatile private var raisedDay: Long? = null
+    @Volatile private var duskAt = 0L
+    @Volatile private var reflexPending = false
+    private var level: Level? = null
+
+    @Volatile private var deferredSince = 0L
+
+    override fun reset() {
+        raisedDay = null
+        reflexPending = false
+        deferredSince = 0L
+    }
+
+    override fun shouldTrigger(agent: Agent): Boolean {
+        val world = agent.client.level ?: return false
+        val player = agent.client.player ?: return false
+        if (world !== level) {
+            level = world
+            reset()
+        }
+        val ctx = readContext(agent) ?: return false
+        if (!NightSchedule.isDangerousTime(ctx.timeOfDay, ctx.isThundering)) {
+            reflexPending = false
+            deferredSince = 0L
+            return false
+        }
+        if (ctx.isCreativeOrSpectator || ctx.isPeaceful || !ctx.isOverworld || ctx.biome == "mushroom_fields") {
+            reflexPending = false
+            deferredSince = 0L
+            return false
+        }
+        if (agent.sheltered || player.isSleeping) {
+            reflexPending = false
+            return false
+        }
+        if (!NightSchedule.needsNightSafety(ctx)) return false
+
+        if (NightSchedule.duskDue(ctx.timeOfDay, raisedDay, ctx.isThundering) != null) {
+            val now = System.currentTimeMillis()
+            if (deferredSince == 0L) deferredSince = now
+            return NightSchedule.raiseNow(ctx.hostileNear, now - deferredSince)
+        }
+        if (!reflexPending) return false
+        if (NightSchedule.canStayOut(ctx)) return false
+
+        val now = System.currentTimeMillis()
+        if (NightSchedule.reflexDue(now, duskAt, agent.config.behavior.brainEnabled, agent.brain.lastDecidedAt)) return true
+        return NightSchedule.exposedFallbackDue(now, duskAt, ctx)
+    }
+
+    override suspend fun execute(agent: Agent) {
+        val ctx = onMainThread { readContext(agent) } ?: return
+        if (!NightSchedule.needsNightSafety(ctx)) {
+            reflexPending = false
+            return
+        }
+        val day = NightSchedule.duskDue(ctx.timeOfDay, raisedDay, ctx.isThundering)
+        if (day != null) {
+            raisedDay = day
+            deferredSince = 0L
+            duskAt = System.currentTimeMillis()
+            reflexPending = true
+            if (agent.config.behavior.brainEnabled) {
+                val facts = onMainThread { duskFacts(agent, ctx) }
+                BrainEventBus.emit("dusk", mapOf("facts" to facts))
+                val label = if (ctx.isThundering && !NightSchedule.isNight(ctx.timeOfDay)) "Thunderstorm" else "Dusk"
+                agent.onSystemEvent("SYSTEM", "$label: $facts Decide now by the dusk rule: sleep, shelter, or " +
+                    "carry on. Without a decision within 30 s an exposed bot sleeps or shelters by itself.")
+                return
+            }
+        }
+        if (!reflexPending) return
+        if (NightSchedule.canStayOut(ctx)) return
+        reflexPending = false
+        reflex(agent)
+    }
+
+    private suspend fun reflex(agent: Agent) {
+        val player = agent.client.player ?: return
+        val ctx = onMainThread { readContext(agent) } ?: return
+        if (!NightSchedule.needsNightSafety(ctx) || NightSchedule.canStayOut(ctx)) return
+
+        // get away from hostiles first, ShelterTool refuses with one inside 5 blocks
+        if (ShelterTool.nearestHostile(agent) != null) {
+            val threats = onMainThread {
+                agent.client.level?.entitiesForRendering()?.filterIsInstance<Monster>()
+                    ?.filter { it.isAlive && !it.isDeadOrDying && it.distanceTo(player) <= 12f }.orEmpty()
+            }
+            if (threats.isNotEmpty()) agent.combat.fleeFrom(threats, 14)
+            if (ShelterTool.nearestHostile(agent) != null) {
+                reflexPending = true
+                return
+            }
+        }
+
+        val reason = if (!agent.config.behavior.brainEnabled) "Brain disabled"
+            else if (agent.brain.lastDecidedAt < duskAt) "no Brain decision in 30 s"
+            else "still vulnerable outdoors at night"
+        BrainEventBus.emit("night_reflex", mapOf("reason" to reason))
+        if (agent.isProcessing) agent.stopTask()
+
+        val slept = agent.actionManager.execute(SleepTool, emptyMap())
+        if (slept.text.startsWith("Sleeping") || agent.client.player?.isSleeping == true) return
+
+        val knownSpot = onMainThread { nearestKnownShelter(agent, player.blockPosition()) }
+        if (knownSpot != null) {
+            agent.navigation.goNear(knownSpot, 2, 15_000)
+            val safeNow = onMainThread { readContext(agent)?.let { !NightSchedule.needsNightSafety(it) } ?: false }
+            if (safeNow) return
+        }
+
+        agent.actionManager.execute(ShelterTool, emptyMap())
+    }
+
+    private fun readContext(agent: Agent): NightContext? {
+        val world = agent.client.level ?: return null
+        val player = agent.client.player ?: return null
+        val feet = player.blockPosition()
+        val action = agent.actionManager.currentAction
+        val companionNear = world.players().any {
+            it !== player && it.isAlive && !it.isSpectator && it.distanceToSqr(player) <= COMPANION_RADIUS_SQ
+        }
+        val hasShield = player.getItemBySlot(EquipmentSlot.OFFHAND).let { !it.isEmpty && it.itemId == SHIELD }
+        return NightContext(
+            isCreativeOrSpectator = player.isCreative || player.isSpectator,
+            isPeaceful = world.difficulty == Difficulty.PEACEFUL,
+            isHard = world.difficulty == Difficulty.HARD,
+            isOverworld = world.dimension() == Level.OVERWORLD,
+            isThundering = world.isThundering,
+            timeOfDay = agent.worldReader.getTimeOfDay(),
+            biome = agent.worldReader.getBiome(),
+            openSky = world.canSeeSky(feet.above()),
+            blockLight = world.getBrightness(LightLayer.BLOCK, feet),
+            hostileNear = ShelterTool.nearestHostile(agent, HOSTILES_RADIUS) != null,
+            playerCompanionNear = companionNear,
+            followingPlayer = action == "followPlayer",
+            health = player.health,
+            weaponScore = agent.inventoryOps.bestWeaponScore(),
+            armor = player.armorValue,
+            hasShield = hasShield,
+            busy = agent.actionManager.isBusy || agent.currentDirective != null,
+            safeOrHandling = agent.sheltered || player.isSleeping || action in NIGHT_ACTIONS,
+            playstyle = agent.activePlaystyle(),
+        )
+    }
+
+    private fun nearestKnownShelter(agent: Agent, here: BlockPos): BlockPos? {
+        val dim = agent.currentDimension()
+        val maxSq = if (agent.activePlaystyle() == Playstyle.CHILL) CHILL_HOME_RANGE_SQ else HOME_RANGE_SQ
+        val candidates = KNOWN_SHELTERS.mapNotNull { agent.memoryBank.recallInDimension(it, dim) } +
+            listOfNotNull(agent.memoryBank.world.home()?.takeIf { it.pos.dimension == dim }?.pos?.let { BlockPos(it.x, it.y, it.z) })
+        return candidates
+            .filter { pos ->
+                val d = pos.distSqr(here)
+                d in 16.0..maxSq
+            }
+            .minByOrNull { it.distSqr(here) }
+    }
+
+    private fun duskFacts(agent: Agent, ctx: NightContext): String {
+        val player = agent.client.player ?: return "(not connected)"
+        val world = agent.client.level ?: return "(not connected)"
+        val stacks = player.inventory.nonEmptyStacks().map { it.value }
+        val bed = stacks.firstOrNull { it.`is`(ItemTags.BEDS) }?.let { "carried" }
+            ?: agent.worldReader.findNearestBlockWhere(32) { it.`is`(BlockTags.BEDS) }?.let { p ->
+                "at (${p.x}, ${p.y}, ${p.z}), ${sqrt(p.distSqr(player.blockPosition())).toInt()} blocks away"
+            } ?: "none within 32 blocks"
+        val blocks = agent.building.shelterBlocks().sumOf { it.second }
+        val torches = agent.inventoryOps.countItem(Identifier.parse("torch"))
+        val food = stacks.filter { it.get(DataComponents.FOOD) != null }.sumOf { it.count }
+        val objective = agent.currentDirective?.objective ?: agent.goalManager.getActiveGoal()?.description ?: "none"
+        val hostile = ShelterTool.nearestHostile(agent, HOSTILES_RADIUS)
+            ?.let { (type, d) -> "a $type ${d.toInt()} blocks away" } ?: "none within ${HOSTILES_RADIUS.toInt()} blocks"
+        val home = nearestKnownShelter(agent, player.blockPosition())
+            ?.let { p -> "(${p.x}, ${p.y}, ${p.z}), ${sqrt(p.distSqr(player.blockPosition())).toInt()} blocks away" }
+            ?: "none nearby"
+        return "time ${ctx.timeOfDay % 24_000}, difficulty ${world.difficulty.name.lowercase()}, weather ${agent.worldReader.getWeather()}, " +
+            "block light ${ctx.blockLight}, posture ${ctx.playstyle.wire}. Nearest hostile: $hostile. Bed: $bed. Saved home/shelter: $home. " +
+            "Shelter blocks: $blocks. Torches: $torches. Food items: $food. " +
+            "Health ${player.health.toInt()}/${player.maxHealth.toInt()}, armor ${player.armorValue}, food ${player.foodData.foodLevel}/20. " +
+            "Under open sky: ${if (ctx.openSky) "yes" else "no"}. Companion nearby: ${if (ctx.playerCompanionNear) "yes" else "no"}. " +
+            "Current objective: $objective."
+    }
+}

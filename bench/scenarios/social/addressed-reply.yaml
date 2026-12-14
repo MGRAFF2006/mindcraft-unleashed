@@ -1,0 +1,21 @@
+id: addressed-reply
+title: Answer a question asked directly in chat
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 0.5 -60 0.5 0 0
+task:
+  chat: { sender: Tester, message: "Quick question for you: what is 7 times 6? Answer in chat." }
+timeout: 90s
+success:
+  - log: "<{bot}> .*\\b42\\b"
+failure:
+  - event: death
+budget: { usd: 0.05 }

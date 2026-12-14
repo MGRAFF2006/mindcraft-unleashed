@@ -1,0 +1,30 @@
+id: death-recovery
+title: Die far from spawn in daytime and recover the dropped items
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false, keep_inventory: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 150.5 -60 150.5
+  - give {bot} minecraft:diamond 5
+  - give {bot} minecraft:iron_pickaxe 1
+  - wait: 2s
+  - kill {bot}
+  - wait: 5s
+  - rcon: "clear {bot} minecraft:diamond 0"
+    expect: { count: 0 }
+timeout: 6m
+success:
+  - rcon: "clear {bot} minecraft:diamond 0"
+    expect: { countAtLeast: 5 }
+  - rcon: "clear {bot} minecraft:iron_pickaxe 0"
+    expect: { countAtLeast: 1 }
+failure:
+  - event: death
+    countAtLeast: 2
+budget: { usd: 0.25 }

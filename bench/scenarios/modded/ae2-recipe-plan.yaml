@@ -1,0 +1,39 @@
+id: ae2-recipe-plan
+title: "AE2 recipes: recipe/obtain(plan=true) name the inscriber, charger and transform types obtain cannot run, unpacking a storage block, smelting silicon"
+mc: [26.1]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 100.5 -60 200.5 0 0
+task:
+  chat: { sender: Tester, message: "Call the recipe tool for each of: ae2:printed_calculation_processor, ae2:charged_certus_quartz_crystal, ae2:fluix_crystal, ae2:silicon. Then call obtain with item ae2:calculation_processor, count 1 and plan=true. Do not craft anything. Then say done." }
+timeout: 3m
+success:
+  - event: tool_result
+    where: { tool_name: "^recipe$" }
+    match: "(?s)Made by ae2:inscriber recipes.*obtain would: ae2:printed_calculation_processor has no crafting recipe.*made by ae2:inscriber recipes"
+  - event: tool_result
+    where: { tool_name: "^recipe$" }
+    match: "(?s)Made by ae2:charger recipes.*mindcraft/mods/ae2/machines/"
+  # fluix block only unpacks crystals, real crafting is ae2's in-world transform
+  - event: tool_result
+    where: { tool_name: "^recipe$" }
+    match: "(?s)ae2:fluix_block.*obtain would: craft \\[recipe: only unpacks ae2:fluix_block; otherwise it is made by ae2:transform recipes"
+  - event: tool_result
+    where: { tool_name: "^recipe$" }
+    match: "obtain would: smelt ae2:certus_quartz_dust"
+  - event: tool_result
+    where: { tool_name: "^obtain$" }
+    match: "(?s)Plan for ae2:calculation_processor x1.*made by ae2:inscriber recipes"
+failure:
+  - event: death
+  - event: tool_result
+    where: { tool_name: "^(recipe|obtain)$" }
+    match: "chest loot"
+budget: { usd: 0.05 }

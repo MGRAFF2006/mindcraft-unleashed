@@ -1,0 +1,36 @@
+id: iron-pipeline
+title: Wooden pickaxe to 3 smelted iron ingots from a placed stone outcrop
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 0.5 -60 0.5 -90 0
+  - give {bot} minecraft:wooden_pickaxe 1
+  - give {bot} minecraft:crafting_table 1
+  - give {bot} minecraft:stick 4
+  - give {bot} minecraft:coal 4
+  - fill 4 -60 -3 8 -58 3 minecraft:stone
+  - setblock 4 -60 -1 minecraft:iron_ore
+  - setblock 4 -59 0 minecraft:iron_ore
+  - setblock 4 -60 1 minecraft:iron_ore
+task:
+  chat: { sender: Tester, message: "Get 3 iron ingots. There is stone with iron ore just east of you." }
+timeout: 12m
+success:
+  - rcon: "clear {bot} minecraft:iron_ingot 0"
+    expect: { countAtLeast: 3 }
+failure:
+  - event: death
+  # fail if it wanders off to a superflat village furnace instead of crafting one here
+  - rcon: "execute unless entity @a[name={bot},x=-150,y=-100,z=-150,dx=300,dy=400,dz=300]"
+    expect: { passed: true }
+  - event: error
+    match: "LLM request failed"
+    countAtLeast: 3
+budget: { usd: 0.35 }

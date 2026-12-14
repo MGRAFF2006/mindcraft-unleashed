@@ -1,0 +1,41 @@
+id: ae2-pack
+title: "With AE2 and CC: Tweaked both installed, the ae2/ and computercraft/ packs both load and register their tools"
+mc: [26.1]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+packs:
+  ae2/knowledge.md: |
+    # Applied Energistics 2
+    The inscriber presses certus quartz into printed circuits; the charger charges certus quartz (both need power).
+  ae2/info.js: |
+    pack.registerTool({ name: "ae2Info", description: "Count AE2 items", action: false }, () => registry.items("ae2").length + " ae2 items");
+  computercraft/devices.js: |
+    pack.registerTool({ name: "cctDevices", description: "List CC: Tweaked devices", action: false }, () => "devices");
+  _global/pack-check.js: |
+    pack.registerTool({ name: "packCheck", description: "Report which mod packs' tools are registered", action: false }, () => {
+      const names = tools.list();
+      const has = (n) => { for (let i = 0; i < names.length; i++) if (names[i] === n) return "yes"; return "no"; };
+      return "ae2 loaded: " + mods.isLoaded("ae2") + "; ae2Info registered: " + has("ae2Info") +
+        "; computercraft loaded: " + mods.isLoaded("computercraft") + "; cctDevices registered: " + has("cctDevices");
+    });
+setup:
+  - clear {bot}
+  - tp {bot} 100.5 -60 200.5 0 0
+task:
+  chat: { sender: Tester, message: "Call the packCheck tool, then the ae2Info tool, and say both results in chat." }
+timeout: 3m
+success:
+  - event: tool_result
+    where: { tool_name: "^packCheck$" }
+    match: "ae2 loaded: true; ae2Info registered: yes; computercraft loaded: true; cctDevices registered: yes"
+  - event: tool_result
+    where: { tool_name: "^ae2Info$" }
+    match: "[0-9]+ ae2 items"
+failure:
+  - event: death
+budget: { usd: 0.05 }

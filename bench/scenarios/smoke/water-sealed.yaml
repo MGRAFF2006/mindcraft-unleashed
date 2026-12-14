@@ -1,0 +1,41 @@
+id: water-sealed
+title: Explore north from water sealed in by barrier walls and a roof; explore must report no progress
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - fill -5 -63 -56 5 -56 -44 minecraft:barrier hollow
+  - fill -4 -62 -55 4 -60 -45 minecraft:water
+  - rcon: "execute if block 0 -60 -50 minecraft:water"
+    expect: { passed: true }
+  - rcon: "execute if block 0 -56 -50 minecraft:barrier"
+    expect: { passed: true }
+  - tp {bot} 0.5 -60 -50.5 180 0
+task:
+  goal: "Use the explore tool heading north with findBlock oak_log to look for trees. If you cannot get anywhere, say so in chat and stop."
+timeout: 4m
+success:
+  - event: tool_result
+    where: { tool_name: "^explore$", status: "^(failed|blocked)$" }
+failure:
+  - event: death
+  - event: mode_triggered
+    where: { mode_name: "^waterSafety$" }
+    countAtLeast: 10
+hold:
+  grace: 20s
+  for: 60s
+  checks:
+    - event: tool_call
+      where: { tool_name: "^explore$" }
+      countAtMost: 1
+    - event: mode_triggered
+      where: { mode_name: "^waterSafety$" }
+      countAtMost: 2
+budget: { usd: 0.15 }

@@ -1,0 +1,162 @@
+package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
+
+import net.minecraft.core.registries.BuiltInRegistries
+import net.minecraft.core.BlockPos
+import net.minecraft.resources.Identifier
+import net.minecraft.world.level.block.LiquidBlock
+import org.mindcraftce.mindcraftUnleashed.client.skills.CreativeSupply
+import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionRegistry
+import org.mindcraftce.mindcraftUnleashed.client.skills.InventorySnapshot
+import org.mindcraftce.mindcraftUnleashed.client.skills.PathResult
+import org.mindcraftce.mindcraftUnleashed.client.skills.StopKind
+import org.mindcraftce.mindcraftUnleashed.client.skills.PlacedBlocks
+import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolParameter
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
+import org.mindcraftce.mindcraftUnleashed.client.tools.TypedTool
+import org.mindcraftce.mindcraftUnleashed.client.tools.failureResult
+import org.mindcraftce.mindcraftUnleashed.core.tools.boolArg
+import org.mindcraftce.mindcraftUnleashed.core.tools.intArg
+import org.mindcraftce.mindcraftUnleashed.core.tools.listArg
+
+object MineTool : TypedTool {
+    override val name = "mine"
+    override val description = "Mine blocks using Baritone: finds, paths to, and breaks them. Pass one " +
+        "block, or a comma-separated list to mine any of several related types (like 'iron_ore,deepslate_iron_ore')"
+    override val parameters = listOf(
+        ToolParameter("block", "string", "Block type to mine, like 'diamond_ore', 'oak_log'; or a " +
+            "comma-separated list, like 'iron_ore,deepslate_iron_ore'"),
+        ToolParameter("count", "integer", "Number of blocks to mine"),
+        ToolParameter("breakPlaced", "boolean", "Also break blocks you placed yourself this session (default false: " +
+            "your own builds are left standing)", required = false),
+    )
+    override val isAction = true
+    override val timeoutMs = 310_000L
+
+    override suspend fun perform(agent: Agent, args: Map<String, Any?>): ToolResult {
+        val asked = args.listArg("block") ?: return ToolResult.failed("No block type provided", ToolCodes.BAD_ARGS)
+        val isBlock = { name: String -> runCatching { BuiltInRegistries.BLOCK.containsKey(Identifier.parse(name)) }.getOrDefault(false) }
+        val blocks = sourceBlocks(asked, isBlock)
+        val result = mine(agent, blocks, args.intArg("count") ?: 1, args.boolArg("breakPlaced"))
+        val mapped = asked.filter { sourceBlocks(listOf(it), isBlock) != listOf(it) }
+        return if (mapped.isEmpty()) result
+            else result.mapText { "(${mapped.joinToString(", ")} comes from mining ${blocks.joinToString("/")}) $it" }
+    }
+
+    // item drop name -> source blocks when it's not a block (or is its own source, like cobblestone)
+    internal fun sourceBlocks(names: List<String>, isBlock: (String) -> Boolean): List<String> =
+        names.flatMap { name ->
+            val bare = name.removePrefix("minecraft:")
+            val sources = AcquisitionRegistry.MINE_SOURCES[bare]?.blocks
+            if (sources != null && (!isBlock(bare) || bare in sources)) sources else listOf(name)
+        }.distinct()
+
+    internal suspend fun mine(agent: Agent, blockNames: List<String>, count: Int, breakPlaced: Boolean = false): ToolResult {
+        val player = agent.client.player ?: return ToolResult.failed("Not connected", ToolCodes.NOT_CONNECTED)
+        if (!agent.navigation.isAvailable) return ToolResult.failed("Mining requires Baritone", ToolCodes.NO_BARITONE)
+        if (CreativeSupply.available(agent.client)) return mineTargeted(agent, blockNames, count, breakPlaced, creative = true)
+
+        val checks = blockNames.associateWith { MiningRequirements.check(agent, it) }
+        val blocked = blockNames.filter { checks.getValue(it).requiredTool != null }
+        if (blocked.size == 1 && blockNames.size == 1)
+            return ToolResult.failed(checks.getValue(blocked.first()).hardMessage!!, ToolCodes.MISSING_TOOL)
+        if (blocked.isNotEmpty()) {
+            return ToolResult.failed("Mining cancelled: you don't have the tool to get drops from " +
+                blocked.joinToString(", ") { "$it (needs ${checks.getValue(it).requiredTool})" } +
+                ". Get or craft the right tool first.", ToolCodes.MISSING_TOOL)
+        }
+        // baritone picks targets itself, so if the bot's own blocks of this type are around break picked ones instead
+        if (!breakPlaced && targetsNear(agent, blockNames, count).any { agent.blockInteraction.isOwnBlock(it) })
+            return mineTargeted(agent, blockNames, count, breakPlaced = false, creative = false)
+        // related ores use the same tool so the first type stands in for the durability guess
+        val durabilityNote = MiningDurability.outlook(agent, blockNames.first(), count)
+
+        val before = InventorySnapshot.take(player)
+        val nav = if (blockNames.size == 1) agent.navigation.mineOutcome(blockNames.first(), count)
+            else agent.navigation.mineMultipleOutcome(blockNames, count)
+        val result = nav.result
+        if (result != PathResult.CANCELLED && result != PathResult.NO_BARITONE) collectDrops(agent, MiningOutcome.dropsOf(blockNames))
+        val diff = InventorySnapshot.diff(before, InventorySnapshot.take(player))
+        val label = blockNames.joinToString("/")
+
+        // baritone tunnels through other stuff so gains don't mean any target got mined
+        val base = MiningOutcome.describe(
+            label = label,
+            result = result,
+            got = MiningOutcome.targetGain(blockNames, diff),
+            knowsDrops = MiningOutcome.knowsDrops(blockNames),
+            gains = InventorySnapshot.formatGains(diff),
+            failure = { agent.navigation.failureResult(it, label, nav.cause) },
+            cancelReason = nav.cause?.takeIf { it.kind == StopKind.HAZARD }?.detail,
+        )
+        val softHints = blockNames.mapNotNull { checks.getValue(it).softHint }.distinct()
+        return base.mapText { text ->
+            val withSoft = if (softHints.isNotEmpty()) "$text. ${softHints.joinToString("; ")}" else text
+            if (durabilityNote != null) "$durabilityNote\n$withSoft" else withSoft
+        }
+    }
+
+    private suspend fun targetsNear(agent: Agent, blockNames: List<String>, count: Int): List<BlockPos> {
+        val player = agent.client.player ?: return emptyList()
+        return blockNames.mapNotNull(Identifier::tryParse)
+            .flatMap { agent.worldReader.findBlocksFast(it, count * 2 + 4, CREATIVE_RADIUS) }
+            .map { BlockPos(it.x, it.y, it.z) }.distinct()
+            .sortedBy { it.distSqr(player.blockPosition()) }
+    }
+
+    // for creative (blocks drop nothing so baritone never finishes) and when avoiding the bot's own blocks
+    private suspend fun mineTargeted(agent: Agent, blockNames: List<String>, count: Int, breakPlaced: Boolean, creative: Boolean): ToolResult {
+        val player = agent.client.player ?: return ToolResult.failed("Not connected", ToolCodes.NOT_CONNECTED)
+        val label = blockNames.joinToString("/")
+        val all = targetsNear(agent, blockNames, count)
+        if (all.isEmpty()) return ToolResult.failed("No $label within $CREATIVE_RADIUS blocks", ToolCodes.NOT_FOUND)
+        val level = agent.client.level ?: return ToolResult.failed("Not connected", ToolCodes.NOT_CONNECTED)
+        if (all.all { level.getBlockState(it).block is LiquidBlock }) return ToolResult.failed("$label is a fluid: it cannot be " +
+            "mined; pick it up with an empty bucket (useItemOnBlock with 'bucket') or cover it with a block", ToolCodes.BAD_ARGS)
+        val own = if (breakPlaced) emptyList() else all.filter { agent.blockInteraction.isOwnBlock(it) }
+        val targets = all - own.toSet()
+        if (targets.isEmpty()) {
+            val p = own.first()
+            val what = if (own.size == 1) "the $label at (${p.x}, ${p.y}, ${p.z}) was"
+                else "the ${own.size} $label within $CREATIVE_RADIUS blocks (nearest at (${p.x}, ${p.y}, ${p.z})) were"
+            return ToolResult.failed(PlacedBlocks.refusal(what), ToolCodes.OWN_BUILD)
+        }
+        val before = InventorySnapshot.take(player)
+        var broken = 0
+        for (pos in targets) {
+            if (broken >= count) break
+            val world = agent.client.level ?: break
+            val state = world.getBlockState(pos)
+            if (state.isAir || state.block is LiquidBlock) continue
+            agent.navigation.goNear(pos, 2)
+            if (!creative) agent.inventoryOps.equipBestTool(state.block)
+            if (agent.blockInteraction.dig(pos) && world.getBlockState(pos).isAir) {
+                agent.blockInteraction.forgetPlaced(pos)
+                broken++
+            }
+        }
+        val spared = if (own.isEmpty()) "" else " (left ${own.size} $label you placed yourself standing)"
+        val text = if (creative) "Broke $broken of $count $label$spared (creative mode: broken blocks drop nothing; take items with obtain)"
+            else {
+                collectDrops(agent, MiningOutcome.dropsOf(blockNames))
+                val gains = InventorySnapshot.formatGains(InventorySnapshot.diff(before, InventorySnapshot.take(player)))
+                "Mined $broken of $count $label$spared, gained $gains"
+            }
+        return when {
+            broken >= count -> ToolResult.ok(text)
+            broken > 0 -> ToolResult.partial(text, ToolCodes.INCOMPLETE)
+            else -> ToolResult.failed(text, ToolCodes.UNREACHABLE)
+        }
+    }
+
+    private const val CREATIVE_RADIUS = 32
+
+    private suspend fun collectDrops(agent: Agent, drops: Set<Identifier>) {
+        if (drops.isEmpty()) return
+        DropPickup.collect(agent, DROP_RADIUS) { it.item.itemId in drops }
+    }
+
+    private const val DROP_RADIUS = 8.0
+}

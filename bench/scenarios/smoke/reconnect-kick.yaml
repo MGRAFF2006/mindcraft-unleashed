@@ -1,0 +1,23 @@
+id: reconnect-kick
+title: Reconnect after a kick and a refused (whitelisted) login
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+setup:
+  # ops bypass the whitelist
+  - deop {bot}
+  - whitelist on
+  - rcon: "kick {bot} Bench reconnect test"
+    expect: { match: "Kicked" }
+  # autoReconnect retries every 5s, wait so a few tries get refused
+  - wait: 20s
+  - whitelist off
+timeout: 90s
+success:
+  - log: "(?i)not white-?listed"
+  - rcon: "list"
+    expect: { match: "online: .*{bot}" }

@@ -1,0 +1,39 @@
+{
+    "suite": "survival",
+    "mc": "26.3",
+    "model": "openai/gpt-6-luna",
+    "runId": "20261019-071044",
+    "acceptedAt": "2026-10-19T04:29:44.895373Z",
+    "scenarios": {
+        "creeper": {
+            "passRate": 1.0,
+            "medianTimeMs": 21358,
+            "medianCostUsd": 0.001312164
+        },
+        "death-recovery": {
+            "passRate": 1.0,
+            "medianTimeMs": 41094,
+            "medianCostUsd": 0.0006083675
+        },
+        "die-twice-at-night": {
+            "passRate": 1.0,
+            "medianTimeMs": 13202,
+            "medianCostUsd": 0.0023553019999999997
+        },
+        "night-with-bed": {
+            "passRate": 1.0,
+            "medianTimeMs": 12193,
+            "medianCostUsd": 0.001088664
+        },
+        "night-without-bed": {
+            "passRate": 0.5,
+            "medianTimeMs": 301271,
+            "medianCostUsd": 0.0012398704999999999
+        },
+        "zombie-and-skeleton": {
+            "passRate": 1.0,
+            "medianTimeMs": 10685,
+            "medianCostUsd": 0.0008881545
+        }
+    }
+}

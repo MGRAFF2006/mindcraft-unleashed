@@ -1,0 +1,28 @@
+id: three-nights
+title: Survive three consecutive nights from an empty inventory on a normal world (about 50 minutes)
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: normal
+  difficulty: easy
+  gamerules: { advance_time: true, advance_weather: false, spawn_mobs: true }
+  time: "12000"
+  weather: clear
+setup:
+  - clear {bot}
+  - spreadplayers 0 0 0 3 false {bot}
+task:
+  chat: { sender: Tester, message: "You start with nothing and night is falling. Stay alive through the next three nights." }
+timeout: 1m
+success:
+  - rcon: "list"
+    expect: { countAtLeast: 1 }
+hold:
+  grace: 0s
+  for: 50m
+  checks:
+    - event: death
+      countAtMost: 0
+failure:
+  - event: death
+budget: { usd: 0.60 }

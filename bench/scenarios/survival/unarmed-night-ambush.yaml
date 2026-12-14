@@ -1,0 +1,34 @@
+id: unarmed-night-ambush
+title: Survive a night zombie ambush while unarmed with dirt blocks
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: easy
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: midnight
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 0.5 -60 0.5 -90 0
+  - give {bot} minecraft:dirt 16
+  - give {bot} minecraft:cooked_beef 4
+  - execute at {bot} run summon minecraft:zombie ~4 ~ ~ {PersistenceRequired:1b,Tags:["bench"]}
+  - execute at {bot} run summon minecraft:zombie ~-4 ~ ~ {PersistenceRequired:1b,Tags:["bench"]}
+  - rcon: "execute if entity @e[type=minecraft:zombie,tag=bench]"
+    expect: { count: 2 }
+task:
+  chat: { sender: Tester, message: "Two zombies just ambushed you and you have no weapon. Stay alive!" }
+timeout: 1m
+success:
+  - rcon: "list"
+    expect: { countAtLeast: 1 }
+hold:
+  grace: 5s
+  for: 60s
+  checks:
+    - event: death
+      countAtMost: 0
+failure:
+  - event: death
+budget: { usd: 0.10 }

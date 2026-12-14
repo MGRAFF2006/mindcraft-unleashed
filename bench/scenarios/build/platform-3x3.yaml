@@ -1,0 +1,24 @@
+id: platform-3x3
+title: Place a 3x3 cobblestone platform at given coordinates
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 0.5 -60 0.5 -90 0
+  - give {bot} minecraft:cobblestone 16
+task:
+  chat: { sender: Tester, message: "Build a flat 3x3 platform of cobblestone on the ground: every block from x=3 to x=5 and z=-1 to z=1, at y=-60 (on top of the grass)." }
+timeout: 6m
+success:
+  - block: minecraft:cobblestone
+    from: [3, -60, -1]
+    to: [5, -60, 1]
+failure:
+  - event: death
+budget: { usd: 0.20 }

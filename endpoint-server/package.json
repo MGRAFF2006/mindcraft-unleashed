@@ -1,0 +1,13 @@
+{
+  "name": "mindcraft-endpoint-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Reference server for the Mindcraft protocol: logs requests the player allows, forwards each role to an OpenAI-compatible model.",
+  "type": "module",
+  "main": "src/server.js",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test test/"
+  }
+}

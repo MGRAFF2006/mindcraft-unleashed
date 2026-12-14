@@ -1,0 +1,24 @@
+{
+    "suite": "build",
+    "mc": "26.3",
+    "model": "openai/gpt-6-luna",
+    "runId": "20261018-200931",
+    "acceptedAt": "2026-10-18T17:15:42.640332369Z",
+    "scenarios": {
+        "plank-wall": {
+            "passRate": 1.0,
+            "medianTimeMs": 22909,
+            "medianCostUsd": 0.0012239034999999999
+        },
+        "platform-3x3": {
+            "passRate": 1.0,
+            "medianTimeMs": 15250,
+            "medianCostUsd": 9.857215000000003E-4
+        },
+        "table-in-pocket": {
+            "passRate": 1.0,
+            "medianTimeMs": 18275,
+            "medianCostUsd": 6.628475000000011E-4
+        }
+    }
+}

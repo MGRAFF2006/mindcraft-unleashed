@@ -1,0 +1,35 @@
+id: water-explore
+title: Explore north across open water until land comes into view, then stand on it
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  # 121x191 water 3 deep, north shore is 150 blocks away so it has to explore
+  - forceload add -64 -208 64 0
+  - wait: 5s
+  - fill -60 -63 -200 60 -61 -141 minecraft:water
+  - fill -60 -63 -140 60 -61 -81 minecraft:water
+  - fill -60 -63 -80 60 -61 -10 minecraft:water
+  - rcon: "execute if block 0 -61 -195 minecraft:water"
+    expect: { passed: true }
+  - rcon: "execute if block 0 -61 -12 minecraft:water"
+    expect: { passed: true }
+  - forceload remove all
+  - tp {bot} 0.5 -62 -50.5 180 0
+task:
+  goal: "You are out in open water. Use the explore tool heading north with findBlock grass_block to find land, then go stand on the grass."
+timeout: 5m
+success:
+  - rcon: "execute as {bot} at @s if block ~ ~-1 ~ minecraft:grass_block"
+    expect: { passed: true }
+  - event: tool_call
+    where: { tool_name: "^explore$" }
+failure:
+  - event: death
+budget: { usd: 0.15 }

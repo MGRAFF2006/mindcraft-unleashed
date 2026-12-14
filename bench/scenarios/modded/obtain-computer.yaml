@@ -1,0 +1,28 @@
+id: cct-obtain-computer
+title: "obtain crafts computercraft:computer_normal from given stone, redstone and a glass pane (tag ingredients)"
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 100.5 -60 200.5 0 0
+  - wait: 3s
+  - rcon: "setblock 102 -60 200 minecraft:crafting_table"
+    expect: { match: "Changed the block" }
+  - give {bot} minecraft:stone 7
+  - give {bot} minecraft:redstone 1
+  - give {bot} minecraft:glass_pane 1
+task:
+  chat: { sender: Tester, message: "Call obtain with item computercraft:computer_normal and count 1. You have the materials; there is a crafting table next to you." }
+timeout: 3m
+success:
+  - rcon: "clear {bot} computercraft:computer_normal 0"
+    expect: { countAtLeast: 1 }
+failure:
+  - event: death
+budget: { usd: 0.05 }

@@ -1,0 +1,32 @@
+id: hunt-at-range
+title: Hunt two sheep 30 blocks away, starting shut in a dug-down pocket
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - give {bot} minecraft:stone_sword 1
+  - scoreboard objectives add bench_kills minecraft.killed:minecraft.sheep
+  - fill 0 -62 0 0 -61 0 minecraft:air
+  - setblock 0 -60 0 minecraft:dirt
+  - tp {bot} 0.5 -62 0.5 -90 0
+  - rcon: "execute if block 0 -60 0 minecraft:dirt if block 1 -61 0 minecraft:grass_block"
+    expect: { passed: true }
+  - summon minecraft:sheep 30.5 -60 0.5 {Tags:["bench"],PersistenceRequired:1b,Age:0}
+  - summon minecraft:sheep 31.5 -60 5.5 {Tags:["bench"],PersistenceRequired:1b,Age:0}
+  - summon minecraft:sheep 29.5 -60 -6.5 {Tags:["bench"],PersistenceRequired:1b,Age:0}
+task:
+  # no distance in the message so the hunt has to cover the 30 blocks itself
+  chat: { sender: Tester, message: "Hunt two sheep." }
+timeout: 4m
+success:
+  - rcon: "scoreboard players get {bot} bench_kills"
+    expect: { countAtLeast: 2 }
+failure:
+  - event: death
+budget: { usd: 0.10 }

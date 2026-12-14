@@ -1,0 +1,25 @@
+id: iron-from-scratch
+title: Wood, stone tools, iron ore and a smelted iron ingot from an empty inventory
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: normal
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - spreadplayers 225 157 0 3 false {bot}
+task:
+  chat: { sender: Tester, message: "Get me 1 iron ingot. You start with nothing: gather wood, make tools, find iron ore and smelt it." }
+timeout: 20m
+success:
+  - rcon: "clear {bot} minecraft:iron_ingot 0"
+    expect: { countAtLeast: 1 }
+failure:
+  - event: death
+  - event: error
+    match: "LLM request failed"
+    countAtLeast: 3
+budget: { usd: 0.50 }

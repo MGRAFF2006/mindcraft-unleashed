@@ -1,0 +1,36 @@
+id: cct-recipe-plan
+title: "CC: Tweaked recipes in the index: recipe and obtain(plan=true) on computercraft:computer_normal, recipe on a turtle (CC's own shaped serializer)"
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 100.5 -60 200.5 0 0
+task:
+  chat: { sender: Tester, message: "Call the recipe tool for computercraft:computer_normal, then call obtain with item computercraft:computer_normal, count 1 and plan=true, then call the recipe tool for computercraft:turtle_normal. Do not craft anything. Then say done." }
+timeout: 3m
+success:
+  - event: tool_result
+    where: { tool_name: "^recipe$" }
+    match: "(?s)Shaped 3x3.*obtain would: craft"
+  # plain pane from #c:glass_panes (6 glass), not a dyed one that needs bone
+  - event: tool_result
+    where: { tool_name: "^obtain$" }
+    match: "computercraft:computer_normal x1: craft"
+  - event: tool_result
+    where: { tool_name: "^obtain$" }
+    match: "glass x6: smelt sand"
+  - event: tool_result
+    where: { tool_name: "^recipe$" }
+    match: "(?s)computercraft:computer_normal.*obtain would: craft"
+failure:
+  - event: death
+  - event: tool_result
+    where: { tool_name: "^obtain$" }
+    match: "bone"
+budget: { usd: 0.05 }

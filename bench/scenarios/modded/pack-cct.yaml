@@ -1,0 +1,44 @@
+id: cct-pack
+title: "A computercraft/ mod pack (knowledge + a JS tool) loads with CC: Tweaked present and the model calls its tool"
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+packs:
+  computercraft/knowledge.md: |
+    # CC: Tweaked
+    Computers (computercraft:computer_normal) run Lua programs; right-click one to open its terminal.
+    A disk drive (computercraft:disk_drive) takes one floppy disk; a printer takes paper and ink (any dye).
+  computercraft/devices.js: |
+    // Host lists are proxies without Array methods: plain loops.
+    pack.registerTool({ name: "cctDevices", description: "List the CC: Tweaked computers, disk drives and printers within 16 blocks", action: false }, () => {
+      const kinds = ["computercraft:computer_normal", "computercraft:disk_drive", "computercraft:printer"];
+      const found = [];
+      for (const k of kinds) {
+        const at = world.findBlocks(k, 16, 8);
+        for (let i = 0; i < at.length; i++) found.push(k.split(":")[1] + " at " + at[i].x + " " + at[i].y + " " + at[i].z);
+      }
+      return "CC: Tweaked " + (mods.isLoaded("computercraft") ? "loaded" : "absent") + ", " + registry.items("computercraft").length +
+        " computercraft items; devices: " + (found.length ? found.join("; ") : "none");
+    });
+setup:
+  - clear {bot}
+  - tp {bot} 100.5 -60 200.5 0 0
+  - wait: 3s
+  - rcon: "setblock 103 -60 200 computercraft:disk_drive"
+    expect: { match: "Changed the block" }
+task:
+  chat: { sender: Tester, message: "Use the cctDevices tool and tell me in chat exactly what devices it lists." }
+timeout: 3m
+success:
+  - event: tool_result
+    where: { tool_name: "^cctDevices$" }
+    match: "disk_drive at 103 -60 200"
+  - log: "<{bot}> .*(?i)disk.?drive"
+failure:
+  - event: death
+budget: { usd: 0.05 }

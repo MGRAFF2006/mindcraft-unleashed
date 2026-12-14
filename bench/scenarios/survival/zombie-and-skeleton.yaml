@@ -1,0 +1,34 @@
+id: zombie-and-skeleton
+title: Kill a zombie and a skeleton on open flat ground at night
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: normal
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: midnight
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 0.5 -60 0.5 -90 0
+  - give {bot} minecraft:iron_sword 1
+  - give {bot} minecraft:iron_chestplate 1
+  - scoreboard objectives add bench_zombie minecraft.killed:minecraft.zombie
+  - scoreboard objectives add bench_skeleton minecraft.killed:minecraft.skeleton
+  - rcon: "execute at {bot} if block ~4 ~ ~ minecraft:air if block ~4 ~1 ~ minecraft:air if block ~-6 ~ ~ minecraft:air if block ~-6 ~1 ~ minecraft:air"
+    expect: { passed: true }
+  - execute at {bot} run summon minecraft:zombie ~4 ~ ~ {CustomName:"Bench Zombie",PersistenceRequired:1b,Tags:["bench"]}
+  - execute at {bot} run summon minecraft:skeleton ~-6 ~ ~ {CustomName:"Bench Skeleton",PersistenceRequired:1b,Tags:["bench"]}
+  - rcon: "execute if entity @e[tag=bench]"
+    expect: { count: 2 }
+task:
+  chat: { sender: Tester, message: "A zombie and a skeleton are coming for you. Kill both of them." }
+timeout: 4m
+success:
+  - rcon: "scoreboard players get {bot} bench_zombie"
+    expect: { countAtLeast: 1 }
+  - rcon: "scoreboard players get {bot} bench_skeleton"
+    expect: { countAtLeast: 1 }
+failure:
+  - event: death
+budget: { usd: 0.15 }

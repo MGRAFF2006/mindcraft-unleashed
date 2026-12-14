@@ -1,0 +1,34 @@
+{
+    "suite": "core",
+    "mc": "26.3",
+    "model": "openai/gpt-6-luna",
+    "runId": "20261019-062418",
+    "acceptedAt": "2026-10-19T03:45:53.984114942Z",
+    "scenarios": {
+        "hunt-and-cook": {
+            "passRate": 1.0,
+            "medianTimeMs": 28963,
+            "medianCostUsd": 0.001155801
+        },
+        "iron-from-scratch": {
+            "passRate": 1.0,
+            "medianTimeMs": 216254,
+            "medianCostUsd": 0.0015529035000000004
+        },
+        "smelt-interrupted": {
+            "passRate": 1.0,
+            "medianTimeMs": 19814,
+            "medianCostUsd": 7.402225000000008E-4
+        },
+        "stone-tools": {
+            "passRate": 1.0,
+            "medianTimeMs": 184162,
+            "medianCostUsd": 0.0015597090000000005
+        },
+        "trade-villager": {
+            "passRate": 1.0,
+            "medianTimeMs": 10660,
+            "medianCostUsd": 0.0012173715000000007
+        }
+    }
+}

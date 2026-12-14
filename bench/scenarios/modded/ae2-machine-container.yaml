@@ -1,0 +1,47 @@
+id: ae2-machine-container
+title: "container on AE2 blocks: an inscriber's press/input/output slots (load a press and certus, take the press back), an ME IO port's slots, an ME chest's cell slot; blockInfo on the inscriber"
+mc: [26.1]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 100.5 -60 200.5 0 0
+  - wait: 3s
+  # no power, menus open without it but nothing processes
+  - rcon: "setblock 103 -60 200 ae2:inscriber"
+    expect: { match: "Changed the block" }
+  - rcon: "setblock 103 -60 203 ae2:io_port"
+    expect: { match: "Changed the block" }
+  # on a pedestal so the bot clicks the side (top face opens the ME terminal which needs a cell and power)
+  - rcon: "setblock 103 -60 206 minecraft:stone"
+  - rcon: "setblock 103 -59 206 ae2:me_chest"
+    expect: { match: "Changed the block" }
+  - give {bot} ae2:calculation_processor_press 1
+  - give {bot} ae2:certus_quartz_crystal 2
+task:
+  chat: { sender: Tester, message: "Use the container tool. Open the inscriber at 103 -60 200 and tell me which slot is the top press slot, which the middle input and which the output. Deposit the ae2:calculation_processor_press into the top press slot and 1 ae2:certus_quartz_crystal into the middle input slot, then withdraw the press back. Then open the IO port at 103 -60 203 and the ME chest at 103 -59 206 and say how many block slots each has. Use blockInfo on the inscriber once too." }
+timeout: 4m
+success:
+  - rcon: "clear {bot} ae2:calculation_processor_press 0"
+    expect: { count: 1 }
+  - rcon: "clear {bot} ae2:certus_quartz_crystal 0"
+    expect: { count: 1 }
+  - rcon: "data get block 103 -60 200"
+    expect: { match: "certus_quartz_crystal" }
+  - event: tool_result
+    where: { tool_name: "^container$" }
+    match: "ae2:io_port at \\(103, -60, 203\\): Menu ae2:ioport"
+  - event: tool_result
+    where: { tool_name: "^container$" }
+    match: "ae2:me_chest at \\(103, -59, 206\\)"
+  - event: tool_result
+    where: { tool_name: "^blockInfo$" }
+    match: "ae2:inscriber"
+failure:
+  - event: death
+budget: { usd: 0.10 }

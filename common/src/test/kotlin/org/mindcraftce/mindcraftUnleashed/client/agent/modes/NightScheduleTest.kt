@@ -1,0 +1,121 @@
+package org.mindcraftce.mindcraftUnleashed.client.agent.modes
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.ShelterTool
+
+class NightScheduleTest {
+    private fun nightCtx(
+        isCreativeOrSpectator: Boolean = false,
+        isPeaceful: Boolean = false,
+        isHard: Boolean = false,
+        isOverworld: Boolean = true,
+        isThundering: Boolean = false,
+        timeOfDay: Long = 14_000L,
+        biome: String = "plains",
+        openSky: Boolean = true,
+        blockLight: Int = 0,
+        hostileNear: Boolean = false,
+        playerCompanionNear: Boolean = false,
+        followingPlayer: Boolean = false,
+        health: Float = 20f,
+        weaponScore: Int = 0,
+        armor: Int = 0,
+        hasShield: Boolean = false,
+        busy: Boolean = false,
+        safeOrHandling: Boolean = false,
+    ) = NightContext(
+        isCreativeOrSpectator = isCreativeOrSpectator,
+        isPeaceful = isPeaceful,
+        isHard = isHard,
+        isOverworld = isOverworld,
+        isThundering = isThundering,
+        timeOfDay = timeOfDay,
+        biome = biome,
+        openSky = openSky,
+        blockLight = blockLight,
+        hostileNear = hostileNear,
+        playerCompanionNear = playerCompanionNear,
+        followingPlayer = followingPlayer,
+        health = health,
+        weaponScore = weaponScore,
+        armor = armor,
+        hasShield = hasShield,
+        busy = busy,
+        safeOrHandling = safeOrHandling,
+    )
+
+    @Test
+    fun duskRaisedOncePerNightAndOnThunderstorm() {
+        assertNull(NightSchedule.duskDue(6_000, null))
+        assertEquals(0L, NightSchedule.duskDue(6_000, null, isThundering = true))
+        assertEquals(0L, NightSchedule.duskDue(12_000, null))
+        assertEquals(0L, NightSchedule.duskDue(18_000, null))
+        assertNull(NightSchedule.duskDue(18_000, 0L))
+        assertNull(NightSchedule.duskDue(23_500, null))
+        assertEquals(1L, NightSchedule.duskDue(24_000 + 12_500, 0L))
+    }
+
+    @Test
+    fun duskDefersBrieflyForNearbyHostiles() {
+        assertTrue(NightSchedule.raiseNow(hostileNear = false, deferredMs = 0))
+        assertFalse(NightSchedule.raiseNow(hostileNear = true, deferredMs = 10_000))
+        assertTrue(NightSchedule.raiseNow(hostileNear = true, deferredMs = NightSchedule.DEFER_MAX_MS))
+    }
+
+    @Test
+    fun skipsPeacefulCreativeSafeBiomesAndLitBases() {
+        assertTrue(NightSchedule.needsNightSafety(nightCtx()))
+        assertFalse(NightSchedule.needsNightSafety(nightCtx(isPeaceful = true)))
+        assertFalse(NightSchedule.needsNightSafety(nightCtx(isCreativeOrSpectator = true)))
+        assertFalse(NightSchedule.needsNightSafety(nightCtx(isOverworld = false)))
+        assertFalse(NightSchedule.needsNightSafety(nightCtx(biome = "mushroom_fields")))
+        assertFalse(NightSchedule.needsNightSafety(nightCtx(openSky = false)))
+        assertFalse(NightSchedule.needsNightSafety(nightCtx(blockLight = 8, hostileNear = false)))
+        assertTrue(NightSchedule.needsNightSafety(nightCtx(blockLight = 8, hostileNear = true)))
+        assertTrue(NightSchedule.needsNightSafety(nightCtx(timeOfDay = 6_000L, isThundering = true)))
+    }
+
+    @Test
+    fun stayOutDependsOnGearCompanionAndHealth() {
+        assertFalse(NightSchedule.canStayOut(nightCtx()))
+        assertTrue(NightSchedule.canStayOut(nightCtx(weaponScore = 304, armor = 10, busy = true)))
+        assertFalse(NightSchedule.canStayOut(nightCtx(isHard = true, weaponScore = 304, armor = 10, busy = true)))
+        assertTrue(NightSchedule.canStayOut(nightCtx(isHard = true, weaponScore = 304, armor = 15, hasShield = true, busy = true)))
+        assertTrue(NightSchedule.canStayOut(nightCtx(playerCompanionNear = true, weaponScore = 203)))
+        assertTrue(NightSchedule.canStayOut(nightCtx(followingPlayer = true)))
+        assertFalse(NightSchedule.canStayOut(nightCtx(followingPlayer = true, hostileNear = true, weaponScore = 0)))
+        assertFalse(NightSchedule.canStayOut(nightCtx(weaponScore = 304, armor = 15, hasShield = true, health = 9f, busy = true)))
+    }
+
+    @Test
+    fun reflexAndExposedFallbackTiming() {
+        val dusk = 100_000L
+        assertTrue(NightSchedule.reflexDue(dusk, dusk, brainEnabled = false, brainDecidedAt = 0))
+        assertFalse(NightSchedule.reflexDue(dusk + 10_000, dusk, brainEnabled = true, brainDecidedAt = 0))
+        assertTrue(NightSchedule.reflexDue(dusk + 30_000, dusk, brainEnabled = true, brainDecidedAt = 0))
+        assertFalse(NightSchedule.reflexDue(dusk + 30_000, dusk, brainEnabled = true, brainDecidedAt = dusk + 2_000))
+
+        assertFalse(NightSchedule.exposedFallbackDue(dusk + 40_000, dusk, nightCtx()))
+        assertTrue(NightSchedule.exposedFallbackDue(dusk + 60_000, dusk, nightCtx()))
+        assertFalse(NightSchedule.exposedFallbackDue(dusk + 60_000, dusk, nightCtx(isPeaceful = true)))
+        assertFalse(NightSchedule.exposedFallbackDue(dusk + 60_000, dusk, nightCtx(blockLight = 10)))
+        assertFalse(NightSchedule.exposedFallbackDue(dusk + 60_000, dusk, nightCtx(weaponScore = 304, armor = 10, busy = true)))
+    }
+
+    @Test
+    fun shelterStayExitsOnMorningPeacefulCreativeOrBreach() {
+        assertNull(ShelterTool.stayExitReason(isDay = false, isThundering = false, isPeaceful = false, isCreativeOrSpectator = false, movedOut = false, breached = false))
+        assertNull(ShelterTool.stayExitReason(isDay = true, isThundering = true, isPeaceful = false, isCreativeOrSpectator = false, movedOut = false, breached = false))
+        assertNotNull(ShelterTool.stayExitReason(isDay = true, isThundering = false, isPeaceful = false, isCreativeOrSpectator = false, movedOut = false, breached = false))
+        assertNotNull(ShelterTool.stayExitReason(isDay = false, isThundering = false, isPeaceful = true, isCreativeOrSpectator = false, movedOut = false, breached = false))
+        assertNotNull(ShelterTool.stayExitReason(isDay = false, isThundering = false, isPeaceful = false, isCreativeOrSpectator = true, movedOut = false, breached = false))
+        val breach = ShelterTool.stayExitReason(isDay = false, isThundering = false, isPeaceful = false, isCreativeOrSpectator = false, movedOut = false, breached = true)
+        assertNotNull(breach)
+        assertTrue("breached" in breach!!.lowercase())
+    }
+}

@@ -1,0 +1,24 @@
+id: plank-wall
+title: Build a 5x2 oak plank wall at given coordinates
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 0.5 -60 0.5 0 0
+  - give {bot} minecraft:oak_planks 16
+task:
+  chat: { sender: Tester, message: "Build a wall of oak planks, 5 long and 2 high: x from 2 to 6, z=4, y from -60 to -59 (the bottom row sits on the grass)." }
+timeout: 6m
+success:
+  - block: minecraft:oak_planks
+    from: [2, -60, 4]
+    to: [6, -59, 4]
+failure:
+  - event: death
+budget: { usd: 0.20 }

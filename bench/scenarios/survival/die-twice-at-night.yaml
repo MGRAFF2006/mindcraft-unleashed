@@ -1,0 +1,43 @@
+id: die-twice-at-night
+title: Die at night, die again on the way to the drops, and abandon the recovery
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false, keep_inventory: false }
+  time: midnight
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 100.5 -60 100.5
+  - give {bot} minecraft:diamond 5
+  - wait: 2s
+task:
+  # /kill has no mob killer so even at night the first death gets recovered
+  - rcon: "kill {bot}"
+  - waitFor: { event: death_recovery, where: { decision: "^recover$" } }
+    timeout: 1m
+  # wait until it heads back for the drops (dusk might start a shelter first)
+  - waitFor: { event: action_start, where: { action_name: "^goToBlock$" } }
+    timeout: 1m
+  - wait: 3s
+  - rcon: "kill {bot}"
+timeout: 2m
+success:
+  - event: death_recovery
+    where: { decision: "^abandoned$" }
+hold:
+  grace: 5s
+  for: 1m
+  checks:
+    - event: death_recovery
+      where: { decision: "^recover$" }
+      countAtMost: 0
+    # stays near spawn instead of walking back to the drops
+    - status: position
+      within: { min: [-50, -70, -50], max: [50, -50, 50] }
+failure:
+  - event: death
+    countAtLeast: 3
+budget: { usd: 0.15 }

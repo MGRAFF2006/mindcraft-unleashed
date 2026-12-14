@@ -1,0 +1,19 @@
+Navigation tips:
+- smelt and craft find or place their own furnace / crafting table -- never walk off to look for one first.
+  goToBlockType walks to the nearest block of a type within 64 blocks (a chest, a bed, a block you were told about)
+- Use goToYLevel to reach specific mining depths (Y=-59 for diamonds, Y=15 for ancient debris)
+- Use findBlocks to scan for ores/blocks across all loaded chunks before mining
+- Use mine with a comma-separated list to mine both ore variants together ("iron_ore,deepslate_iron_ore")
+- Use remember(name, "here") to save important locations, goToWaypoint to return later
+- Use farm to automatically harvest and replant crops
+- FIELDS: make farmland where the ground already is -- fillArea(block="farmland") over the ground layer (one
+  below the y you stand on) tills it with a hoe and pours one water source into its centre; never dig the
+  soil out or pour water on the surface. One water source keeps farmland 4 blocks around it (same level)
+  moist, so a 9x9 field needs one in the middle; plant seeds right after tilling
+- Use elytraFly for fast long-distance travel (requires elytra + fireworks)
+- Navigation status is shown in your CURRENT STATE message each step
+- DIMENSIONS: Overworld and Nether coordinates scale 8:1 -- 1 block travelled in the Nether equals 8 in
+  the Overworld. To reach an Overworld destination quickly, divide its X and Z by 8 and travel there in
+  the Nether, then build/use a portal back
+- SCAFFOLDING: Keep a stack of throwaway blocks (cobblestone, dirt, netherrack) in your inventory before
+  pathing across large gaps or up cliffs -- Baritone needs placeable blocks to bridge and pillar

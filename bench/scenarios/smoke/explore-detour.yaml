@@ -1,0 +1,49 @@
+id: explore-detour
+title: Explore north from a soul-sand corridor whose only way out is a 200-block detour; the 45 s no-gain guard must end the leg
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  # u-shaped barrier box with 2-wide soul sand lanes (100 east, connector north, back west to exit)
+  # baritone has a path, but the first ~190 blocks make no north progress and take >45s on soul sand
+  - rcon: "forceload add -3 -6 104 3"          # far end is outside spawn chunks
+    expect: { match: "(?i)marked|force loaded" }
+  - wait: 3s
+  - fill -3 -62 -6 104 -62 3 minecraft:barrier
+  - fill -3 -61 -6 104 -61 3 minecraft:soul_sand
+  - fill -3 -60 -6 104 -57 3 minecraft:barrier
+  - fill -1 -60 0 102 -57 1 minecraft:air
+  - fill 101 -60 -3 102 -57 1 minecraft:air
+  - fill -1 -60 -3 102 -57 -2 minecraft:air
+  - fill -1 -60 -6 0 -57 -4 minecraft:air
+  - rcon: "execute if block 0 -60 -1 minecraft:barrier"
+    expect: { passed: true }
+  - rcon: "execute if block 0 -61 0 minecraft:soul_sand"
+    expect: { passed: true }
+  - tp {bot} 0.5 -60 0.5 180 0
+task:
+  goal: "Use the explore tool once, heading north with findBlock oak_log, to look for trees. Then say in chat what the explore result was and stop; do not explore again."
+timeout: 4m
+success:
+  - event: tool_result
+    where: { tool_name: "^explore$", status: "^blocked$" }
+    match: "no progress from .* in (4[5-9]|[5-9][0-9])s"
+failure:
+  - event: death
+  - event: tool_result
+    where: { tool_name: "^explore$" }
+    match: "in 1[0-9][0-9]s"
+hold:
+  grace: 30s
+  for: 20s
+  checks:
+    - event: tool_call
+      where: { tool_name: "^explore$" }
+      countAtMost: 0
+budget: { usd: 0.10 }

@@ -1,0 +1,29 @@
+id: table-in-pocket
+title: Craft a wooden pickaxe while shut in a one-block stone pocket (station placement has no free cell)
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - fill -2 -60 -2 2 -57 2 minecraft:stone
+  - fill 0 -60 0 0 -59 0 minecraft:air
+  - tp {bot} 0.5 -60 0.5 -90 0
+  - give {bot} minecraft:crafting_table 1
+  - give {bot} minecraft:oak_planks 3
+  - give {bot} minecraft:stick 2
+  - rcon: "execute if block 1 -60 0 minecraft:stone"
+    expect: { passed: true }
+task:
+  chat: { sender: Tester, message: "Craft a wooden pickaxe. You have a crafting table, planks and sticks." }
+timeout: 4m
+success:
+  - rcon: "clear {bot} minecraft:wooden_pickaxe 0"
+    expect: { countAtLeast: 1 }
+failure:
+  - event: death
+budget: { usd: 0.15 }

@@ -1,0 +1,26 @@
+id: stone-tools
+title: Wood to a stone pickaxe from an empty inventory in a forest
+mc: [26.1, 26.2, 26.3]
+world:
+  # seed 4242 spawns on snowy plains, nearest forest is around (225, 157)
+  seed: "4242"
+  type: normal
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - spreadplayers 225 157 0 3 false {bot}
+task:
+  chat: { sender: Tester, message: "Make yourself a stone pickaxe. You start with nothing; there are trees around you." }
+timeout: 10m
+success:
+  - rcon: "clear {bot} minecraft:stone_pickaxe 0"
+    expect: { countAtLeast: 1 }
+failure:
+  - event: death
+  - event: error
+    match: "LLM request failed"
+    countAtLeast: 3
+budget: { usd: 0.30 }

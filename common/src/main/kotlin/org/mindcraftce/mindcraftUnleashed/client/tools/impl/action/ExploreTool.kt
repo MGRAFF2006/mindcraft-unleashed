@@ -1,0 +1,99 @@
+package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
+
+import org.mindcraftce.mindcraftUnleashed.core.tools.stringArg
+import net.minecraft.resources.Identifier
+import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.skills.PathResult
+import org.mindcraftce.mindcraftUnleashed.client.skills.StopKind
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
+import org.mindcraftce.mindcraftUnleashed.client.tools.TypedTool
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolParameter
+
+object ExploreTool : TypedTool {
+    override val name = "explore"
+    override val description = "Explore in a direction from the current position: travels up to ~200 blocks on a straight heading (also across water). " +
+        "Pass findBlock or findEntity to stop the moment that block/entity comes into view while walking, instead of walking the whole leg."
+    override val parameters = listOf(
+        ToolParameter("direction", "string", "Direction to explore",
+            required = false, enum = listOf("north", "south", "east", "west", "random")),
+        ToolParameter("findBlock", "string", "If set, stop as soon as this block is found nearby while walking, like 'diamond_ore'", required = false),
+        ToolParameter("findEntity", "string", "If set, stop as soon as this entity comes into view while walking, like 'villager', 'cow'", required = false)
+    )
+    override val isAction = true
+    override val timeoutMs = 130_000L
+
+    // mid walk scans run on the render thread ~once a sec so keep the radius small
+    private const val SCAN_BLOCK_RADIUS = 32
+    private const val SCAN_ENTITY_RADIUS = 48.0
+    private const val MIN_PROGRESS_BLOCKS = 8.0
+
+    override suspend fun perform(agent: Agent, args: Map<String, Any?>): ToolResult {
+        val player = agent.client.player ?: return ToolResult.failed("Not connected", ToolCodes.NOT_CONNECTED)
+        if (!agent.navigation.isAvailable) return ToolResult.failed("Exploring requires Baritone", ToolCodes.NO_BARITONE)
+
+        val direction = args.stringArg("direction")?.lowercase()
+            ?.takeIf { it in setOf("north", "south", "east", "west", "random") } ?: "random"
+        val findBlock = args.stringArg("findBlock")?.takeIf { it.isNotBlank() }
+        val findEntity = args.stringArg("findEntity")?.takeIf { it.isNotBlank() }
+
+        val pos = player.blockPosition()
+        val offset = 200
+        val (targetX, targetZ) = when (direction) {
+            "north" -> pos.x to (pos.z - offset)
+            "south" -> pos.x to (pos.z + offset)
+            "east" -> (pos.x + offset) to pos.z
+            "west" -> (pos.x - offset) to pos.z
+            else -> (pos.x + (-offset..offset).random()) to (pos.z + (-offset..offset).random())
+        }
+
+        val startMs = System.currentTimeMillis()
+        val blockId = findBlock?.let { Identifier.parse(it) }
+        val nav = if (findBlock == null && findEntity == null) agent.navigation.exploreOutcome(targetX, targetZ)
+        else agent.navigation.exploreUntilFoundOutcome(targetX, targetZ) {
+            (findEntity != null && agent.worldReader.findNearestEntity(findEntity, SCAN_ENTITY_RADIUS) != null) ||
+                (blockId != null && agent.worldReader.findNearestBlock(blockId, SCAN_BLOCK_RADIUS) != null)
+        }
+        val result = nav.result
+        if (result == PathResult.CANCELLED) {
+            val detail = if (nav.cause?.kind == StopKind.HAZARD) " (${nav.cause.detail})" else ""
+            return ToolResult.cancelled("Exploration cancelled$detail")
+        }
+        if (result == PathResult.NO_BARITONE) return ToolResult.failed("Baritone not available", ToolCodes.NO_BARITONE)
+
+        // ask again after the walk for the exact pos (the scan flag doesn't come back)
+        val entityPos = findEntity?.let { agent.worldReader.findNearestEntity(it, SCAN_ENTITY_RADIUS + 16)?.blockPosition() }
+        if (entityPos != null) return ToolResult.ok("While exploring $direction, $findEntity is now in view at (${entityPos.x}, ${entityPos.y}, ${entityPos.z})")
+        val foundBlockPos = blockId?.let { agent.worldReader.findNearestBlock(it, SCAN_BLOCK_RADIUS + 16) }
+        if (foundBlockPos != null) return ToolResult.ok("While exploring $direction, found $findBlock at (${foundBlockPos.x}, ${foundBlockPos.y}, ${foundBlockPos.z})")
+
+        val end = (agent.client.player ?: player).blockPosition()
+        return outcome(direction, listOfNotNull(findBlock, findEntity).joinToString("/").ifEmpty { null }, result,
+            pos.x to pos.z, end.x to end.z, targetX to targetZ, (System.currentTimeMillis() - startMs) / 1000,
+            agent.navigation.maxTravelBlocks, "(${end.x}, ${end.y}, ${end.z})")
+    }
+
+    // judge a leg with nothing found by real progress toward the heading, not baritone's exit code
+    internal fun outcome(
+        direction: String, target: String?, result: PathResult,
+        start: Pair<Int, Int>, end: Pair<Int, Int>, goal: Pair<Int, Int>,
+        seconds: Long, travelLimit: Int, at: String
+    ): ToolResult {
+        fun dist(a: Pair<Int, Int>, b: Pair<Int, Int>) = Math.hypot((a.first - b.first).toDouble(), (a.second - b.second).toDouble())
+        val gained = dist(start, goal) - dist(end, goal)
+        val moved = dist(start, end).toInt()
+        val none = target?.let { " but found no $it" } ?: ""
+        if (gained < MIN_PROGRESS_BLOCKS) {
+            val text = "Could not explore $direction: no progress from $at (moved $moved blocks in ${seconds}s). The way $direction is blocked " +
+                "(walled in, enclosed water, or blocks I may not break). Exploring $direction again won't help: try another direction, " +
+                "or dig, bridge or pillar out first."
+            return ToolResult.blocked(text, "explore $direction makes no progress from $at", ToolCodes.NO_PROGRESS)
+        }
+        return when {
+            result == PathResult.TOO_FAR -> ToolResult.ok("Explored $direction up to the $travelLimit-block travel limit, now at $at$none", ToolCodes.TOO_FAR)
+            dist(end, goal) <= 4 -> ToolResult.ok("Explored $direction ${gained.toInt()} blocks to $at$none")
+            else -> ToolResult.partial("Explored $direction ${gained.toInt()} blocks to $at$none, then stopped making progress " +
+                "(blocked or no path further $direction)", if (result == PathResult.TIMEOUT) ToolCodes.NO_PROGRESS else ToolCodes.INCOMPLETE)
+        }
+    }
+}

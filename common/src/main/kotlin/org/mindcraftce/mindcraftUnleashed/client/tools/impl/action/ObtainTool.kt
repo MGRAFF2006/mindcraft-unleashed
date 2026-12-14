@@ -1,0 +1,622 @@
+package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
+
+import org.mindcraftce.mindcraftUnleashed.core.tools.boolArg
+import org.mindcraftce.mindcraftUnleashed.core.tools.intArg
+import org.mindcraftce.mindcraftUnleashed.client.world.idString
+import org.mindcraftce.mindcraftUnleashed.core.tools.stringArg
+import net.minecraft.resources.Identifier
+import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionRegistry
+import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionStrategy
+import org.mindcraftce.mindcraftUnleashed.client.skills.CraftPlanner
+import org.mindcraftce.mindcraftUnleashed.client.skills.CraftStep
+import org.mindcraftce.mindcraftUnleashed.client.skills.CreativeSupply
+import org.mindcraftce.mindcraftUnleashed.client.skills.FluidKind
+import org.mindcraftce.mindcraftUnleashed.client.skills.FluidLogistics
+import org.mindcraftce.mindcraftUnleashed.client.skills.InventorySnapshot
+import org.mindcraftce.mindcraftUnleashed.client.skills.ItemNames
+import org.mindcraftce.mindcraftUnleashed.client.skills.RequiredDimension
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolParameter
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
+import org.mindcraftce.mindcraftUnleashed.client.tools.TypedTool
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
+import kotlin.math.abs
+
+object ObtainTool : TypedTool {
+    override val name = "obtain"
+    override val description = "Obtain an item end-to-end: plans the recipe tree, mines missing ores " +
+        "(moving to the right Y level and crafting the needed pickaxe tier first), smelts, crafts " +
+        "intermediates, fills buckets, and returns one combined result (gains, steps, blockers). " +
+        "Use it for standard chains (tools, armor, ingots, planks, buckets, obsidian) and modded items with a recipe or a " +
+        "machine definition; if it reports a blocker, solve that with the granular tools and call it again. " +
+        "plan=true only describes the chain (strategy per step, where it came from) without doing anything. " +
+        "In creative mode it takes the item straight from the creative inventory."
+    override val parameters = listOf(
+        ToolParameter("item", "string", "Item to obtain, like 'iron_pickaxe', 'oak_planks'"),
+        ToolParameter("count", "integer", "How many (default 1)", required = false),
+        ToolParameter("plan", "boolean", "Describe the plan only, do nothing (default false)", required = false)
+    )
+    override val isAction = true
+    override val timeoutMs = 600_000L
+
+    private const val MAX_PASSES = 5
+    // bare hands -> wood -> stone -> iron -> diamond pickaxe, plus one spare level
+    private const val MAX_DEPTH = 4
+    private const val Y_RELOCATE_SLACK = 8
+
+    override suspend fun perform(agent: Agent, args: Map<String, Any?>): ToolResult {
+        val itemName = args.stringArg("item") ?: return ToolResult.failed("No item specified", ToolCodes.BAD_ARGS)
+        val count = (args.intArg("count") ?: 1).coerceAtLeast(1)
+        val target = ItemNames.resolve(itemName) ?: return ToolResult.failed("Invalid item id '$itemName'", ToolCodes.BAD_ARGS)
+        if (args.boolArg("plan")) return ToolResult.ok(describePlan(agent, target, count))
+        return obtain(agent, target, count, depth = 0)
+    }
+
+    internal suspend fun obtainNested(agent: Agent, item: Identifier, count: Int, depth: Int): ToolResult =
+        if (depth >= MAX_DEPTH) ToolResult.blocked("acquisition chain too deep at ${idString(item)}",
+            "acquisition chain too deep at ${idString(item)}; get it manually", ToolCodes.INCOMPLETE)
+        else obtain(agent, item, count, depth + 1)
+
+    fun describePlan(agent: Agent, target: Identifier, count: Int): String {
+        val planner = CraftPlanner(agent.client)
+        val have = countOf(agent, target)
+        val lines = mutableListOf("Plan for ${idString(target)} x$count (have $have; nothing was done):")
+        if (have >= count) return lines.first() + " already held."
+        describeNode(agent, planner, target, count - have, 1, lines, mutableSetOf())
+        return lines.joinToString("\n")
+    }
+
+    private fun describeNode(agent: Agent, planner: CraftPlanner, id: Identifier, n: Int, indent: Int, lines: MutableList<String>, seen: MutableSet<Identifier>) {
+        val pad = "  ".repeat(indent)
+        if (indent > 6 || !seen.add(id)) {
+            lines += "$pad- ${idString(id)} x$n: (see above)"
+            return
+        }
+        val r = planner.resolve(id)
+        when (val s = r.strategy) {
+            is AcquisitionStrategy.Craft -> when (val plan = planner.plan(id, n)) {
+                is CraftPlanner.Plan.Ready -> lines += "$pad- ${idString(id)} x$n: craft [${r.source}] (everything is on hand)" +
+                    plan.steps.takeIf { it.isNotEmpty() }?.let { st -> " (then ${st.joinToString(", ") { "${idString(it.item)} x${it.count}" }})" }.orEmpty()
+                is CraftPlanner.Plan.Insufficient -> {
+                    lines += "$pad- ${idString(id)} x$n: craft [${r.source}]" +
+                        plan.steps.takeIf { it.isNotEmpty() }?.let { st -> " via ${st.joinToString(", ") { "${idString(it.item)} x${it.count}" }}" }.orEmpty() +
+                        "; raw materials short:"
+                    for ((leaf, k) in plan.missing) {
+                        if (leaf == id) lines += "$pad  - ${idString(leaf)} x$k: no usable recipe from here" +
+                            planner.acquisition.recipes.unhandled(id).takeIf { it.isNotEmpty() }?.let { "; ${AcquisitionRegistry.unhandledText(it)}" }.orEmpty()
+                        else describeNode(agent, planner, leaf, k, indent + 1, lines, seen)
+                    }
+                }
+            }
+            is AcquisitionStrategy.Process -> {
+                val perBatch = s.recipe.count.coerceAtLeast(1)
+                val batches = (n + perBatch - 1) / perBatch
+                lines += "$pad- ${idString(id)} x$n: ${describeLeaf(agent, planner, id)} [${r.source}], $batches batch(es)"
+                for (input in s.recipe.inputs) {
+                    val rep = input.accepted.firstOrNull { countOf(agent, it) > 0 } ?: input.accepted.first()
+                    val required = if (input.keep) input.count else input.count * batches
+                    val need = required - countOf(agent, rep)
+                    if (need > 0) describeNode(agent, planner, rep, need, indent + 1, lines, seen)
+                }
+            }
+            is AcquisitionStrategy.Smelt -> {
+                lines += "$pad- ${idString(id)} x$n: ${describeLeaf(agent, planner, id)} [${r.source}]"
+                val input = Identifier.parse(s.input)
+                val need = n - countOf(agent, input)
+                if (need > 0) describeNode(agent, planner, input, need, indent + 1, lines, seen)
+            }
+            else -> lines += "$pad- ${idString(id)} x$n: ${describeLeaf(agent, planner, id)} [${r.source}]"
+        }
+    }
+
+    private suspend fun obtain(agent: Agent, target: Identifier, count: Int, depth: Int): ToolResult {
+        val player = agent.client.player ?: return ToolResult.failed("Not connected", ToolCodes.NOT_CONNECTED)
+        if (CreativeSupply.available(agent.client)) return fromCreative(agent, target, count)
+        val planner = CraftPlanner(agent.client)
+        val log = mutableListOf<String>()
+        val before = InventorySnapshot.take(player)
+
+        var pass = 0
+        var blocker: String? = null
+        while (pass++ < MAX_PASSES) {
+            val needed = count - countOf(agent, target)
+            if (needed <= 0) break
+
+            when (val plan = planner.plan(target, needed)) {
+                is CraftPlanner.Plan.Ready -> {
+                    val r = agent.crafting.craft(target, needed)
+                    log += "craft ${idString(target)} x$needed: ${r.message.firstLine()}"
+                    if (!r.success) {
+                        blocker = r.message.firstLine()
+                        break
+                    }
+                }
+                is CraftPlanner.Plan.Insufficient -> {
+                    val beforeCounts = plan.missing.keys.associateWith { countOf(agent, it) }
+                    val leafBlockers = mutableListOf<String>()
+                    for ((raw, n) in plan.missing) {
+                        acquireLeaf(agent, planner, raw, n, log, depth, plan.steps)
+                            ?.let { leafBlockers += it }
+                    }
+                    val progressed = plan.missing.keys.any { countOf(agent, it) > beforeCounts.getValue(it) }
+                    if (!progressed) {
+                        blocker = if (leafBlockers.isNotEmpty()) leafBlockers.joinToString("; ")
+                        else "missing " + plan.missing.entries.joinToString("; ") { (id, n) ->
+                            "$n ${idString(id)}: ${describeLeaf(agent, planner, id)}"
+                        }
+                        break
+                    }
+                    blocker = null
+                }
+            }
+        }
+
+        val have = countOf(agent, target)
+        val gains = InventorySnapshot.formatGains(
+            InventorySnapshot.diff(before, InventorySnapshot.take(player))
+        )
+        val status = if (have >= count) "SUCCESS" else "INCOMPLETE ($have/$count)"
+        val text = buildString {
+            append("obtain ${idString(target)} x$count: $status. Inventory gains: $gains")
+            if (log.isNotEmpty()) {
+                appendLine()
+                append("Steps:\n")
+                append(log.joinToString("\n") { "  - $it" })
+            }
+            if (have < count && blocker != null) {
+                appendLine()
+                append("Blocker: $blocker")
+            }
+        }
+        return when {
+            have >= count -> ToolResult.ok(text)
+            blocker != null -> ToolResult.blocked(text, blocker, ToolCodes.INCOMPLETE)
+            gains != "nothing" -> ToolResult.partial(text, ToolCodes.INCOMPLETE)
+            else -> ToolResult.failed(text, ToolCodes.INCOMPLETE)
+        }
+    }
+
+    private suspend fun fromCreative(agent: Agent, target: Identifier, count: Int): ToolResult {
+        val need = count - countOf(agent, target)
+        if (need <= 0) return ToolResult.ok("obtain ${idString(target)} x$count: SUCCESS. Already held ${countOf(agent, target)}.")
+        val got = when (val g = CreativeSupply.give(agent.client, target, need) { countOf(agent, target) }) {
+            is CreativeSupply.Given.Got -> g.count
+            CreativeSupply.Given.Unknown -> return ToolResult.failed("No item '${idString(target)}' exists in this game" +
+                ItemNames.alternatives(target).takeIf { it.isNotEmpty() }?.let { a -> " (did you mean ${a.joinToString(" or ") { idString(it) }}?)" }.orEmpty(),
+                ToolCodes.NOT_FOUND)
+            CreativeSupply.Given.NotListed -> return ToolResult.failed("'${idString(target)}' is not in the creative inventory: it is an " +
+                "internal block that placing another item creates (like a holder for parts or cables). Obtain the item that is placed instead.",
+                ToolCodes.NOT_FOUND)
+        }
+        val have = countOf(agent, target)
+        val text = "obtain ${idString(target)} x$count: ${if (have >= count) "SUCCESS" else "INCOMPLETE ($have/$count)"}. " +
+            "Took $got from the creative inventory (creative mode)."
+        return when {
+            have >= count -> ToolResult.ok(text)
+            got > 0 -> ToolResult.partial("$text The inventory is full.", ToolCodes.INCOMPLETE)
+            else -> ToolResult.failed("$text No free inventory slot.", ToolCodes.INCOMPLETE)
+        }
+    }
+
+    private suspend fun acquireLeaf(
+        agent: Agent,
+        planner: CraftPlanner,
+        id: Identifier,
+        n: Int,
+        log: MutableList<String>,
+        depth: Int,
+        // later craft steps, smelting reserves their burnables so fuel never eats them
+        pendingSteps: List<CraftStep> = emptyList()
+    ): String? {
+        if (depth > MAX_DEPTH) return "acquisition chain too deep at ${id.path}; get it manually"
+        val strategy = strategyFor(planner, id)
+
+        strategy.requiredDimension?.let { required ->
+            val world = agent.client.level ?: return "Not connected"
+            val current = DimensionTravel.dimensionOf(world)
+            if (current != null && current != required) {
+                val canTravel = required != RequiredDimension.END &&
+                    current != RequiredDimension.END && depth < MAX_DEPTH
+                if (!canTravel) return travelBlocker(id, required, current)
+                log += "${id.path} needs the ${required.name.lowercase()}, traveling"
+                DimensionTravel.travelTo(agent, required, log) { itemId, cnt ->
+                    obtain(agent, itemId, cnt, depth + 1).text
+                }?.let { blocker ->
+                    return "can't reach the ${required.name.lowercase()} for ${id.path}: $blocker"
+                }
+            }
+        }
+
+        val remaining = n - withdrawFromKnownChests(agent, id, n, log)
+        if (remaining <= 0) return null
+
+        return runLeaf(agent, planner, id, strategy, remaining, log, depth, pendingSteps)
+    }
+
+    private suspend fun runLeaf(
+        agent: Agent,
+        planner: CraftPlanner,
+        id: Identifier,
+        strategy: AcquisitionStrategy,
+        remaining: Int,
+        log: MutableList<String>,
+        depth: Int,
+        pendingSteps: List<CraftStep>,
+        failedScripts: Set<AcquisitionStrategy.Scripted> = emptySet()
+    ): String? {
+        return when (strategy) {
+            is AcquisitionStrategy.Smelt ->
+                smeltLeaf(agent, planner, id, strategy.input, remaining, log, depth, pendingSteps)
+            is AcquisitionStrategy.Mine -> mineLeaf(agent, id, strategy, remaining, log, depth)
+            is AcquisitionStrategy.Farm -> farmLeaf(agent, id, strategy, log)
+            is AcquisitionStrategy.Hunt -> huntLeaf(agent, id, strategy, remaining, log, depth)
+            is AcquisitionStrategy.Fish -> fishLeaf(agent, id, remaining, log, depth)
+            is AcquisitionStrategy.Interact -> interactLeaf(agent, id, remaining, log, depth)
+            is AcquisitionStrategy.Process -> processLeaf(agent, id, strategy, remaining, log, depth)
+            is AcquisitionStrategy.Scripted -> scriptedLeaf(agent, planner, id, strategy, remaining, log, depth, pendingSteps, failedScripts)
+            is AcquisitionStrategy.Unobtainable -> strategy.reason
+            // only on a recipe cycle or the depth cap, recursing won't help
+            is AcquisitionStrategy.Craft ->
+                "could not plan a craft chain for ${id.path} (recipe loop or tree too deep); " +
+                    "craft its ingredients separately, then craft it directly"
+        }
+    }
+
+    private suspend fun withdrawFromKnownChests(
+        agent: Agent,
+        id: Identifier,
+        n: Int,
+        log: MutableList<String>
+    ): Int {
+        val near = agent.client.player?.blockPosition() ?: return 0
+        val dim = agent.currentDimension()
+        var gained = 0
+        for (entry in agent.containerMemory.sourcesFor(id, near, dimension = dim)) {
+            if (gained >= n) break
+            val before = countOf(agent, id)
+            val r = ContainerTool.withdraw(agent, entry.pos, id, n - gained)
+            val got = countOf(agent, id) - before
+            log += "withdraw ${id.path} from chest (${entry.pos.x}, ${entry.pos.y}, ${entry.pos.z}): ${r.firstLine()}"
+            if (r.code in CHEST_UNREACHABLE) agent.containerMemory.forget(entry.pos, dim)
+            if (got > 0) gained += got
+        }
+        return gained
+    }
+
+    private fun travelBlocker(id: Identifier, required: RequiredDimension, current: RequiredDimension): String {
+        val how = when (required) {
+            RequiredDimension.NETHER -> "use travelToDimension(nether), or build a portal " +
+                "(10 obsidian frame + flint_and_steel) and walk through it"
+            RequiredDimension.OVERWORLD -> "use travelToDimension(overworld), or go back through a portal"
+            RequiredDimension.END -> "find the stronghold end portal (needs eyes of ender) and enter it"
+        }
+        return "${id.path} is only obtainable in the ${required.name.lowercase()} and you are in the " +
+            "${current.name.lowercase()}: $how, then call obtain again"
+    }
+
+    private suspend fun smeltLeaf(
+        agent: Agent,
+        planner: CraftPlanner,
+        id: Identifier,
+        inputName: String,
+        n: Int,
+        log: MutableList<String>,
+        depth: Int,
+        pendingSteps: List<CraftStep> = emptyList()
+    ): String? {
+        val input = Identifier.parse(inputName)
+        val haveInput = countOf(agent, input)
+        if (haveInput < n) {
+            acquireLeaf(agent, planner, input, n - haveInput, log, depth, pendingSteps)?.let { return it }
+        }
+        val available = countOf(agent, input)
+        if (available <= 0) return "no $inputName to smelt into ${id.path}"
+        val r = agent.crafting.smelt(
+            input, minOf(n, available),
+            reservedFuel = planner.ingredientReservations(pendingSteps)
+        )
+        log += "smelt $inputName x${minOf(n, available)}: ${r.message.firstLine()}"
+        return if (r.success) null else r.message.firstLine()
+    }
+
+    private suspend fun mineLeaf(
+        agent: Agent,
+        id: Identifier,
+        strategy: AcquisitionStrategy.Mine,
+        n: Int,
+        log: MutableList<String>,
+        depth: Int
+    ): String? {
+        val firstBlock = strategy.blocks.first()
+        val check = MiningRequirements.check(agent, firstBlock)
+        if (check.requiredTool != null) {
+            val tier = strategy.requiredTier
+                ?: return "${id.path} needs ${check.requiredTool} to mine; obtain that first"
+            if (depth >= MAX_DEPTH) return "${id.path} needs ${check.requiredTool}; obtain $tier first"
+            log += "mining $firstBlock needs ${check.requiredTool} -> obtaining $tier first"
+            val sub = obtain(agent, Identifier.parse(tier), 1, depth + 1)
+            log += "obtain $tier: ${sub.firstLine()}"
+            if (MiningRequirements.check(agent, firstBlock).requiredTool != null) {
+                return "cannot mine $firstBlock for ${id.path}: needs ${check.requiredTool} and " +
+                    "obtaining a $tier failed: ${sub.text.lineSequence().lastOrNull()?.trim() ?: ""}"
+            }
+        }
+
+        val blocks = strategy.blocks.joinToString(",")
+        var r = MineTool.mine(agent, strategy.blocks, n)
+        log += "mine $blocks x$n: ${r.firstLine()}"
+
+        // nothing reachable at the wrong depth is a location problem, go to the ore's Y once and retry
+        val playerY = agent.client.player?.blockPosition()?.y
+        if (strategy.preferredY != null && playerY != null &&
+            abs(playerY - strategy.preferredY) > Y_RELOCATE_SLACK &&
+            r.code == ToolCodes.NOT_FOUND
+        ) {
+            val rr = GoToYLevelTool.perform(agent, mapOf("y" to strategy.preferredY))
+            log += "goToYLevel ${strategy.preferredY}: ${rr.firstLine()}"
+            if (rr.status == ToolStatus.OK) {
+                r = MineTool.mine(agent, strategy.blocks, n)
+                log += "mine $blocks x$n (at Y=${strategy.preferredY}): ${r.firstLine()}"
+            }
+        }
+
+        // other shortfalls show up as no progress next pass
+        return if (r.code == ToolCodes.MISSING_TOOL || r.code == ToolCodes.NO_BARITONE)
+            r.firstLine() else null
+    }
+
+    // limited per pass, baritone's farm process can idle waiting for regrowth
+    private const val FARM_WINDOW_MS = 60_000L
+    private const val FARM_SCAN_RADIUS = 48
+
+    private suspend fun farmLeaf(
+        agent: Agent,
+        id: Identifier,
+        strategy: AcquisitionStrategy.Farm,
+        log: MutableList<String>
+    ): String? {
+        if (!agent.navigation.isAvailable) return "farming ${id.path} requires Baritone"
+        val planted = strategy.blocks.any {
+            agent.worldReader.findBlocksFast(Identifier.parse(it), 1, FARM_SCAN_RADIUS).isNotEmpty()
+        }
+        if (!planted) {
+            return "no ${strategy.blocks.joinToString("/")} planted within $FARM_SCAN_RADIUS blocks; " +
+                "find a village farm or plant some first, then call obtain again"
+        }
+
+        val before = countOf(agent, id)
+        val result = agent.navigation.farm(FARM_SCAN_RADIUS, FARM_WINDOW_MS)
+        CollectTool.execute(agent, mapOf("radius" to 16))
+        val gained = countOf(agent, id) - before
+        log += "farm ${strategy.blocks.joinToString("/")}: +$gained ${id.path} ($result)"
+
+        return if (gained > 0) null
+        else "farmed the ${strategy.blocks.joinToString("/")} field but harvested no ${id.path}: " +
+            "the crops are probably not mature yet; wait for growth (or plant more), then call obtain again"
+    }
+
+    private suspend fun huntLeaf(
+        agent: Agent,
+        id: Identifier,
+        strategy: AcquisitionStrategy.Hunt,
+        n: Int,
+        log: MutableList<String>,
+        depth: Int
+    ): String? {
+        val maxAttempts = n * 2 + 3
+        var attempts = 0
+        var consecutiveNotFound = 0
+        var lastFailure: String? = null
+
+        while (countOf(agent, id) < n && attempts++ < maxAttempts) {
+            if (strategy.preferShear && shearAttempt(agent, strategy, log, depth)) {
+                CollectTool.execute(agent, mapOf("radius" to 12))
+                consecutiveNotFound = 0
+                continue
+            }
+
+            val entity = strategy.entities[(attempts - 1) % strategy.entities.size]
+            val r = HuntEntityTool.perform(agent, mapOf("entityType" to entity, "count" to 1, "maxLegs" to 3))
+            log += "hunt $entity (for ${id.path}): ${r.firstLine()}"
+
+            if (r.code == ToolCodes.NOT_FOUND) {
+                if (++consecutiveNotFound >= 2) {
+                    return "no ${strategy.entities.joinToString("/")} found nearby (" +
+                        (strategy.note ?: "wrong biome, time of day, or light level") +
+                        "); move to where they spawn (or wait for night), then call obtain again"
+                }
+            } else {
+                consecutiveNotFound = 0
+                if (r.code == ToolCodes.ENGAGE_FAILED || r.code == ToolCodes.UNREACHABLE) lastFailure = r.firstLine()
+            }
+
+            CollectTool.execute(agent, mapOf("radius" to 12))
+        }
+
+        val have = countOf(agent, id)
+        return if (have >= n) null
+        else lastFailure
+            ?: "hunted ${strategy.entities.joinToString("/")} but only got $have/$n ${id.path} " +
+                "in $maxAttempts attempts (drops are random; call obtain again to keep hunting)"
+    }
+
+    private suspend fun fishLeaf(agent: Agent, id: Identifier, n: Int, log: MutableList<String>, depth: Int): String? {
+        val rod = Identifier.parse("fishing_rod")
+        if (countOf(agent, rod) == 0) {
+            if (depth >= MAX_DEPTH) return "need a fishing_rod (3 stick + 2 string) to fish for ${id.path}"
+            val sub = obtain(agent, rod, 1, depth + 1)
+            log += "obtain fishing_rod: ${sub.firstLine()}"
+            if (countOf(agent, rod) == 0)
+                return "need a fishing_rod to fish for ${id.path} and obtaining one failed: ${sub.blocker ?: sub.firstLine()}"
+        }
+        val goal = countOf(agent, id) + n
+        val r = FishTool.fish(agent, catches = (n * 2 + 1).coerceAtMost(10)) { countOf(agent, id) >= goal }
+        log += "fish for ${id.path}: ${r.firstLine()}"
+        // partial haul gets another pass, no water / no bites / hooked mob is a blocker
+        return if (r.succeeded) null else r.firstLine()
+    }
+
+    private suspend fun shearAttempt(
+        agent: Agent,
+        strategy: AcquisitionStrategy.Hunt,
+        log: MutableList<String>,
+        depth: Int
+    ): Boolean {
+        val shears = Identifier.parse("shears")
+        if (countOf(agent, shears) == 0 && depth < MAX_DEPTH) {
+            val sub = obtain(agent, shears, 1, depth + 1)
+            log += "obtain shears (to shear instead of kill): ${sub.firstLine()}"
+        }
+        if (countOf(agent, shears) == 0) return false
+        val r = InteractEntityTool.shear(agent, strategy.entities.first())
+        log += "shear ${strategy.entities.first()}: ${r.firstLine()}"
+        return r.status == ToolStatus.OK
+    }
+
+    private suspend fun interactLeaf(
+        agent: Agent,
+        id: Identifier,
+        n: Int,
+        log: MutableList<String>,
+        depth: Int
+    ): String? = when (id.path) {
+        "water_bucket" -> fillBucket(agent, "water", log, depth)
+        "lava_bucket" -> fillBucket(agent, "lava", log, depth)
+        "milk_bucket" -> milkBucket(agent, log, depth)
+        "obsidian" -> ObsidianCasting.cast(agent, n, log) { itemId, count ->
+            if (depth >= MAX_DEPTH) "skipped: acquisition chain too deep at ${itemId.path}"
+            else obtain(agent, itemId, count, depth + 1).text
+        }
+        else -> "no interaction chain implemented for ${id.path}"
+    }
+
+    private suspend fun ensureBucket(agent: Agent, log: MutableList<String>, depth: Int): String? {
+        val bucket = Identifier.parse("bucket")
+        if (countOf(agent, bucket) > 0) return null
+        if (depth >= MAX_DEPTH) return "need an empty bucket (craft from 3 iron ingots) first"
+        val sub = obtain(agent, bucket, 1, depth + 1)
+        log += "obtain bucket: ${sub.firstLine()}"
+        return if (countOf(agent, bucket) > 0) null
+        else "need an empty bucket (3 iron ingots) and obtaining one failed: " +
+            (sub.text.lineSequence().lastOrNull()?.trim() ?: "")
+    }
+
+    private suspend fun fillBucket(agent: Agent, fluid: String, log: MutableList<String>, depth: Int): String? {
+        ensureBucket(agent, log, depth)?.let { return it }
+        val kind = if (fluid == "lava") FluidKind.LAVA else FluidKind.WATER
+        val filledId = Identifier.parse(kind.filledBucketId)
+        val before = countOf(agent, filledId)
+        val pools = if (kind == FluidKind.LAVA) FluidLogistics.ensureLavaPool(agent, desiredSources = 1, log = log)
+        else FluidLogistics.findPools(agent, FluidKind.WATER, radius = 128, desiredSources = 1)
+        if (pools.isEmpty()) {
+            return "no reachable $fluid source within 128 blocks; explore to find $fluid, then call obtain again"
+        }
+        val got = FluidLogistics.scoop(agent, kind, count = 1, desiredPoolSources = 1, knownPools = pools)
+        val after = countOf(agent, filledId)
+        log += "fill bucket with $fluid (+$got)"
+        return if (after > before) null
+        else "filling the bucket with $fluid failed: no safe reachable rim with line of sight to a source block"
+    }
+
+    private suspend fun milkBucket(agent: Agent, log: MutableList<String>, depth: Int): String? {
+        ensureBucket(agent, log, depth)?.let { return it }
+        val r = InteractEntityTool.milk(agent)
+        log += "milkCow: ${r.firstLine()}"
+        return if (countOf(agent, Identifier.parse("milk_bucket")) > 0) null else r.firstLine()
+    }
+
+    private fun strategyFor(planner: CraftPlanner, id: Identifier): AcquisitionStrategy = planner.resolve(id).strategy
+
+    private suspend fun scriptedLeaf(
+        agent: Agent,
+        planner: CraftPlanner,
+        id: Identifier,
+        s: AcquisitionStrategy.Scripted,
+        n: Int,
+        log: MutableList<String>,
+        depth: Int,
+        pendingSteps: List<CraftStep>,
+        failed: Set<AcquisitionStrategy.Scripted>
+    ): String? {
+        val before = countOf(agent, id)
+        val r = agent.scriptEngine.callPackProvider(s.pack, s.key, id.toString(), n, depth)
+        log += "script ${s.pack} for ${idString(id)} x$n: ${r.firstLine()}"
+        if (countOf(agent, id) > before) return null
+        val skipped = failed + s
+        val next = AcquisitionRegistry.resolve(id, planner.acquisition) { it in skipped }
+        log += "pack ${s.pack}'s script got no ${idString(id)}, falling back to ${next.source}"
+        return when (val strategy = next.strategy) {
+            is AcquisitionStrategy.Craft -> agent.crafting.craft(id, n).let { c -> if (c.success) null else c.message.firstLine() }
+            is AcquisitionStrategy.Unobtainable -> "pack ${s.pack}'s script failed (${r.blocker ?: r.firstLine()}) and nothing else makes ${idString(id)}"
+            else -> runLeaf(agent, planner, id, strategy, n, log, depth, pendingSteps, skipped)
+        }
+    }
+
+    private suspend fun processLeaf(
+        agent: Agent,
+        id: Identifier,
+        s: AcquisitionStrategy.Process,
+        n: Int,
+        log: MutableList<String>,
+        depth: Int
+    ): String? {
+        val batches = (n + s.recipe.count - 1) / s.recipe.count
+        val loads = mutableListOf<Pair<Identifier, Int>>()
+        for (input in s.recipe.inputs) {
+            val need = if (input.keep) input.count else input.count * batches
+            val rep = input.accepted.firstOrNull { countOf(agent, it) >= need }
+                ?: input.accepted.maxByOrNull { countOf(agent, it) }?.takeIf { countOf(agent, it) > 0 }
+                ?: input.accepted.first()
+            if (countOf(agent, rep) < need) {
+                if (depth >= MAX_DEPTH) return "need $need ${idString(rep)} for ${idString(id)}; get it first"
+                val sub = obtain(agent, rep, need, depth + 1)
+                log += "obtain ${idString(rep)} x$need (input for ${idString(id)}): ${sub.firstLine()}"
+                if (countOf(agent, rep) == 0) return "no ${idString(rep)} to process into ${idString(id)}: ${sub.blocker ?: sub.firstLine()}"
+            }
+            loads += rep to minOf(need, countOf(agent, rep))
+        }
+        val used = loads.zip(s.recipe.inputs).filter { !it.second.keep }
+        val want = (used.minOfOrNull { (load, input) -> load.second / input.count } ?: batches) * s.recipe.count
+        return ProcessRunner.run(agent, s.machine, id, want.coerceAtMost(n).coerceAtLeast(1), loads, log, s.recipe.inputs.map { it.role }) { item ->
+            if (depth >= MAX_DEPTH) "acquisition chain too deep" else obtain(agent, item, 1, depth + 1).let { if (it.succeeded) null else it.blocker ?: it.firstLine() }
+        }
+    }
+
+    private fun describeLeaf(agent: Agent, planner: CraftPlanner, id: Identifier): String =
+        when (val s = strategyFor(planner, id)) {
+            is AcquisitionStrategy.Mine -> buildString {
+                append("mine ${s.blocks.joinToString("/")}")
+                s.preferredY?.let { append(" near Y=$it") }
+                s.requiredDimension?.let { append(" (in the ${it.name.lowercase()})") }
+                val check = MiningRequirements.check(agent, s.blocks.first())
+                if (check.requiredTool != null) append(" (needs ${check.requiredTool}: not held, obtain it first)")
+                else append(" (tool: held)")
+            }
+            is AcquisitionStrategy.Hunt -> buildString {
+                append("hunt ${s.entities.joinToString("/")}")
+                if (s.preferShear) append(" (shears if possible)")
+                s.requiredDimension?.let { append(" in the ${it.name.lowercase()}") }
+                s.note?.let { append(" ($it)") }
+            }
+            is AcquisitionStrategy.Farm -> buildString {
+                append("harvest ${s.blocks.joinToString("/")} (farm process, mature crops only)")
+                s.requiredDimension?.let { append(" in the ${it.name.lowercase()}") }
+            }
+            is AcquisitionStrategy.Smelt -> "smelt ${s.input} in a furnace"
+            is AcquisitionStrategy.Process -> "process in ${s.machine.id} (${s.machine.blocks.joinToString("/") { idString(Identifier.parse(it)) }}) from " +
+                s.recipe.inputs.joinToString(" + ") { "${it.count}x ${it.accepted.joinToString("/") { a -> idString(a) }}" } +
+                " -> ${s.recipe.count}x per batch"
+            is AcquisitionStrategy.Fish -> "fish with a fishing_rod at open water (${s.note})"
+            is AcquisitionStrategy.Interact -> s.description
+            is AcquisitionStrategy.Scripted -> "scripted by pack ${s.pack}: ${s.description}"
+            is AcquisitionStrategy.Unobtainable -> s.reason
+            is AcquisitionStrategy.Craft -> "craft ${idString(id)} from its recipe"
+        }
+
+    private fun countOf(agent: Agent, id: Identifier): Int = agent.inventoryOps.countItem(id)
+
+    private val CHEST_UNREACHABLE = setOf(ToolCodes.UNREACHABLE, ToolCodes.TIMEOUT, ToolCodes.OPEN_FAILED)
+
+    private fun String.firstLine(): String = lineSequence().first().trim()
+}

@@ -1,0 +1,25 @@
+id: sleep
+title: Place a carried bed at night and sleep in it
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: "14000"
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 0.5 -60 0.5 0 0
+  - give {bot} minecraft:white_bed 1
+  # counts bed entries regardless of what happens to time after
+  - scoreboard objectives add bench_slept minecraft.custom:minecraft.sleep_in_bed
+task:
+  chat: { sender: Tester, message: "It's night. Place the bed you are carrying and sleep in it." }
+timeout: 4m
+success:
+  - rcon: "scoreboard players get {bot} bench_slept"
+    expect: { countAtLeast: 1 }
+failure:
+  - event: death
+budget: { usd: 0.12 }

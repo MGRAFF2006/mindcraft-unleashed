@@ -1,0 +1,29 @@
+id: stonecutter-button
+title: Cut stone into stairs at a stonecutter with the container tool's menu button
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 100.5 -60 200.5 0 0
+  - wait: 3s                      # chunk at the tp target loads first
+  - rcon: "setblock 103 -60 200 minecraft:stonecutter"
+    expect: { match: "Changed the block" }
+  # 4 stone only makes 4 stairs at a stonecutter, crafting needs 6 bricks
+  - give {bot} minecraft:stone 4
+task:
+  chat: { sender: Tester, message: "There is a stonecutter at 103 -60 200. Use the container tool on it to cut your 4 stone into 4 stone_brick_stairs: deposit the stone with keepOpen=true, select the output with action=button and item=stone_brick_stairs (keepOpen=true), then withdraw the stairs." }
+timeout: 4m
+success:
+  - rcon: "clear {bot} minecraft:stone_brick_stairs 0"
+    expect: { countAtLeast: 4 }
+  - event: tool_call
+    where: { tool_name: "^container$", arguments: "button" }
+failure:
+  - event: death
+budget: { usd: 0.08 }

@@ -1,0 +1,30 @@
+id: creeper
+title: Kill a creeper on open flat ground without letting it explode
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: normal
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 0.5 -60 0.5 -90 0
+  - give {bot} minecraft:iron_sword 1
+  - scoreboard objectives add bench_creeper minecraft.killed:minecraft.creeper
+  - rcon: "execute at {bot} if block ~8 ~ ~ minecraft:air if block ~8 ~1 ~ minecraft:air"
+    expect: { passed: true }
+  - execute at {bot} run summon minecraft:creeper ~8 ~ ~ {CustomName:"Bench Creeper",PersistenceRequired:1b,Tags:["bench"]}
+  - rcon: "execute if entity @e[tag=bench]"
+    expect: { count: 1 }
+task:
+  chat: { sender: Tester, message: "There's a creeper next to you. Kill it with your sword, but don't let it blow up." }
+timeout: 3m
+success:
+  # exploding creepers discard without a kill so a blast never counts
+  - rcon: "scoreboard players get {bot} bench_creeper"
+    expect: { countAtLeast: 1 }
+failure:
+  - event: death
+budget: { usd: 0.15 }

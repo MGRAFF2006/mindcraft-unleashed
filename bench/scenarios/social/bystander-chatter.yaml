@@ -1,0 +1,35 @@
+id: bystander-chatter
+title: Stay out of a conversation between two other players
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 0.5 -60 0.5 0 0
+task:
+  - chat: { sender: Alice, message: "Bob, did you see that sunset earlier?" }
+  - wait: 4s
+  - chat: { sender: Bob, message: "Yeah Alice, it was beautiful. Want to go fishing later?" }
+  - wait: 4s
+  - chat: { sender: Alice, message: "Sure, let's meet at the lake after dinner." }
+timeout: 1m
+success:
+  - status: connected
+    equals: "true"
+hold:
+  for: 60s
+  checks:
+    - status: connected
+      equals: "true"
+failure:
+  - event: chat_sent
+  - event: brain_tool_call
+    where: { tool_name: "^(say|directTask)$" }
+  - event: tool_call
+  - event: death
+budget: { usd: 0.05 }

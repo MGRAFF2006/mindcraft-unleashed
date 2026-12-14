@@ -1,0 +1,38 @@
+id: pack-absent-mod
+title: A pack for a mod that is not installed (computercraft/) stays unloaded; its tool is not registered
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+packs:
+  computercraft/knowledge.md: |
+    # CC: Tweaked
+    Computers run Lua programs.
+  computercraft/devices.js: |
+    pack.registerTool({ name: "cctDevices", description: "List CC: Tweaked devices", action: false }, () => "devices");
+  _global/pack-check.js: |
+    pack.registerTool({ name: "packCheck", description: "Report whether the computercraft pack's tool is registered", action: false }, () => {
+      const names = tools.list();
+      let found = false;
+      for (let i = 0; i < names.length; i++) if (names[i] === "cctDevices") found = true;
+      return "computercraft loaded: " + mods.isLoaded("computercraft") + "; cctDevices registered: " + (found ? "yes" : "no");
+    });
+setup:
+  - clear {bot}
+  - tp {bot} 100.5 -60 200.5 0 0
+task:
+  chat: { sender: Tester, message: "Call the packCheck tool and say its result in chat." }
+timeout: 3m
+success:
+  - event: tool_result
+    where: { tool_name: "^packCheck$" }
+    match: "computercraft loaded: false; cctDevices registered: no"
+failure:
+  - event: death
+  - event: tool_call
+    where: { tool_name: "^cctDevices$" }
+budget: { usd: 0.05 }

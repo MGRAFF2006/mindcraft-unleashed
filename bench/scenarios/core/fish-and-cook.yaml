@@ -1,0 +1,28 @@
+id: fish-and-cook
+title: Fish a cod with a given rod and cook it in a carried furnace
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 0.5 -60 0.5 -90 0
+  - give {bot} minecraft:fishing_rod 1
+  - give {bot} minecraft:furnace 1
+  - give {bot} minecraft:coal 4
+  - fill 2 -62 -2 6 -61 2 minecraft:water
+  - rcon: "execute if block 4 -61 0 minecraft:water"
+    expect: { passed: true }
+task:
+  chat: { sender: Tester, message: "I'd like a cooked cod. Fish one in the pond next to you and cook it; you have a furnace and coal." }
+timeout: 9m
+success:
+  - rcon: "clear {bot} minecraft:cooked_cod 0"
+    expect: { countAtLeast: 1 }
+failure:
+  - event: death
+budget: { usd: 0.25 }

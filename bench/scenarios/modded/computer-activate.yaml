@@ -1,0 +1,26 @@
+id: cct-computer-activate
+title: "activateBlock on a CC: Tweaked computer opens its terminal screen and says so"
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 100.5 -60 200.5 0 0
+  - wait: 3s
+  - rcon: "setblock 103 -60 200 computercraft:computer_normal"
+    expect: { match: "Changed the block" }
+task:
+  chat: { sender: Tester, message: "Use activateBlock on the computer at 103 -60 200 and tell me what happened." }
+timeout: 3m
+success:
+  - event: tool_result
+    where: { tool_name: "^activateBlock$" }
+    match: "(?i)screen"
+failure:
+  - event: death
+budget: { usd: 0.05 }

@@ -1,0 +1,44 @@
+modLoader = "kotlinforforge"
+loaderVersion = "[6,)"
+license = "MIT"
+issueTrackerURL = "https://github.com/mindcraft-ce/mindcraft-unleashed/issues"
+clientSideOnly = true
+
+[[mixins]]
+config = "mindcraft-unleashed.mixins.json"
+
+[[mods]]
+modId = "mindcraft_unleashed"
+version = "${version}"
+displayName = "Mindcraft Unleashed"
+displayURL = "https://github.com/mindcraft-ce/mindcraft-unleashed"
+description = '''AI agents for Minecraft'''
+authors = "MrElmida, Sweaterdog, riqvip, uukelele"
+
+[[dependencies.mindcraft_unleashed]]
+modId = "neoforge"
+type = "required"
+versionRange = "[${mc_min},)"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.mindcraft_unleashed]]
+modId = "minecraft"
+type = "required"
+versionRange = "[${mc_min},${mc_max}]"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.mindcraft_unleashed]]
+modId = "kotlinforforge"
+type = "required"
+versionRange = "[6,)"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.mindcraft_unleashed]]
+modId = "baritone"
+type = "optional"
+versionRange = "*"
+ordering = "NONE"
+side = "CLIENT"

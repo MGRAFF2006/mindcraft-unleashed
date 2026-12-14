@@ -1,0 +1,26 @@
+id: fish-pond
+title: Catch fish with a given rod in a pond beside the bot
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 0.5 -60 0.5 -90 0
+  - give {bot} minecraft:fishing_rod 1
+  - fill 2 -62 -2 6 -61 2 minecraft:water
+  - rcon: "execute if block 4 -61 0 minecraft:water"
+    expect: { passed: true }
+task:
+  chat: { sender: Tester, message: "There's a pond right next to you. Catch at least three fish with your fishing rod." }
+timeout: 6m
+success:
+  - rcon: "clear {bot} #minecraft:fishes 0"
+    expect: { countAtLeast: 2 }
+failure:
+  - event: death
+budget: { usd: 0.15 }

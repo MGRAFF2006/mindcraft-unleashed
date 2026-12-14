@@ -1,0 +1,27 @@
+id: pack-tool
+title: The model finds and calls a tool a pack script registered
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+packs:
+  _global/bench-secret.js: |
+    pack.registerTool({ name: "benchSecret", description: "Returns the secret word for the bench test", action: false },
+      () => "The secret word is " + ["mar", "ble"].join("") + "-" + (6 * 7));
+setup:
+  - clear {bot}
+  - tp {bot} 100.5 -60 200.5 0 0
+task:
+  chat: { sender: Tester, message: "Use the benchSecret tool and say the secret word it returns in chat." }
+timeout: 3m
+success:
+  - event: tool_call
+    where: { tool_name: "^benchSecret$" }
+  - log: "<{bot}> .*(?i)marble-42"
+failure:
+  - event: death
+budget: { usd: 0.05 }

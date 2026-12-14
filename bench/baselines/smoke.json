@@ -1,0 +1,44 @@
+{
+    "suite": "smoke",
+    "mc": "26.3",
+    "model": "openai/gpt-6-luna",
+    "runId": "20261019-072947",
+    "acceptedAt": "2026-10-19T04:37:27.637686337Z",
+    "scenarios": {
+        "combat-zombie": {
+            "passRate": 1.0,
+            "medianTimeMs": 6172,
+            "medianCostUsd": 1.66473E-4
+        },
+        "iron-pipeline": {
+            "passRate": 1.0,
+            "medianTimeMs": 76167,
+            "medianCostUsd": 0.001032279
+        },
+        "milk-shear": {
+            "passRate": 1.0,
+            "medianTimeMs": 9146,
+            "medianCostUsd": 9.155360000000002E-4
+        },
+        "newaction-position": {
+            "passRate": 1.0,
+            "medianTimeMs": 9135,
+            "medianCostUsd": 0.001062584
+        },
+        "read-sign": {
+            "passRate": 1.0,
+            "medianTimeMs": 12192,
+            "medianCostUsd": 0.001042793
+        },
+        "reconnect-kick": {
+            "passRate": 1.0,
+            "medianTimeMs": 3042,
+            "medianCostUsd": 0.0
+        },
+        "sleep": {
+            "passRate": 1.0,
+            "medianTimeMs": 6104,
+            "medianCostUsd": 8.808720000000004E-4
+        }
+    }
+}

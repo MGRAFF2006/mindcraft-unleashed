@@ -1,0 +1,29 @@
+{
+    "suite": "social",
+    "mc": "26.3",
+    "model": "openai/gpt-6-luna",
+    "runId": "20261019-060735",
+    "acceptedAt": "2026-10-19T03:24:10.471456Z",
+    "scenarios": {
+        "addressed-reply": {
+            "passRate": 1.0,
+            "medianTimeMs": 6169,
+            "medianCostUsd": 0.000135415
+        },
+        "bystander-chatter": {
+            "passRate": 1.0,
+            "medianTimeMs": 8006,
+            "medianCostUsd": 8.484e-05
+        },
+        "idle-after-task": {
+            "passRate": 1.0,
+            "medianTimeMs": 15270,
+            "medianCostUsd": 0.001710948
+        },
+        "stop-mid-task": {
+            "passRate": 1.0,
+            "medianTimeMs": 24345,
+            "medianCostUsd": 0.0015694249999999997
+        }
+    }
+}

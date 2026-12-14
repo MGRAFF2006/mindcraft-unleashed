@@ -1,0 +1,24 @@
+id: newaction-position
+title: Write a newAction script that says the bot's position in chat
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 100.5 -60 200.5 0 0
+task:
+  chat: { sender: Tester, message: "Use the newAction tool to write a short JavaScript script that reads your current position with bot.getPosition() and says the x, y and z coordinates in chat with bot.chat()." }
+timeout: 4m
+success:
+  - event: tool_call
+    where: { tool_name: "^newAction$" }
+  # x 100.5 and z 200.5, rounded or not
+  - log: "<{bot}> .*\\b10[01](\\.\\d+)?\\b.*\\b20[01](\\.\\d+)?\\b"
+failure:
+  - event: death
+budget: { usd: 0.10 }

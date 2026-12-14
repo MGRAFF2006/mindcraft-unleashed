@@ -1,0 +1,83 @@
+package org.mindcraftce.mindcraftUnleashed.client.skills
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class FuelPolicyTest {
+
+    @Test
+    fun testPrefersCoalOverPlanks() {
+        val c = FuelPolicy.choose(mapOf("coal" to 5, "oak_planks" to 20, "oak_log" to 10), 8)!!
+        assertEquals("coal", c.item)
+        assertEquals(1, c.count)
+        assertEquals(0, c.craftPlanksFromLogs)
+    }
+
+    @Test
+    fun fallsThroughTiersUntilOneCoversJob() {
+        val c = FuelPolicy.choose(mapOf("coal" to 1, "coal_block" to 1), 20)!!
+        assertEquals("coal_block", c.item)
+        assertEquals(1, c.count)
+    }
+
+    @Test
+    fun convertsLogsToPlanksInstead() {
+        val c = FuelPolicy.choose(mapOf("oak_log" to 3), 8)!!
+        assertEquals("oak_planks", c.item)
+        assertEquals(2, c.craftPlanksFromLogs)
+        assertEquals(6, c.count)
+    }
+
+    @Test
+    fun prefersExistingPlanksOverConvertingLogs() {
+        val c = FuelPolicy.choose(mapOf("oak_planks" to 8, "oak_log" to 5), 9)!!
+        assertEquals("oak_planks", c.item)
+        assertEquals(0, c.craftPlanksFromLogs)
+    }
+
+    @Test
+    fun testSkipsReservedFuelCounts() {
+        val c = FuelPolicy.choose(
+            mapOf("coal" to 2, "oak_planks" to 10), 8,
+            reserved = mapOf("coal" to 2)
+        )!!
+        assertEquals("oak_planks", c.item)
+    }
+
+    @Test
+    fun excludesLavaBucket() {
+        assertNull(FuelPolicy.choose(mapOf("lava_bucket" to 1, "crimson_planks" to 64), 1))
+        assertEquals(0.0, FuelPolicy.burnValue("lava_bucket"))
+        assertEquals(0.0, FuelPolicy.burnValue("warped_planks"))
+    }
+
+    @Test
+    fun returnsNullWhenNothingIsBurnable() {
+        assertNull(FuelPolicy.choose(mapOf("cobblestone" to 64, "iron_ingot" to 5), 1))
+        assertNull(FuelPolicy.choose(emptyMap(), 4))
+    }
+
+    @Test
+    fun picksLongestBurningOption() {
+        val c = FuelPolicy.choose(mapOf("coal" to 2, "birch_log" to 4), 100)!!
+        assertEquals("birch_planks", c.item)
+        assertEquals(4, c.craftPlanksFromLogs)
+    }
+
+    @Test
+    fun ordersFuelPreference() {
+        val order = FuelPolicy.preferenceOrder(
+            mapOf("oak_log" to 1, "stick" to 4, "coal" to 1, "oak_planks" to 2, "blaze_rod" to 1)
+        )
+        assertEquals(listOf("coal", "blaze_rod", "oak_planks", "stick", "oak_log"), order)
+    }
+
+    @Test
+    fun convertsWoodVariantsToMatchingPlanks() {
+        val c = FuelPolicy.choose(mapOf("spruce_wood" to 2), 6)!!
+        assertEquals("spruce_planks", c.item)
+        assertTrue(c.craftPlanksFromLogs > 0)
+    }
+}

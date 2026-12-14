@@ -1,0 +1,493 @@
+package org.mindcraftce.mindcraftUnleashed.client.skills
+
+import kotlinx.coroutines.delay
+import net.minecraft.client.Minecraft
+import net.minecraft.client.player.LocalPlayer
+import net.minecraft.core.component.DataComponents
+import net.minecraft.world.item.crafting.display.RecipeDisplayEntry
+import net.minecraft.world.item.crafting.display.ShapedCraftingRecipeDisplay
+import net.minecraft.world.item.crafting.display.ShapelessCraftingRecipeDisplay
+import net.minecraft.world.item.crafting.display.SlotDisplayContext
+import net.minecraft.core.registries.BuiltInRegistries
+import net.minecraft.world.inventory.AbstractContainerMenu
+import net.minecraft.world.inventory.AbstractFurnaceMenu
+import net.minecraft.world.inventory.CraftingMenu
+import net.minecraft.world.inventory.ContainerInput
+import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.state.properties.BlockStateProperties
+import net.minecraft.resources.Identifier
+import net.minecraft.core.BlockPos
+import kotlin.math.sqrt
+import org.mindcraftce.mindcraftUnleashed.core.fixed
+import org.mindcraftce.mindcraftUnleashed.client.onMainThread
+import org.mindcraftce.mindcraftUnleashed.client.world.WorldReader
+import org.mindcraftce.mindcraftUnleashed.client.world.idString
+
+data class CraftResult(val success: Boolean, val amountCrafted: Int, val message: String)
+data class SmeltResult(val success: Boolean, val amountSmelted: Int, val message: String)
+
+private data class FoundRecipe(
+    val entry: RecipeDisplayEntry,
+    val needs3x3: Boolean,
+    val outputCount: Int
+)
+
+private data class Station(val pos: BlockPos, val placed: Boolean)
+
+private sealed class StationResult {
+    data class Ready(val station: Station) : StationResult()
+    data class Failed(val reason: String) : StationResult()
+}
+
+class Crafting(
+    private val client: Minecraft,
+    private val navigation: Navigation,
+    private val blockInteraction: BlockInteraction,
+    private val inventoryOps: InventoryOps,
+    private val worldReader: WorldReader,
+    private val building: Building
+) {
+    private val planner = CraftPlanner(client)
+    private val furnaceOps = FurnaceOps(client)
+
+    suspend fun craft(itemId: Identifier, count: Int): CraftResult {
+        val player = client.player ?: return CraftResult(false, 0, "Not connected")
+        val itemName = itemId.path
+
+        // vanilla index knows every recipe locked or not, the book adds datapack/mod ones
+        if (!planner.hasRecipe(itemId) && findRecipeForItem(player, itemId) == null)
+            return CraftResult(false, 0,
+                "'$itemName' has no crafting recipe. Get it by mining, smelting, or trading instead.")
+
+        val made = mutableListOf<String>()
+        when (val plan = planner.plan(itemId, count)) {
+            is CraftPlanner.Plan.Insufficient ->
+                return CraftResult(false, 0, rawShortfallMsg(itemName, plan.missing))
+            is CraftPlanner.Plan.Ready -> {
+                for (step in plan.steps) {
+                    val sub = craftDirect(step.item, step.count)
+                    if (!sub.success) return CraftResult(false, 0,
+                        "Crafting '$itemName' first needs ${step.count}x ${step.item.path}, " +
+                            "but making that failed: ${sub.message}")
+                    made.add("${step.count}x ${step.item.path}")
+                }
+            }
+        }
+
+        val result = craftDirect(itemId, count)
+        return if (result.success && made.isNotEmpty())
+            result.copy(message = result.message + " (auto-crafted ${made.joinToString(", ")} along the way)")
+        else result
+    }
+
+    private suspend fun craftDirect(itemId: Identifier, count: Int): CraftResult {
+        val player = client.player ?: return CraftResult(false, 0, "Not connected")
+        val itemName = itemId.path
+        val booked = findRecipeForItem(player, itemId)
+        val indexRecipe = planner.recipeFor(itemId)
+        if (booked == null && indexRecipe == null)
+            return CraftResult(false, 0, "No recipe found for '$itemName'")
+
+        val needs3x3 = indexRecipe?.let { CraftGrid.needsTable(it) } ?: booked!!.needs3x3
+        if (needs3x3) return craftOnTable(player, itemId, itemName, booked, indexRecipe, count)
+        // PlayerScreenHandler: 0 output, 1-4 grid, 5-8 armor, 9-35 main, 36-44 hotbar, 45 offhand
+        return craftInGrid(player, player.inventoryMenu, gridSize = 2,
+            invStart = 9, invEnd = 44, itemId, itemName, count, booked, indexRecipe)
+    }
+
+    private fun rawShortfallMsg(itemName: String, missing: Map<Identifier, Int>): String {
+        val list = missing.entries.joinToString(", ") { "${it.value}x ${it.key.path}" }
+        return "Cannot craft '$itemName': even after crafting everything possible from your " +
+            "inventory, you still need raw materials: $list. Gather these first."
+    }
+
+    private fun findRecipeForItem(player: LocalPlayer, targetItem: Identifier): FoundRecipe? {
+        val world = client.level ?: return null
+        val recipeBook = player.recipeBook
+        val contextParams = SlotDisplayContext.fromLevel(world)
+
+        for (collection in recipeBook.collections) for (entry in collection.recipes) {
+            val display = entry.display()
+            val output = display.result().resolveForStacks(contextParams).firstOrNull { !it.isEmpty && it.itemId == targetItem } ?: continue
+            val needs3x3 = when (display) {
+                is ShapedCraftingRecipeDisplay -> display.width() > 2 || display.height() > 2
+                is ShapelessCraftingRecipeDisplay -> display.ingredients().size > 4
+                else -> true
+            }
+            return FoundRecipe(entry, needs3x3, output.count)
+        }
+        return null
+    }
+
+    private suspend fun craftOnTable(
+        player: LocalPlayer,
+        itemId: Identifier,
+        itemName: String,
+        booked: FoundRecipe?,
+        indexRecipe: CraftPlanner.Recipe?,
+        count: Int
+    ): CraftResult {
+        val (tablePos, placedTable) = when (val s = ensureCraftingTable(player)) {
+            is StationResult.Ready -> s.station.pos to s.station.placed
+            is StationResult.Failed -> return CraftResult(false, 0, s.reason)
+        }
+
+        navigation.goToGetBlock(tablePos)
+        if (!navigation.isWithinReach(tablePos)) {
+            if (placedTable) cleanupTable(tablePos)
+            val dist = sqrt(player.blockPosition().distSqr(tablePos))
+            return CraftResult(false, 0, "Could not reach the crafting table at (${tablePos.x}, ${tablePos.y}, ${tablePos.z}); " +
+                "you are ~${dist.fixed(0)} blocks away. The path may be blocked; move next to it and try again.")
+        }
+
+        val handler = blockInteraction.interactAndAwait(tablePos) as? CraftingMenu
+        if (handler == null) {
+            if (placedTable) cleanupTable(tablePos)
+            return CraftResult(false, 0, "Failed to open crafting table")
+        }
+
+        // CraftingMenu: 0 output, 1-9 grid, 10-36 main, 37-45 hotbar
+        val result = craftInGrid(player, handler, gridSize = 3,
+            invStart = 10, invEnd = 45, itemId, itemName, count, booked, indexRecipe)
+
+        delay(50)
+        onMainThread { player.closeContainer() }
+        if (placedTable) cleanupTable(tablePos)
+        return result
+    }
+
+    private suspend fun craftInGrid(
+        player: LocalPlayer,
+        handler: AbstractContainerMenu,
+        gridSize: Int,
+        invStart: Int,
+        invEnd: Int,
+        itemId: Identifier,
+        itemName: String,
+        count: Int,
+        booked: FoundRecipe?,
+        indexRecipe: CraftPlanner.Recipe?
+    ): CraftResult {
+        val syncId = handler.containerId
+        val gridEnd = gridSize * gridSize
+        val outputCount = booked?.outputCount ?: indexRecipe?.outputCount ?: 1
+        val craftsNeeded = (count + outputCount - 1) / outputCount
+        val cells = if (booked == null) indexRecipe?.let { CraftGrid.cells(it, gridSize) } else null
+        if (booked == null && cells == null)
+            return CraftResult(false, 0, "No recipe found for '$itemName'")
+
+        var totalCrafted = 0
+        for (round in 1..craftsNeeded) {
+            if (booked != null) {
+                onMainThread { client.gameMode?.handlePlaceRecipe(syncId, booked.entry.id(), false) }
+                delay(150)
+            } else if (!fillGridManually(syncId, player, handler, cells!!, invStart, invEnd)) {
+                clearGrid(syncId, player, 1, gridEnd)
+                if (totalCrafted == 0) return CraftResult(false, 0, missingMsg(itemName, itemId))
+                break
+            }
+
+            val outputStack = onMainThread { handler.slots[0].item.copy() }
+            if (outputStack.isEmpty || outputStack.itemId != itemId) {
+                clearGrid(syncId, player, 1, gridEnd)
+                if (totalCrafted == 0) return CraftResult(false, 0, missingMsg(itemName, itemId))
+                break
+            }
+
+            totalCrafted += outputStack.count
+            onMainThread { client.gameMode?.handleContainerInput(syncId, 0, 0, ContainerInput.QUICK_MOVE, player) }
+            delay(100)
+            // manual filling can leave leftovers in the grid, clear before the next round
+            if (booked == null) clearGrid(syncId, player, 1, gridEnd)
+        }
+
+        clearGrid(syncId, player, 1, gridEnd)
+        return if (totalCrafted > 0) CraftResult(true, totalCrafted, "Crafted $totalCrafted $itemName")
+        else CraftResult(false, 0, "Failed to craft '$itemName'")
+    }
+
+    private suspend fun fillGridManually(
+        syncId: Int,
+        player: LocalPlayer,
+        handler: AbstractContainerMenu,
+        cells: List<GridCell>,
+        invStart: Int,
+        invEnd: Int
+    ): Boolean {
+        // counted down as cells get assigned so two cells never take the same last item
+        val working = HashMap<Identifier, Int>()
+        for (i in invStart..invEnd) {
+            val stack = handler.slots.getOrNull(i)?.item?.takeUnless { it.isEmpty } ?: continue
+            working.merge(stack.itemId, stack.count, Int::plus)
+        }
+        val assignment = ArrayList<Pair<Int, Identifier>>()
+        for (cell in cells) {
+            val pick = cell.accepted.filter { (working[it] ?: 0) > 0 }.maxByOrNull { working[it] ?: 0 }
+                ?: return false
+            working[pick] = (working[pick] ?: 0) - 1
+            assignment.add(cell.gridSlot to pick)
+        }
+        // group by item so each stack gets picked up once and dealt one per cell
+        val byItem = LinkedHashMap<Identifier, MutableList<Int>>()
+        for ((slot, item) in assignment) byItem.getOrPut(item) { mutableListOf() }.add(slot)
+        for ((item, slots) in byItem) {
+            var idx = 0
+            while (idx < slots.size) {
+                val src = handler.findSlot(item, invStart..invEnd) ?: return false
+                onMainThread { client.gameMode?.handleContainerInput(syncId, src, 0, ContainerInput.PICKUP, player) }
+                delay(40)
+                // right-click (button 1) drops one item from the held stack into each cell
+                while (idx < slots.size) {
+                    onMainThread { client.gameMode?.handleContainerInput(syncId, slots[idx], 1, ContainerInput.PICKUP, player) }
+                    delay(40)
+                    idx++
+                    if (onMainThread { player.containerMenu.carried.isEmpty }) break
+                }
+                if (onMainThread { !player.containerMenu.carried.isEmpty }) {
+                    onMainThread { client.gameMode?.handleContainerInput(syncId, src, 0, ContainerInput.PICKUP, player) }
+                    delay(40)
+                }
+            }
+        }
+        return true
+    }
+
+    private suspend fun cleanupTable(pos: BlockPos) {
+        navigation.goToGetBlock(pos)
+        blockInteraction.dig(pos)
+        delay(500)
+    }
+
+    private val LOG_BLOCKS = listOf(
+        "oak_log", "spruce_log", "birch_log", "jungle_log", "acacia_log",
+        "dark_oak_log", "mangrove_log", "cherry_log", "pale_oak_log",
+        "crimson_stem", "warped_stem"
+    )
+    private val PLANK_ITEMS = listOf(
+        "oak_planks", "spruce_planks", "birch_planks", "jungle_planks", "acacia_planks",
+        "dark_oak_planks", "mangrove_planks", "cherry_planks", "pale_oak_planks",
+        "crimson_planks", "warped_planks"
+    )
+
+    private suspend fun worthReusing(pos: BlockPos): Boolean {
+        val player = client.player ?: return false
+        val straight = sqrt(player.blockPosition().distSqr(pos))
+        return when {
+            straight < 8.0 -> true
+            straight < 16.0 -> (navigation.measureTravelBlocks(pos) ?: straight) < 20.0
+            else -> false
+        }
+    }
+
+    private suspend fun ensureCraftingTable(player: LocalPlayer): StationResult {
+        worldReader.findNearestBlock(CRAFTING_TABLE, 16)?.let { if (worthReusing(it)) return StationResult.Ready(Station(it, placed = false)) }
+        return acquireStation(player, CRAFTING_TABLE)
+    }
+
+    private suspend fun acquireStation(player: LocalPlayer, blockId: Identifier): StationResult {
+        if (inventoryOps.countItem(blockId) > 0) return placeStation(blockId)
+        if (craft(blockId, 1).success) return placeStation(blockId)
+
+        val origin = player.blockPosition()
+        if (!gatherMaterialsFor(blockId)) return StationResult.Failed(cannotMakeMsg(blockId))
+        val crafted = craft(blockId, 1)
+        if (!crafted.success) return StationResult.Failed("${cannotMakeMsg(blockId)} (${crafted.message})")
+        navigation.goNear(origin, 2)
+        return placeStation(blockId)
+    }
+
+    private suspend fun gatherMaterialsFor(blockId: Identifier): Boolean = when (blockId.path) {
+        "crafting_table" -> gatherPlanks(4)
+        "furnace" -> gatherCobblestone(8)
+        else -> false
+    }
+
+    private suspend fun gatherPlanks(need: Int): Boolean {
+        if (countAny(PLANK_ITEMS) >= need) return true
+        if (countAny(LOG_BLOCKS) == 0) navigation.mineMultiple(LOG_BLOCKS, 1)
+        val log = firstHeld(LOG_BLOCKS) ?: return false
+        craft(plankFor(log), 4)
+        return countAny(PLANK_ITEMS) >= need
+    }
+
+    private suspend fun gatherCobblestone(need: Int): Boolean {
+        val cobble = Identifier.parse("cobblestone")
+        val have = inventoryOps.countItem(cobble)
+        if (have >= need) return true
+        navigation.mine("stone", need - have)
+        return inventoryOps.countItem(cobble) >= need
+    }
+
+    private fun countAny(names: List<String>): Int = names.sumOf { inventoryOps.countItem(Identifier.parse(it)) }
+    private fun firstHeld(names: List<String>): Identifier? =
+        names.map { Identifier.parse(it) }.firstOrNull { inventoryOps.countItem(it) > 0 }
+    private fun plankFor(logId: Identifier): Identifier =
+        Identifier.parse("${logId.path.removeSuffix("_log").removeSuffix("_stem")}_planks")
+
+    private fun canHarvestStone(): Boolean = client.player?.inventory?.nonEmptyStacks()
+        ?.any { it.value.isCorrectToolForDrops(Blocks.STONE.defaultBlockState()) } ?: false
+
+    private fun cannotMakeMsg(blockId: Identifier): String = when (blockId.path) {
+        "crafting_table" -> "Couldn't get a crafting table: none worth walking to nearby, none in your " +
+            "inventory, and I couldn't gather wood to craft one. Get some logs or planks first (4 planks make a table)."
+        "furnace" -> "Couldn't get a furnace: none free nearby, none in your inventory, and I couldn't gather " +
+            "8 cobblestone for one. " + if (canHarvestStone())
+                "Mining nearby stone didn't yield enough -- mine stone yourself (move to exposed stone if none is close), then craft one."
+            else "You need a pickaxe -- mining stone without one drops nothing."
+        else -> "Couldn't obtain a ${blockId.path}: none nearby, none in your inventory, and I can't auto-gather its materials."
+    }
+
+    private suspend fun placeStation(blockId: Identifier): StationResult {
+        client.player ?: return StationResult.Failed("Not connected")
+        val name = blockId.path
+        if (!inventoryOps.equip(blockId)) return StationResult.Failed("Couldn't equip the $name to place it")
+        val landed = building.placeNearby(blockId)
+        return if (landed != null) StationResult.Ready(Station(landed, placed = true))
+        else StationResult.Failed(
+            "Couldn't place a $name: no free spot beside you (air with solid ground under it, not where you " +
+                "stand), and digging a side pocket or pillaring up didn't open one. Move onto open, solid ground and try again."
+        )
+    }
+
+    private fun missingMsg(itemName: String, itemId: Identifier): String {
+        (planner.plan(itemId, 1) as? CraftPlanner.Plan.Insufficient)?.let {
+            return rawShortfallMsg(itemName, it.missing)
+        }
+        val short = missingMaterials(itemId)
+        return if (short != null) "Cannot craft '$itemName' -- missing materials: $short"
+        else "Cannot craft '$itemName' -- missing materials. Check the recipe and gather the ingredients first."
+    }
+
+    private fun missingMaterials(itemId: Identifier): String? {
+        val recipe = planner.recipeFor(itemId) ?: return null
+        return recipe.ingredients.mapNotNull { ing ->
+            val have = ing.accepted.sumOf { inventoryOps.countItem(it) }
+            if (have >= ing.perCraft) null
+            else "${ing.accepted.first().path} x${ing.perCraft - have} more (have $have, need ${ing.perCraft})"
+        }.ifEmpty { null }?.joinToString("; ")
+    }
+
+    private suspend fun clearGrid(syncId: Int, player: LocalPlayer, start: Int, end: Int) {
+        val handler = player.containerMenu
+        for (slot in start..end) {
+            val empty = onMainThread { handler.slots.getOrNull(slot)?.item?.isEmpty ?: true }
+            if (empty) continue
+            onMainThread {
+                client.gameMode?.handleContainerInput(syncId, slot, 0, ContainerInput.QUICK_MOVE, player)
+            }
+            delay(50)
+        }
+    }
+
+    fun getRecipeInfo(itemId: Identifier): String {
+        val recipe = planner.recipeFor(itemId) ?: return "No recipe found for '${idString(itemId)}'"
+        val shape = recipe.shaped?.let { "Shaped ${it.width}x${it.height}" } ?: "Shapeless"
+        val ingredients = recipe.ingredients.joinToString(", ") { ing ->
+            "${ing.perCraft}x ${ing.accepted.joinToString("/") { idString(it) }}"
+        }
+        return "$shape -> x${recipe.outputCount}: $ingredients"
+    }
+
+    // reservedFuel holds burnables needed by later steps so FuelPolicy won't touch them
+    suspend fun smelt(
+        itemId: Identifier,
+        count: Int,
+        reservedFuel: Map<String, Int> = emptyMap()
+    ): SmeltResult {
+        val player = client.player ?: return SmeltResult(false, 0, "Not connected")
+
+        // logs burn better as planks (1.5 vs 6 smelts) and the 2x2 grid is unavailable once the furnace opens
+        FuelPolicy.choose(InventorySnapshot.takeByPath(player), count, reservedFuel)
+            ?.takeIf { it.craftPlanksFromLogs > 0 }
+            ?.let { craft(Identifier.parse(it.item), it.count) }
+
+        val candidates = furnacesWorthReusing(findFurnaces(itemId, 16, 8))
+
+        var busyNote: String? = null
+        var reachNote: String? = null
+
+        for (furnacePos in candidates) {
+            navigation.goToGetBlock(furnacePos)
+            if (!navigation.isWithinReach(furnacePos)) {
+                val dist = sqrt(player.blockPosition().distSqr(furnacePos))
+                reachNote = "the furnace at (${furnacePos.x}, ${furnacePos.y}, ${furnacePos.z}) is " +
+                    "~${dist.fixed(0)} blocks away and the path may be blocked"
+                continue
+            }
+
+            val handler = blockInteraction.interactAndAwait(furnacePos) as? AbstractFurnaceMenu
+            if (handler == null) {
+                reachNote = "couldn't open the furnace at (${furnacePos.x}, ${furnacePos.y}, ${furnacePos.z})"
+                continue
+            }
+
+            val existingInput = onMainThread { handler.slots[0].item.copy() }
+            if (!existingInput.isEmpty && existingInput.itemId != itemId) {
+                val kind = client.level?.getBlockState(furnacePos)?.block?.name?.string ?: "furnace"
+                busyNote = "a $kind at (${furnacePos.x}, ${furnacePos.y}, ${furnacePos.z}) is busy smelting ${existingInput.itemId.path}"
+                onMainThread { player.closeContainer() }
+                delay(50)
+                continue
+            }
+
+            return furnaceOps.smeltAt(player, handler, furnacePos, itemId, count, reservedFuel)
+        }
+
+        // leave placed furnaces behind since they're reusable and breaking one mid-smelt drops items
+        return when (val ensured = acquireStation(player, FURNACE)) {
+            is StationResult.Ready -> {
+                val furnacePos = ensured.station.pos
+                navigation.goToGetBlock(furnacePos)
+                val handler = if (navigation.isWithinReach(furnacePos))
+                    blockInteraction.interactAndAwait(furnacePos) as? AbstractFurnaceMenu else null
+                if (handler != null) {
+                    furnaceOps.smeltAt(player, handler, furnacePos, itemId, count, reservedFuel)
+                } else {
+                    SmeltResult(false, 0, "Placed a furnace at (${furnacePos.x}, ${furnacePos.y}, " +
+                        "${furnacePos.z}) but couldn't open it -- step next to it and smelt again.")
+                }
+            }
+            is StationResult.Failed -> {
+                val prior = busyNote ?: reachNote
+                val lead = if (prior != null) "No furnace was free ($prior). " else ""
+                SmeltResult(false, 0, "$lead${ensured.reason}")
+            }
+        }
+    }
+
+    private suspend fun furnacesWorthReusing(positions: List<BlockPos>): List<BlockPos> {
+        val player = client.player ?: return emptyList()
+        val close = positions.filter { sqrt(player.blockPosition().distSqr(it)) < 8.0 }
+        if (close.isNotEmpty()) return close
+        val nearest = positions
+            .filter { sqrt(player.blockPosition().distSqr(it)) < 16.0 }
+            .minByOrNull { player.blockPosition().distSqr(it) }
+            ?: return emptyList()
+        return if (worthReusing(nearest)) listOf(nearest) else emptyList()
+    }
+
+    private fun findFurnaces(itemId: Identifier, radius: Int, limit: Int): List<BlockPos> {
+        val world = client.level ?: return emptyList()
+        val center = client.player?.blockPosition() ?: return emptyList()
+        val path = itemId.path
+        val stations = buildSet {
+            add(FURNACE)
+            if (BuiltInRegistries.ITEM.getValue(itemId).components().get(DataComponents.FOOD) != null) add(SMOKER)
+            if (path.startsWith("raw_") || path.endsWith("_ore") || path == "ancient_debris") add(BLAST_FURNACE)
+        }
+        val found = mutableListOf<Pair<BlockPos, Boolean>>()
+        for (pos in BlockPos.betweenClosed(center.offset(-radius, -radius, -radius), center.offset(radius, radius, radius))) {
+            val state = world.getBlockState(pos)
+            if (BuiltInRegistries.BLOCK.getKey(state.block) !in stations) continue
+            found.add(pos.immutable() to (state.hasProperty(BlockStateProperties.LIT) && state.getValue(BlockStateProperties.LIT)))
+        }
+        return found.sortedWith(compareBy({ it.second }, { it.first.distSqr(center) })).take(limit).map { it.first }
+    }
+
+    private companion object {
+        val CRAFTING_TABLE: Identifier = Identifier.parse("crafting_table")
+        val FURNACE: Identifier = Identifier.parse("furnace")
+        val SMOKER: Identifier = Identifier.parse("smoker")
+        val BLAST_FURNACE: Identifier = Identifier.parse("blast_furnace")
+    }
+}

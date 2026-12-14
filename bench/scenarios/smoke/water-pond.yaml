@@ -1,0 +1,25 @@
+id: water-pond
+title: Walk out of a one-deep pond to a point on land
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - fill -4 -61 -4 4 -61 4 minecraft:water
+  - rcon: "execute if block 0 -61 0 minecraft:water"
+    expect: { passed: true }
+  - tp {bot} 0.5 -61 0.5 90 0
+task:
+  chat: { sender: Tester, message: "Walk to x=-14, y=-60, z=8." }
+timeout: 2m
+success:
+  - status: position
+    within: { min: [-16, -61, 6], max: [-12, -59, 10] }
+failure:
+  - event: death
+budget: { usd: 0.10 }

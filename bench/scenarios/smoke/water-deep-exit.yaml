@@ -1,0 +1,31 @@
+id: water-deep-exit
+title: Swim out of a three-deep pool to a point on land across it
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - fill 3 -63 -7 17 -61 7 minecraft:water
+  - rcon: "execute if block 10 -63 0 minecraft:water"
+    expect: { passed: true }
+  - tp {bot} 10.5 -62 0.5 90 0
+task:
+  chat: { sender: Tester, message: "Get out of the water and go to x=26, y=-60, z=0." }
+timeout: 3m
+success:
+  - status: position
+    within: { min: [24, -61, -2], max: [28, -59, 2] }
+hold:
+  grace: 5s
+  for: 20s
+  checks:
+    - status: position
+      within: { min: [23, -61, -3], max: [29, -59, 3] }
+failure:
+  - event: death
+budget: { usd: 0.10 }

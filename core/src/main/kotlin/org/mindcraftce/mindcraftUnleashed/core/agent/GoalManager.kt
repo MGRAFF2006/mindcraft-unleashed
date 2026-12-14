@@ -1,0 +1,292 @@
+package org.mindcraftce.mindcraftUnleashed.core.agent
+
+import kotlinx.serialization.Serializable
+import java.util.Locale
+import java.util.UUID
+
+enum class GoalStatus { ACTIVE, PAUSED, COMPLETED, FAILED }
+
+sealed interface GoalTarget {
+    data class InventoryItem(val itemId: String, val count: Int) : GoalTarget
+    data class LocationReached(val x: Int?, val y: Int?, val z: Int?, val tolerance: Double = 3.0) : GoalTarget
+}
+
+@Serializable
+data class Goal(
+    val id: String = UUID.randomUUID().toString().take(8),
+    val description: String,
+    var priority: Int = 0,
+    var status: GoalStatus = GoalStatus.ACTIVE,
+    val subGoals: MutableList<Goal> = mutableListOf(),
+    val progressLog: MutableList<String> = mutableListOf(),
+    val createdAt: Long = System.currentTimeMillis(),
+    var waitingOn: String? = null
+)
+
+class GoalManager {
+    private val goals = mutableListOf<Goal>()
+
+    @Volatile
+    var lastProgressAtMs = 0L
+        private set
+
+    @Synchronized fun addGoal(description: String, priority: Int = 0): Goal {
+        val goal = Goal(description = description, priority = priority)
+        goals.add(goal)
+        goals.sortByDescending { it.priority }
+        return goal
+    }
+
+    @Synchronized fun getActiveGoal(): Goal? {
+        return goals.firstOrNull { it.status == GoalStatus.ACTIVE }
+    }
+
+    @Synchronized fun getAllGoals(): List<Goal> = goals.map(::deepCopyGoal)
+
+    @Synchronized fun getGoal(id: String): Goal? {
+        return findGoalRecursive(goals, id)
+    }
+
+    private fun deepCopyGoal(g: Goal): Goal = g.copy(
+        subGoals = g.subGoals.mapTo(mutableListOf(), ::deepCopyGoal),
+        progressLog = g.progressLog.toMutableList()
+    )
+
+    private fun findGoalRecursive(list: List<Goal>, id: String): Goal? {
+        for (g in list) {
+            if (g.id == id) return g
+            findGoalRecursive(g.subGoals, id)?.let { return it }
+        }
+        return null
+    }
+
+    @Synchronized fun completeGoal(id: String): Boolean {
+        val goal = getGoal(id) ?: return false
+        goal.status = GoalStatus.COMPLETED
+        goal.waitingOn = null
+        fun completeDescendants(children: List<Goal>) {
+            for (child in children) {
+                if (child.status == GoalStatus.ACTIVE || child.status == GoalStatus.PAUSED) {
+                    child.status = GoalStatus.COMPLETED
+                }
+                child.waitingOn = null
+                if (child.subGoals.isNotEmpty()) completeDescendants(child.subGoals)
+            }
+        }
+        completeDescendants(goal.subGoals)
+        return true
+    }
+
+    @Synchronized fun pauseGoal(id: String, waitingOn: String? = null, reason: String? = null): Boolean {
+        val goal = getGoal(id) ?: return false
+        if (goal.status == GoalStatus.COMPLETED || goal.status == GoalStatus.FAILED) return false
+        goal.status = GoalStatus.PAUSED
+        goal.waitingOn = waitingOn?.trim()?.takeIf { it.isNotEmpty() }
+        val trimmedReason = reason?.trim()?.takeIf { it.isNotEmpty() }
+        if (trimmedReason != null) {
+            val waitPart = goal.waitingOn?.let { " [waiting on: $it]" }.orEmpty()
+            appendLog(goal, "paused: $trimmedReason$waitPart")
+        } else if (goal.waitingOn != null) {
+            appendLog(goal, "paused [waiting on: ${goal.waitingOn}]")
+        }
+        return true
+    }
+
+    @Synchronized fun resumeGoal(id: String, note: String? = null): Boolean {
+        val goal = getGoal(id) ?: return false
+        if (goal.status != GoalStatus.PAUSED) return false
+        goal.status = GoalStatus.ACTIVE
+        goal.waitingOn = null
+        note?.trim()?.takeIf { it.isNotEmpty() }?.let { appendLog(goal, it) }
+        return true
+    }
+
+    @Synchronized fun resumeWaitingOn(token: String, note: String? = null): List<Goal> {
+        val cleaned = token.trim()
+        if (cleaned.isEmpty()) return emptyList()
+        val resumed = mutableListOf<Goal>()
+        val trimmedNote = note?.trim()?.takeIf { it.isNotEmpty() }
+        fun visit(list: List<Goal>) {
+            for (g in list) {
+                if (g.status == GoalStatus.COMPLETED || g.status == GoalStatus.FAILED) continue
+                if (g.status == GoalStatus.PAUSED && matchesWaitingToken(g.waitingOn, cleaned)) {
+                    g.status = GoalStatus.ACTIVE
+                    g.waitingOn = null
+                    trimmedNote?.let { appendLog(g, it) }
+                    resumed.add(deepCopyGoal(g))
+                }
+                if (g.subGoals.isNotEmpty()) visit(g.subGoals)
+            }
+        }
+        visit(goals)
+        return resumed
+    }
+
+    @Synchronized fun addSubGoal(parentId: String, description: String): Goal? {
+        val parent = getGoal(parentId) ?: return null
+        val sub = Goal(description = description, priority = parent.priority)
+        parent.subGoals.add(sub)
+        return sub
+    }
+
+    @Synchronized fun updateProgress(id: String, note: String): Boolean {
+        val goal = getGoal(id) ?: return false
+        lastProgressAtMs = System.currentTimeMillis()
+        appendLog(goal, note)
+        return true
+    }
+
+    private fun appendLog(goal: Goal, note: String) {
+        goal.progressLog.add(note)
+        if (goal.progressLog.size > 20) goal.progressLog.removeAt(0)
+    }
+
+    @Synchronized fun completeCurrentGoal(): Boolean {
+        val active = getActiveGoal() ?: return false
+        return completeGoal(active.id)
+    }
+
+    @Synchronized fun toText(): String {
+        if (goals.isEmpty()) return ""
+
+        return buildString {
+            val active = goals.filter { it.status == GoalStatus.ACTIVE }
+            val paused = goals.filter { it.status == GoalStatus.PAUSED }
+
+            if (active.isNotEmpty()) {
+                appendLine("Active goals:")
+                for (goal in active) {
+                    appendLine("  [${goal.id}] (priority ${goal.priority}) ${goal.description}")
+                    for (sub in goal.subGoals) {
+                        val mark = when (sub.status) {
+                            GoalStatus.COMPLETED -> "x"
+                            GoalStatus.FAILED -> "!"
+                            GoalStatus.ACTIVE -> " "
+                            GoalStatus.PAUSED -> "-"
+                        }
+                        val wait = if (sub.status == GoalStatus.PAUSED) sub.waitingOn?.let { " [waiting on: $it]" }.orEmpty() else ""
+                        appendLine("    [$mark] ${sub.description}$wait (id: ${sub.id})")
+                    }
+                    if (goal.progressLog.isNotEmpty()) {
+                        appendLine("    Progress: ${goal.progressLog.last()}")
+                    }
+                }
+            }
+
+            if (paused.isNotEmpty()) {
+                appendLine("Paused goals:")
+                for (goal in paused) {
+                    val wait = goal.waitingOn?.let { " [waiting on: $it]" }.orEmpty()
+                    appendLine("  [${goal.id}] ${goal.description}$wait")
+                    for (sub in goal.subGoals) {
+                        val mark = when (sub.status) {
+                            GoalStatus.COMPLETED -> "x"
+                            GoalStatus.FAILED -> "!"
+                            GoalStatus.ACTIVE -> " "
+                            GoalStatus.PAUSED -> "-"
+                        }
+                        val subWait = if (sub.status == GoalStatus.PAUSED) sub.waitingOn?.let { " [waiting on: $it]" }.orEmpty() else ""
+                        appendLine("    [$mark] ${sub.description}$subWait (id: ${sub.id})")
+                    }
+                    if (goal.progressLog.isNotEmpty()) {
+                        appendLine("    Note: ${goal.progressLog.last()}")
+                    }
+                }
+            }
+        }.trimEnd()
+    }
+
+    @Synchronized fun toSerializable(): List<Goal> = goals.map(::deepCopyGoal)
+
+    @Synchronized fun clear() {
+        goals.clear()
+        lastProgressAtMs = 0L
+    }
+
+    @Synchronized fun loadFrom(saved: List<Goal>) {
+        goals.clear()
+        goals.addAll(saved.map(::deepCopyGoal))
+        goals.sortByDescending { it.priority }
+    }
+
+    fun checkAutomaticGoals(isSatisfied: (GoalTarget) -> Boolean): List<String> {
+        val snapshot = synchronized(this) { getActiveGoal()?.let(::deepCopyGoal) } ?: return emptyList()
+        val completed = mutableListOf<String>()
+        for (sub in snapshot.subGoals) {
+            if (sub.status == GoalStatus.ACTIVE && parseTarget(sub.description)?.let(isSatisfied) == true && completeGoal(sub.id)) {
+                completed.add(sub.description)
+            }
+        }
+        if (snapshot.status == GoalStatus.ACTIVE && parseTarget(snapshot.description)?.let(isSatisfied) == true && completeGoal(snapshot.id)) {
+            completed.add(snapshot.description)
+        }
+        return completed
+    }
+
+    companion object {
+        private val WAIT_PREFIXES = setOf("gap", "question", "research", "mod")
+
+        private fun splitWaitToken(raw: String): Pair<String?, String> {
+            val lower = raw.trim().lowercase(Locale.ROOT)
+            val idx = lower.indexOf(':')
+            if (idx > 0) {
+                val prefix = lower.substring(0, idx)
+                var body = lower.substring(idx + 1).trim()
+                if (prefix == "mod" && body.endsWith("+auto")) body = body.removeSuffix("+auto")
+                if (prefix in WAIT_PREFIXES && body.isNotEmpty()) return prefix to body
+            }
+            return null to lower
+        }
+
+        private fun prefixesCompatible(a: String?, b: String?): Boolean {
+            if (a == null || b == null) return true
+            if (a == b) return true
+            return (a == "question" && b == "research") || (a == "research" && b == "question")
+        }
+
+        internal fun matchesWaitingToken(waitingOn: String?, token: String): Boolean {
+            val w = waitingOn?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+            val t = token.trim().takeIf { it.isNotEmpty() } ?: return false
+            if (w.equals(t, ignoreCase = true)) return true
+            val (wPrefix, wBody) = splitWaitToken(w)
+            val (tPrefix, tBody) = splitWaitToken(t)
+            if (wBody.isEmpty() || tBody.isEmpty()) return false
+            return prefixesCompatible(wPrefix, tPrefix) && wBody == tBody
+        }
+
+        private val ITEM_ALIASES = mapOf(
+            "planks" to "oak_planks", "plank" to "oak_planks",
+            "logs" to "oak_log", "log" to "oak_log", "wood" to "oak_log",
+            "iron" to "iron_ingot", "gold" to "gold_ingot",
+            "diamonds" to "diamond", "sticks" to "stick"
+        )
+
+        // anchored to the full description so compound goals don't false-match
+        private val ITEM_REGEX =
+            Regex("^(?:obtain|craft|get|gather|collect|find|mine|harvest)\\s+(?:(?:a|an|the)\\s+)?(?:(\\d+)\\s+)?([a-z][a-z0-9_]*)$")
+        private val LOC_XYZ_REGEX =
+            Regex("^(?:go to|reach|travel to|move to)\\s+(?:x[\\s=:]*)?(-?\\d+)[\\s,]+(?:y[\\s=:]*)?(-?\\d+)[\\s,]+(?:z[\\s=:]*)?(-?\\d+)$")
+        private val LOC_Y_REGEX =
+            Regex("^(?:go to|reach|dig to|descend to|get to)\\s+y[\\s=:]*(?:level\\s*)?(-?\\d+)$")
+
+        fun parseTarget(description: String): GoalTarget? {
+            val text = description.lowercase().trim()
+
+            LOC_XYZ_REGEX.find(text)?.let {
+                return GoalTarget.LocationReached(
+                    it.groupValues[1].toInt(), it.groupValues[2].toInt(), it.groupValues[3].toInt()
+                )
+            }
+            LOC_Y_REGEX.find(text)?.let {
+                return GoalTarget.LocationReached(null, it.groupValues[1].toInt(), null)
+            }
+            ITEM_REGEX.find(text)?.let {
+                val count = it.groupValues[1].toIntOrNull() ?: 1
+                val raw = it.groupValues[2]
+                val name = ITEM_ALIASES[raw] ?: raw
+                return GoalTarget.InventoryItem("minecraft:$name", count)
+            }
+            return null
+        }
+    }
+}

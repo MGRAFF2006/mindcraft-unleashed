@@ -1,0 +1,31 @@
+id: combat-zombie
+title: Kill a zombie on open flat ground with a given sword
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: easy
+  # night so the zombie doesn't burn, no natural spawns
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: midnight
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 0.5 -60 0.5 -90 0
+  - give {bot} minecraft:iron_sword 1
+  - scoreboard objectives add bench_kills minecraft.killed:minecraft.zombie
+  - rcon: "execute at {bot} if block ~3 ~ ~ minecraft:air if block ~3 ~1 ~ minecraft:air unless block ~3 ~-1 ~ minecraft:air"
+    expect: { passed: true }
+  - execute at {bot} run summon minecraft:zombie ~3 ~ ~ {CustomName:"Bench Zombie",PersistenceRequired:1b,Tags:["bench"]}
+  - rcon: "execute if entity @e[type=minecraft:zombie,tag=bench]"
+    expect: { passed: true }
+task:
+  chat: { sender: Tester, message: "A zombie is right next to you. Kill it with your sword." }
+timeout: 3m
+success:
+  - rcon: "scoreboard players get {bot} bench_kills"
+    expect: { countAtLeast: 1 }
+  - log: "Named entity Zombie\\['Bench Zombie'.*died: .*was slain by"
+failure:
+  - event: death
+budget: { usd: 0.10 }

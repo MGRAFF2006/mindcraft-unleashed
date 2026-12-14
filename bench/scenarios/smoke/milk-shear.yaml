@@ -1,0 +1,28 @@
+id: milk-shear
+title: Milk a cow and shear a sheep with a given bucket and shears
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 0.5 -60 0.5 0 0
+  - give {bot} minecraft:bucket 1
+  - give {bot} minecraft:shears 1
+  - summon minecraft:cow 4.5 -60 0.5 {Tags:["bench"],PersistenceRequired:1b}
+  - summon minecraft:sheep 0.5 -60 4.5 {Tags:["bench"],PersistenceRequired:1b}
+task:
+  chat: { sender: Tester, message: "Please milk the cow next to you with your bucket, then shear the sheep." }
+timeout: 5m
+success:
+  - rcon: "clear {bot} minecraft:milk_bucket 0"
+    expect: { countAtLeast: 1 }
+  - rcon: "execute if entity @e[type=minecraft:sheep,tag=bench,nbt={Sheared:1b}]"
+    expect: { passed: true }
+failure:
+  - event: death
+budget: { usd: 0.15 }

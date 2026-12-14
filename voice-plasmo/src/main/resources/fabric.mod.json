@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "mindcraft-unleashed-voice-plasmo",
+  "version": "${version}",
+  "name": "Mindcraft Unleashed voice adapter (Plasmo Voice)",
+  "description": "Lets Mindcraft Unleashed bots hear and talk through Plasmo Voice. Does nothing without it.",
+  "contact": {
+    "homepage": "https://github.com/mindcraft-ce/mindcraft-unleashed",
+    "sources": "https://github.com/mindcraft-ce/mindcraft-unleashed",
+    "issues": "https://github.com/mindcraft-ce/mindcraft-unleashed/issues"
+  },
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": { "client": ["org.mindcraftce.mindcraftUnleashed.voice.plasmo.PlasmoEntry"] },
+  "depends": { "mindcraft-unleashed": "*", "fabricloader": ">=0.19" },
+  "suggests": { "plasmovoice": "*" }
+}

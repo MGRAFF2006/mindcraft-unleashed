@@ -1,0 +1,15 @@
+#!/bin/sh
+# Launches lib/mindcraft-cli.jar using MINDCRAFT_JAVA, JAVA_HOME, or PATH.
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+JAVA=
+for candidate in "$MINDCRAFT_JAVA" "${JAVA_HOME:+$JAVA_HOME/bin/java}" "$(command -v java 2>/dev/null)"; do
+    if [ -n "$candidate" ] && [ -x "$candidate" ]; then
+        JAVA=$candidate
+        break
+    fi
+done
+if [ -z "$JAVA" ]; then
+    echo "mindcraft: no Java found. Install Java 25 (https://adoptium.net) or point MINDCRAFT_JAVA at a java binary." >&2
+    exit 1
+fi
+exec "$JAVA" -Dmindcraft.home="$HERE" -jar "$HERE/lib/mindcraft-cli.jar" "$@"

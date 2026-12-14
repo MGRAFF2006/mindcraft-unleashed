@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "mindcraft-unleashed-scripting",
+  "version": "${version}",
+  "name": "Mindcraft Unleashed Scripting",
+  "description": "GraalJS ${graal} for Mindcraft Unleashed's newAction and saved-action scripts",
+  "authors": ["MrElmida","Sweaterdog","riqvip","uukelele"],
+  "contact": {
+    "homepage": "https://github.com/mindcraft-ce/mindcraft-unleashed",
+    "sources": "https://github.com/mindcraft-ce/mindcraft-unleashed",
+    "issues": "https://github.com/mindcraft-ce/mindcraft-unleashed/issues"
+  },
+  "license": "MIT AND UPL-1.0",
+  "environment": "client",
+  "depends": {
+    "java": ">=25"
+  }
+}

@@ -1,0 +1,267 @@
+package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
+
+import kotlinx.coroutines.delay
+import net.minecraft.core.BlockPos
+import net.minecraft.world.Difficulty
+import net.minecraft.world.entity.EntityType
+import net.minecraft.world.entity.monster.Monster
+import net.minecraft.world.level.block.FallingBlock
+import net.minecraft.world.phys.Vec3
+import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.agent.MemoryBank
+import org.mindcraftce.mindcraftUnleashed.core.agent.RecoveryPolicy
+import org.mindcraftce.mindcraftUnleashed.client.awaitUntil
+import org.mindcraftce.mindcraftUnleashed.client.cleanup
+import org.mindcraftce.mindcraftUnleashed.client.onMainThread
+import org.mindcraftce.mindcraftUnleashed.client.skills.PlacementCells
+import org.mindcraftce.mindcraftUnleashed.client.skills.ShelterPlanner
+import org.mindcraftce.mindcraftUnleashed.client.skills.ShelterPlanner.Cell
+import org.mindcraftce.mindcraftUnleashed.client.skills.ShelterPlanner.Plan
+import org.mindcraftce.mindcraftUnleashed.client.skills.Threats
+import org.mindcraftce.mindcraftUnleashed.client.skills.nonEmptyStacks
+import org.mindcraftce.mindcraftUnleashed.client.skills.releaseMovementKeys
+import org.mindcraftce.mindcraftUnleashed.client.skills.yawToward
+import org.mindcraftce.mindcraftUnleashed.client.tools.Tool
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolParameter
+import org.mindcraftce.mindcraftUnleashed.core.tools.boolArg
+
+private const val MAX_DIG_HARDNESS = 5f
+private const val HOSTILE_CLEARANCE = 5.0
+
+object ShelterTool : Tool {
+    override val name = "shelter"
+    override val description = "Wall yourself in for the night where you stand: dig a pocket into a hillside " +
+        "or 3 blocks down and seal it, or on open ground place walls and a roof (needs up to 9 blocks). " +
+        "Then stays inside until morning; any new action leaves it. Use it at night without a bed."
+    override val parameters = listOf(
+        ToolParameter("stay", "boolean", "Stay inside until morning (default true); false just builds it", required = false)
+    )
+    override val isAction = true
+    // a whole night plus building
+    override val timeoutMs = 660_000L
+
+    override suspend fun execute(agent: Agent, args: Map<String, Any?>): String {
+        val player = agent.client.player ?: return "Not connected"
+        val world = agent.client.level ?: return "Not connected"
+        val stay = args.boolArg("stay", default = true)
+        if (player.isPassenger) return "Can't build a shelter while riding something"
+        if (stay) {
+            val skip = onMainThread {
+                when {
+                    player.isCreative || player.isSpectator -> "No shelter needed in ${agent.client.gameMode?.playerMode?.name?.lowercase() ?: "creative"} mode."
+                    world.difficulty == Difficulty.PEACEFUL -> "No shelter needed on peaceful difficulty (no hostile mobs spawn)."
+                    else -> null
+                }
+            }
+            if (skip != null) return skip
+        }
+        nearestHostile(agent)?.let { (type, dist) ->
+            return "Shelter not started: a $type is ${dist.toInt()} blocks away and would hit you while you dig. " +
+                "Fight it (huntEntity) or flee first, then shelter."
+        }
+
+        val built = try {
+            build(agent)
+        } finally {
+            cleanup {
+                onMainThread {
+                    agent.client.options.releaseMovementKeys()
+                    agent.client.options.keyShift.isDown = false
+                }
+            }
+        }
+        if (built.startsWith("No shelter") || built.startsWith("Shelter failed")) return built
+        val feet = onMainThread { player.blockPosition() }
+        val where = "(${feet.x}, ${feet.y}, ${feet.z})"
+        agent.memoryBank.remember("shelter", feet, MemoryBank.MemoryGrade.TEMPORARY)
+        if (!stay) return "$built Shelter at $where."
+        val safeDay = onMainThread { RecoveryPolicy.isDay(agent.worldReader.getTimeOfDay()) && !world.isThundering }
+        if (safeDay) return "$built Shelter at $where; it is daytime, so not staying in."
+
+        agent.sheltered = true
+        var lastHealth = onMainThread { player.health }
+        try {
+            while (true) {
+                val exit = onMainThread {
+                    val p = agent.client.player ?: return@onMainThread "Disconnected while sheltering at $where."
+                    val w = agent.client.level ?: return@onMainThread "Disconnected while sheltering at $where."
+                    val tookDamage = p.health < lastHealth - 0.01f
+                    lastHealth = p.health
+                    val hostileInside = w.entitiesForRendering().asSequence().filterIsInstance<Monster>()
+                        .any { m ->
+                            m.isAlive && !m.isDeadOrDying && m.distanceToSqr(p) <= 16.0 && p.hasLineOfSight(m) &&
+                                Threats.threatens(Threats.Seen(EntityType.getKey(m.type).path, m.distanceTo(p).toDouble(), aggressive = m.isAggressive || p.lastHurtByMob === m))
+                        }
+                    stayExitReason(
+                        isDay = RecoveryPolicy.isDay(agent.worldReader.getTimeOfDay()),
+                        isThundering = w.isThundering,
+                        isPeaceful = w.difficulty == Difficulty.PEACEFUL,
+                        isCreativeOrSpectator = p.isCreative || p.isSpectator,
+                        movedOut = p.blockPosition().distSqr(feet) > 9.0,
+                        breached = tookDamage || hostileInside,
+                    )
+                }
+                if (exit != null) return "$built $exit"
+                delay(500)
+            }
+        } finally {
+            agent.sheltered = false
+        }
+    }
+
+    internal fun stayExitReason(
+        isDay: Boolean,
+        isThundering: Boolean,
+        isPeaceful: Boolean,
+        isCreativeOrSpectator: Boolean,
+        movedOut: Boolean,
+        breached: Boolean,
+    ): String? = when {
+        breached -> "Shelter breached by a hostile; leaving shelter to defend."
+        isCreativeOrSpectator -> "Left shelter early: creative/spectator mode does not need shelter."
+        isPeaceful -> "Left shelter early: peaceful difficulty does not spawn hostiles."
+        movedOut -> "Left the shelter position."
+        isDay && !isThundering -> "Stayed in the shelter until morning. Walking anywhere digs you out."
+        else -> null
+    }
+
+    fun nearestHostile(agent: Agent, radius: Double = HOSTILE_CLEARANCE): Pair<String, Double>? {
+        val player = agent.client.player ?: return null
+        val world = agent.client.level ?: return null
+        return world.entitiesForRendering().asSequence().filterIsInstance<Monster>()
+            .filter { it.isAlive && it.distanceTo(player) <= radius }
+            .map { EntityType.getKey(it.type).path to it.distanceTo(player).toDouble() }
+            .filter { (type, d) -> Threats.threatens(Threats.Seen(type, d)) }
+            .minByOrNull { it.second }
+    }
+
+    private suspend fun build(agent: Agent): String {
+        val player = agent.client.player ?: return "Shelter failed: not connected"
+        val world = agent.client.level ?: return "Shelter failed: not connected"
+        val blocks = agent.building.shelterBlocks()
+        val carried = blocks.sumOf { it.second }
+
+        fun classify(pos: BlockPos): Cell {
+            val st = world.getBlockState(pos)
+            if (!st.fluidState.isEmpty) return Cell.FLUID
+            if (st.isAir || st.canBeReplaced()) return Cell.AIR
+            if (!st.isCollisionShapeFullBlock(world, pos)) return Cell.OTHER
+            if (st.block is FallingBlock) return Cell.FALLING
+            val hardness = st.getDestroySpeed(world, pos)
+            return if (hardness < 0f || hardness > MAX_DIG_HARDNESS) Cell.HARD else Cell.SOLID
+        }
+        fun drops(pos: BlockPos): Boolean {
+            val st = world.getBlockState(pos)
+            return !st.requiresCorrectToolForDrops() || player.inventory.nonEmptyStacks().any { it.value.isCorrectToolForDrops(st) }
+        }
+
+        val feet = onMainThread { player.blockPosition() }
+        val minY = world.minY
+        val plan = onMainThread { ShelterPlanner.plan(feet, ::classify, carried, ::drops, minY) }
+            ?: return onMainThread {
+                val need = ShelterPlanner.wallsNeeded(feet, ::classify)
+                if (need == null) "No shelter possible here: no dry, diggable ground and no flat floor to wall in. Move to open ground or a hillside and retry."
+                else "No shelter possible here: the ground can't be dug in and walling in needs $need blocks; you carry $carried. Gather dirt or cobblestone."
+            }
+
+        return when (plan) {
+            Plan.Enclosed -> "Already enclosed here."
+            is Plan.Walls -> buildWalls(agent, plan, feet)
+            is Plan.Pocket -> {
+                val pocket = buildPocket(agent, plan, feet)
+                if (pocket.done) return pocket.text
+                val here = onMainThread { player.blockPosition() }
+                val stock = agent.building.shelterBlocks().sumOf { it.second }
+                when (val walls = onMainThread { ShelterPlanner.plan(here, ::classify, stock, minY = minY, allowDig = false) }) {
+                    Plan.Enclosed -> "Couldn't finish the ${plan.kind} pocket (${pocket.text}), but it is enclosed already."
+                    is Plan.Walls -> {
+                        val walled = buildWalls(agent, walls, here)
+                        if (walled.startsWith("Shelter failed")) "Shelter failed: ${pocket.text}, and walling in failed too"
+                        else "Couldn't finish the ${plan.kind} pocket (${pocket.text}); ${walled.replaceFirstChar { it.lowercase() }}"
+                    }
+                    else -> "Shelter failed: ${pocket.text}"
+                }
+            }
+        }
+    }
+
+    private data class Pocket(val done: Boolean, val text: String)
+
+    private suspend fun buildPocket(agent: Agent, plan: Plan.Pocket, feet: BlockPos): Pocket {
+        val player = agent.client.player ?: return Pocket(true, "Shelter failed: not connected")
+        val world = agent.client.level ?: return Pocket(true, "Shelter failed: not connected")
+        centerOn(agent, feet)
+        for (cell in plan.dig) {
+            agent.inventoryOps.equipBestTool(world.getBlockState(cell).block)
+            if (!agent.blockInteraction.dig(cell)) return Pocket(false, "could not dig (${cell.x}, ${cell.y}, ${cell.z})")
+            if (cell.y < feet.y && !awaitUntil(1_500, 50) { player.blockPosition().y <= cell.y })
+                return Pocket(false, "did not drop into the dug cell (${cell.x}, ${cell.y}, ${cell.z})")
+        }
+        if (plan.stand != feet) stepInto(agent, plan.stand, plan.seal)
+        if (player.blockPosition() != plan.stand) return Pocket(false, "could not get into the pocket")
+        val placed = placeAll(agent, plan.seal)
+            ?: return Pocket(true, "Shelter failed: could not seal the ${plan.kind} pocket (no block placed)")
+        return Pocket(true, "Dug a ${plan.kind} pocket and sealed it with $placed.")
+    }
+
+    private suspend fun buildWalls(agent: Agent, plan: Plan.Walls, feet: BlockPos): String {
+        centerOn(agent, feet)
+        val placed = placeAll(agent, plan.place) ?: return "Shelter failed: could not place the walls"
+        return "Walled in on open ground with $placed."
+    }
+
+    private suspend fun placeAll(agent: Agent, cells: List<BlockPos>): String? {
+        val world = agent.client.level ?: return null
+        val used = mutableMapOf<String, Int>()
+        for (cell in cells) {
+            if (!world.getBlockState(cell).let { it.isAir || it.canBeReplaced() }) continue
+            val block = agent.building.shelterBlocks().firstOrNull()?.first ?: return null
+            if (!agent.inventoryOps.equip(block)) return null
+            val deadline = System.currentTimeMillis() + 3_000
+            while (System.currentTimeMillis() < deadline &&
+                onMainThread { PlacementCells.overlapsAny(cell, agent.blockInteraction.nearbyBodies()) }) delay(100)
+            if (!agent.blockInteraction.placeBlock(cell)) return null
+            used.merge(block.path, 1, Int::plus)
+        }
+        return used.entries.joinToString(", ") { "${it.value} ${it.key}" }.ifEmpty { "nothing new" }
+    }
+
+    // sneak while centering so we don't step off an edge
+    private suspend fun centerOn(agent: Agent, cell: BlockPos) {
+        val player = agent.client.player ?: return
+        val target = Vec3.atBottomCenterOf(cell)
+        val deadline = System.currentTimeMillis() + 1_500
+        while (System.currentTimeMillis() < deadline) {
+            val dx = target.x - player.x
+            val dz = target.z - player.z
+            if (dx * dx + dz * dz < 0.15 * 0.15) break
+            onMainThread {
+                player.yRot = yawToward(dx, dz)
+                agent.client.options.keyShift.isDown = true
+                agent.client.options.keyUp.isDown = true
+            }
+            delay(50)
+        }
+        onMainThread {
+            agent.client.options.releaseMovementKeys()
+            agent.client.options.keyShift.isDown = false
+        }
+    }
+
+    private suspend fun stepInto(agent: Agent, stand: BlockPos, opening: List<BlockPos>) {
+        val player = agent.client.player ?: return
+        val target = Vec3.atBottomCenterOf(stand)
+        val deadline = System.currentTimeMillis() + 2_000
+        while (System.currentTimeMillis() < deadline) {
+            val clear = player.blockPosition() == stand && opening.none { PlacementCells.overlapsAny(it, listOf(player.boundingBox)) }
+            if (clear) break
+            onMainThread {
+                player.yRot = yawToward(target.x - player.x, target.z - player.z)
+                agent.client.options.keyUp.isDown = true
+            }
+            delay(50)
+        }
+        onMainThread { agent.client.options.releaseMovementKeys() }
+        delay(100)
+    }
+}

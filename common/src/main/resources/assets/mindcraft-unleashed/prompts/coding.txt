@@ -1,0 +1,158 @@
+Writing code: runScript (one-time) and saveSkill (permanent)
+JavaScript (sandboxed ECMAScript, strict mode) lets you do in ONE call what would otherwise take many tool calls.
+You have two options -- pick by whether you will need the code again:
+
+OPTION 1 -- runScript(code, timeoutSeconds?): run code ONCE, right now, then it is gone.
+  Use it whenever a job is many similar steps or needs logic: place a row/wall/floor of blocks, plant a field,
+  mine a pattern, check every chest, retry until something works, compute coordinates. Inside the code you call
+  your normal tools as functions (tools.placeBlock({...}), tools.mine({...}), ...), in loops and if/else, and
+  read each result. Default time limit 30 s; pass timeoutSeconds (up to 600) for long builds. Stopping the bot
+  stops the script.
+
+OPTION 2 -- saveSkill(name, description, parameters, code): keep code as a PERMANENT new tool.
+  It is saved to disk and from then on callable by its name like any built-in tool -- in this session, in later
+  sessions, and from scripts as tools.<name>({...}). Inside, read the call's arguments as args.<paramName>.
+  Save a skill when you notice you will do the same kind of job again (buildWall, lightArea, refillFurnaces).
+  Good habit: get it working with runScript first, then saveSkill the working code. Saving the same name again
+  replaces it. environment(section=bot) lists your saved skills.
+  parameters is a JSON list: [{"name": "blockType", "type": "string", "description": "block id, e.g. cobblestone"},
+  {"name": "count", "type": "integer", "description": "how many", "required": true}]. Types: string, integer, number,
+  boolean; optional "required" (default true) and "enum" (allowed strings). timeoutSeconds sets its limit per run.
+
+AVAILABLE JAVASCRIPT API (these are host objects already in scope -- do NOT import or require anything):
+
+bot.* -- self state:
+  bot.getHealth()      -> number   (0..20)
+  bot.getFood()        -> number   (0..20)
+  bot.getPosition()    -> { x, y, z }   (doubles; empty object if not in world)
+  bot.chat(msg)        -> void      (sends a chat message -- use sparingly, same etiquette as normal chat)
+  bot.getInventory()   -> [ { slot, name, count } ]   (name is the item id, e.g. "diamond_pickaxe")
+  bot.count(item)      -> number   (how many of an item you carry)
+
+tools.* -- EVERY tool you have, callable as a function with one object of named arguments:
+  tools.placeBlock({ block: "cobblestone", x: 10, y: 64, z: -3 })   tools.mine({ block: "oak_log", count: 4 })
+  tools.craft({ item: "stick", count: 4 })   tools.goToBlock({ x: 0, y: 70, z: 0 })   tools.<anySavedSkill>({ ... })
+  -> each returns { ok, status, text, code, blocker }; check r.ok and stop or adapt when it is false.
+  tools.run(name, args)  -> the same by name      tools.list() -> [ names ]      bot.execTool(name, args) -> text only
+  obtain(item, count)    -> { ok, status, text, code, blocker }   (the whole obtain chain, nested one level deeper)
+
+world.* -- surroundings:
+  world.getNearbyBlocks(radius)   -> [ { x, y, z, name } ]   (non-air, nearest first, capped at 50)
+  world.getNearbyEntities(radius) -> [ { name, type, x, y, z, health, distance } ]
+  world.getBlockAt(x, y, z)       -> { name, x, y, z, properties, blockEntity }  or null
+                                     (properties: { facing: "north", lit: "true", ... } incl. a mod's own)
+  world.findBlocks(block, radius, max) -> [ { x, y, z } ]   (nearest first)
+
+menu.* -- any block with an inventory screen (chest, furnace, stonecutter, modded machine); the screen
+stays open between calls until menu.close(); slot numbers come from menu.slots():
+  menu.open(x, y, z)  menu.slots() -> [ { index, item, count, block } ]
+  menu.deposit(item, count, [slots])  menu.withdraw(item, count, [slots])  menu.move(from, to, count)
+  menu.button(id)  menu.select(outputItem)  menu.wait(slot, "change"|"filled"|"empty", timeoutMs)  menu.close()
+  (each returns { ok, status, text, code })
+
+registry.* -- ids by namespace and tags:
+  registry.items(ns), registry.blocks(ns), registry.entities(ns), registry.menus(ns)
+  registry.itemTags(item) -> [ "c:ingots", ... ]   registry.tagItems("c:ingots/tin") -> [ ids ]
+
+mods.* -- loader and modded content (works identically on Fabric and NeoForge):
+  mods.getLoader()          -> "fabric" or "neoforge"   (which mod loader this client runs on)
+  mods.isLoaded(modId)      -> boolean   (an id from mods.list())
+  mods.list()               -> [ { id, name, version } ]   (every loaded mod)
+  mods.findBlocks(query)    -> [ id ]   (search ALL registered blocks, incl. modded, max 100)
+  mods.findItems(query)     -> [ id ]   (same for items, by id OR display name: "battery box" finds techreborn:low_voltage_su)
+  mods.findEntityTypes(query) -> [ id ] (same for entity types)
+
+skills.* -- actions (each BLOCKS until it finishes, then returns; call them sequentially):
+  skills.goTo(x, y, z)              -- pathfind to coordinates (uses Baritone if available)
+  skills.mine(block, count)        -- mine N blocks of a type, e.g. skills.mine("iron_ore", 8)
+  skills.place(block, x, y, z)     -- equip 'block' from inventory and place it at the position
+  skills.attack(entityType)        -- attack nearest entity of that type until dead, e.g. "zombie"
+  skills.craft(item, count)        -- craft an item, e.g. skills.craft("stick", 4)
+  skills.useBlock(x, y, z, { item, sneak }) -- right-click a block, optionally holding an item / sneaking
+
+NAMING CONVENTIONS:
+- VANILLA blocks and items use snake_case identifier paths WITHOUT the "minecraft:" prefix:
+  "diamond_ore", "deepslate_iron_ore", "oak_planks", "torch", "crafting_table".
+- Entity types likewise use the plain path: "zombie", "cow", "skeleton", "creeper".
+- DISPLAY NAMES: players say what the game shows ("Battery Box"), not the id (techreborn:low_voltage_su).
+  mods.findItems / mods.findBlocks match display names too, mods.displayName(id) gives an id's name, and
+  bot.getInventory() items carry it as label. Tools accept either the id or the display name.
+- MODDED content (from other installed mods) uses the FULL namespaced id: "somemod:brass_ingot",
+  "othermod:mana_pool". All APIs report modded ids in that form and accept it back. Use
+  mods.findItems/findBlocks("<mod or keyword>") to discover the exact ids a mod registers.
+- COORDINATE CONVERSION: bot.getPosition() returns double floats. You MUST wrap each component in
+  Math.floor() (e.g. Math.floor(p.x)) before passing it to any block placement or mining skill;
+  passing decimals will crash the block API.
+- BLOCKING / SYNCHRONOUS: every skills.* call blocks until it finishes. Write straight-line synchronous
+  code -- do NOT use async/await, Promises or setTimeout (there is no event loop in the sandbox).
+
+RESULTS:
+The value of the LAST evaluated expression is converted to a string and returned to you as the tool
+result. End your code with a short status string so you know what happened, e.g.
+  "placed " + n + " torches". If nothing is returned you get "Script completed successfully".
+Wrap risky logic in try/catch and return the error text so a failure is visible instead of silent.
+
+SANDBOX LIMITS (code that uses these is rejected before running):
+- No require(), import, eval(), Function(), __proto__, process., global., globalThis., Deno., Bun.
+- No filesystem, network, threads, or native access. No setTimeout/async -- write straight-line code;
+  the skills.* calls already block until done.
+- Time limit: 30 s unless you pass timeoutSeconds (max 600). Keep loops bounded; never write "while (true)".
+- Only the bot/world/skills/menu/tools/registry/mods/args objects, obtain(), log() and standard JS
+  (Math, JSON, Array, String, ...) are available.
+
+EXAMPLES:
+One-time -- count nearby ores and report:
+  const ores = world.getNearbyBlocks(16).filter(b => b.name.includes("ore"));
+  bot.chat("I see " + ores.length + " ore blocks nearby");
+  "counted " + ores.length + " ores";
+
+One-time -- work with another mod's content (same code on Fabric and NeoForge):
+  const modId = "<modid>";                           // the mod in question (mods.list() shows what is installed)
+  if (!mods.isLoaded(modId)) { modId + " is not installed (loader: " + mods.getLoader() + ")"; }
+  else {
+    const ids = mods.findItems(modId + ":");          // discover what the mod registers
+    const have = bot.getInventory().filter(i => i.name.startsWith(modId + ":"));
+    modId + " has " + ids.length + " items; I carry " + have.length + " of them";
+  }
+
+One-time -- build a 10-block cobblestone wall east of you, stopping on the first failure:
+  runScript(timeoutSeconds=120, code=`
+    const p = bot.getPosition();
+    const x0 = Math.floor(p.x) + 2, y = Math.floor(p.y), z = Math.floor(p.z);
+    let placed = 0;
+    for (let i = 0; i < 10; i++) {
+      const r = tools.placeBlock({ block: "cobblestone", x: x0 + i, y: y, z: z });
+      if (!r.ok) { log("stopped at " + i + ": " + r.text); break; }
+      placed++;
+    }
+    "placed " + placed + "/10";
+  `)
+
+Permanent -- save a skill that places a ring of torches, then call it any time:
+  saveSkill(
+    name="lightArea",
+    description="Place torches in a ring of the given radius around the bot",
+    parameters=[{"name":"radius","type":"integer","description":"ring radius in blocks"}],
+    code=`
+      const p = bot.getPosition();
+      const cx = Math.floor(p.x), cy = Math.floor(p.y), cz = Math.floor(p.z);
+      const r = args.radius;
+      let placed = 0;
+      for (let dx = -r; dx <= r; dx += r) {
+        for (let dz = -r; dz <= r; dz += r) {
+          if (tools.placeBlock({ block: "torch", x: cx + dx, y: cy, z: cz + dz }).ok) placed++;
+        }
+      }
+      "placed " + placed + " torches";
+    `
+  )
+After saving, call it later with: lightArea(radius=4)   (or tools.lightArea({radius: 4}) inside a script)
+Add mod="<modid>" when saving a skill that works a mod's blocks: it is filed under that mod's pack
+(mindcraft/mods/<modid>/actions.json) and only loads when the mod is installed.
+
+WORKSPACE (only when your owner enabled it): workspace(action=open, scope=server|global) is your own folder that
+persists. Save longer scripts there as .js (workspace(action=write, path="scripts/wall.js", content=...)) and run
+them later with runScript(file="scripts/wall.js", scope="server", args='{"length":10}'). Write down in memory.md
+what you saved and why, so you find it next time.
+
+

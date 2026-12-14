@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Mindcraft Control</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+<script src="/config.js" defer></script>
+<script src="/mods.js" defer></script>
+<script src="/deep.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg class="cube" width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path d="M12 2.5 21 7.5v9L12 21.5 3 16.5v-9z" stroke="#ffb224" stroke-width="1.4" stroke-linejoin="round"/>
+      <path d="M3 7.5 12 12.5l9-5" stroke="#f471b5" stroke-width="1.4" stroke-linejoin="round"/>
+      <path d="M12 12.5v9" stroke="#3ddc97" stroke-width="1.4"/>
+    </svg>
+    <div>
+      <div class="brand-name">MINDCRAFT</div>
+      <div class="brand-sub" id="brand-sub">package control</div>
+    </div>
+  </div>
+  <nav class="tabs" id="tabs" aria-label="Sections">
+    <button type="button" data-tab="overview" class="active">Overview</button>
+    <button type="button" data-tab="configure">Configure</button>
+    <button type="button" data-tab="logs">Logs</button>
+    <button type="button" data-tab="package">Package</button>
+  </nav>
+  <div class="top-right">
+    <span class="live" id="live" title="Connection to mindcraft web"><span class="dot"></span><span id="live-text">connecting</span></span>
+  </div>
+</header>
+
+<main id="app">
+  <section id="signin" class="signin" hidden>
+    <div class="card narrow">
+      <div class="card-head"><h2>Sign in</h2></div>
+      <div class="card-body">
+        <p class="muted">This UI listens beyond this machine, so it needs the access token that <code>mindcraft web</code> printed (also in <code>hmc/web.token</code>).</p>
+        <form id="signin-form" class="form">
+          <label>Access token <input type="password" id="signin-token" autocomplete="current-password" required></label>
+          <div class="row end"><button class="btn primary" type="submit">Sign in</button></div>
+          <p class="error" id="signin-error" hidden></p>
+        </form>
+      </div>
+    </div>
+  </section>
+
+  <div id="banners"></div>
+
+  <section data-page="overview" class="page">
+    <div class="card onboard" id="onboard" hidden>
+      <div class="card-head accent-amber">
+        <h2>Get started</h2>
+        <span class="muted small" id="onboard-sub"></span>
+      </div>
+      <ol class="steps" id="steps"></ol>
+    </div>
+
+    <div class="card">
+      <div class="card-head accent-amber">
+        <h2>Bots</h2>
+        <div class="actions">
+          <button type="button" class="btn" id="start-all">Start all</button>
+          <button type="button" class="btn" id="stop-all">Stop all</button>
+          <button type="button" class="btn primary" id="add-bot">Add bot</button>
+        </div>
+      </div>
+      <div class="card-body flush" id="bots"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head accent-pink">
+        <h2>Mod knowledge</h2>
+        <div class="actions" id="knowledge-actions"></div>
+      </div>
+      <div class="card-body" id="knowledge"><p class="muted small">Loading...</p></div>
+    </div>
+
+    <div class="grid2">
+      <div class="card">
+        <div class="card-head accent-green">
+          <h2>Health</h2>
+          <div class="actions">
+            <button type="button" class="btn mini" id="recheck">Check again</button>
+          </div>
+        </div>
+        <div class="card-body" id="checks"><p class="muted small">Checking...</p></div>
+      </div>
+      <div class="col-stack">
+        <div class="card">
+          <div class="card-head accent-blue"><h2>Activity</h2></div>
+          <div class="card-body" id="jobs"><p class="muted">Nothing running.</p></div>
+        </div>
+        <div class="card" id="server-card">
+          <div class="card-head accent-violet">
+            <h2>Local server</h2>
+            <div class="actions" id="server-actions"></div>
+          </div>
+          <div class="card-body" id="server"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section data-page="configure" class="page" hidden>
+    <div class="cfg-bar card">
+      <label class="inline">Bot <select id="cfg-bot" aria-label="Bot to configure"></select></label>
+      <div class="seg" role="tablist" aria-label="View">
+        <button type="button" role="tab" data-mode="simple" class="on">Simple</button>
+        <button type="button" role="tab" data-mode="advanced">Advanced</button>
+      </div>
+      <input type="search" id="cfg-filter" placeholder="Find a setting" aria-label="Find a setting" hidden>
+      <span class="grow"></span>
+      <span class="cfg-state muted small" id="cfg-state"></span>
+      <button type="button" class="btn ghost" id="cfg-revert" disabled>Revert</button>
+      <button type="button" class="btn primary" id="cfg-save" disabled>Save</button>
+    </div>
+    <div id="cfg-checks"></div>
+    <div id="cfg-body"><p class="muted">Pick a bot.</p></div>
+  </section>
+
+  <section data-page="logs" class="page" hidden>
+    <div class="card logs-card">
+      <div class="card-head accent-blue"><h2>Logs</h2></div>
+      <div class="card-body logs-body">
+        <div class="logs-bar">
+          <label>Source <select id="log-target"></select></label>
+          <label>Log <select id="log-source"></select></label>
+          <label>Lines
+            <select id="log-lines">
+              <option>100</option>
+              <option selected>300</option>
+              <option>1000</option>
+              <option>5000</option>
+            </select>
+          </label>
+          <label class="check"><input type="checkbox" id="log-follow" checked> Follow</label>
+          <label class="check"><input type="checkbox" id="log-wrap"> Wrap</label>
+          <input type="search" id="log-filter" placeholder="Filter lines" aria-label="Filter lines">
+          <button type="button" class="btn" id="log-reload">Reload</button>
+        </div>
+        <div class="log-file muted" id="log-file"></div>
+        <pre class="log" id="log" tabindex="0"></pre>
+      </div>
+    </div>
+  </section>
+
+  <section data-page="package" class="page" hidden>
+    <div class="card">
+      <div class="card-head accent-amber">
+        <h2>Setup</h2>
+        <div class="actions" id="setup-actions"></div>
+      </div>
+      <div class="card-body">
+        <p class="muted small">Checks the package, installs Java and Minecraft with its mod loaders through HeadlessMc, and fills in anything missing.</p>
+        <div id="setup-loaders" class="row wrap"></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head accent-green">
+        <h2>Shared variables</h2>
+        <div class="actions">
+          <button type="button" class="btn" id="env-add">Add variable</button>
+        </div>
+      </div>
+      <div class="card-body">
+        <p class="muted small">Shared package <code>.env</code> loaded by all bots. Secret values are write-only and can be replaced or removed. Per-bot variables override these.</p>
+        <div id="env"></div>
+        <div class="row end">
+          <button type="button" class="btn primary" id="env-save" disabled>Save variables</button>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head accent-violet"><h2>Update</h2></div>
+      <div class="card-body">
+        <p class="muted small">Check <a href="https://github.com/mindcraft-ce/mindcraft-unleashed/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a> for a newer package, or install from a local zip or unpacked folder. Bots, accounts, the server, and <code>.env</code> are preserved. Stop running bots and the server first.</p>
+        <div class="row wrap">
+          <button type="button" class="btn" id="update-gh-check">Check GitHub for updates</button>
+          <button type="button" class="btn primary" id="update-gh-apply" hidden>Download &amp; update</button>
+          <span class="muted small" id="update-gh-status"></span>
+        </div>
+        <form class="row wrap" id="update-form" style="margin-top:12px">
+          <input type="text" id="update-path" placeholder="/path/to/mindcraft-unleashed-....zip" aria-label="Package path" required>
+          <button type="submit" class="btn">Check</button>
+          <button type="button" class="btn danger" id="update-apply">Apply</button>
+        </form>
+        <pre class="output" id="update-out" hidden></pre>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="card">
+        <div class="card-head"><h2>Package</h2></div>
+        <div class="card-body"><dl class="facts" id="package"></dl></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>This UI</h2></div>
+        <div class="card-body">
+          <dl class="facts" id="webinfo"></dl>
+          <div class="row end"><button type="button" class="btn" id="signout" hidden>Sign out</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="toasts" class="toasts" aria-live="polite"></div>
+
+<dialog id="dlg-add" class="dlg">
+  <form method="dialog" class="form" id="add-form">
+    <h2>Add a bot</h2>
+    <label>Name
+      <input name="name" required pattern="[A-Za-z0-9_]{1,16}" maxlength="16" placeholder="steve" autocomplete="off">
+      <span class="hint">1-16 letters, digits, or underscore (also used as its folder name)</span>
+    </label>
+    <div class="row2">
+      <label>Loader <select name="loader"></select></label>
+      <label>Memory <input name="memory" value="3G" pattern="[1-9][0-9]*[MmGg]" placeholder="3G"></label>
+    </div>
+    <label>Server
+      <input name="server" placeholder="localhost:25565" autocomplete="off">
+      <span class="hint">host[:port], defaults to localhost:25565</span>
+    </label>
+    <details>
+      <summary>API options</summary>
+      <div class="row2">
+        <label>API port <input name="apiPort" type="number" min="1" max="65535" placeholder="next free from 8081"></label>
+        <label>API bind <input name="apiBind" placeholder="127.0.0.1"></label>
+      </div>
+    </details>
+    <pre class="output" id="add-out" hidden></pre>
+    <div class="row end">
+      <button type="button" class="btn ghost" data-close>Close</button>
+      <button type="button" class="btn" id="add-login" hidden>Log in now</button>
+      <button type="submit" class="btn primary" id="add-submit" value="go">Add bot</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlg-login" class="dlg">
+  <div class="form">
+    <h2 id="login-title">Log in</h2>
+    <p class="muted small" id="login-hint">Sign in with the Microsoft account that owns Minecraft Java Edition for this bot. Every bot that runs at the same time needs its own account.</p>
+    <div class="device" id="login-device">
+      <div class="device-wait" id="login-wait"><span class="spinner"></span> Asking Microsoft for a code...</div>
+      <div class="device-code" id="login-code-box" hidden>
+        <div class="step">1. Open <a id="login-url" href="#" target="_blank" rel="noopener noreferrer">microsoft.com/link</a></div>
+        <div class="step">2. Enter this code</div>
+        <div class="code-row">
+          <code class="code" id="login-code"></code>
+          <button type="button" class="btn" id="login-copy">Copy</button>
+        </div>
+      </div>
+      <div class="device-result" id="login-result" hidden></div>
+    </div>
+    <details>
+      <summary>HeadlessMc output</summary>
+      <pre class="output" id="login-out"></pre>
+    </details>
+    <div class="row end">
+      <button type="button" class="btn ghost" id="login-cancel">Cancel login</button>
+      <button type="button" class="btn primary" data-close>Close</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="dlg-confirm" class="dlg small">
+  <form method="dialog" class="form">
+    <h2 id="confirm-title">Are you sure?</h2>
+    <p id="confirm-text"></p>
+    <div class="row end">
+      <button class="btn ghost" value="no">Cancel</button>
+      <button class="btn danger" value="yes" id="confirm-yes">Confirm</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="dlg-share" class="dlg wide">
+  <div class="form">
+    <h2 id="share-title">Share training data</h2>
+    <div id="share-body"><p class="muted small">Loading...</p></div>
+    <p class="small" id="share-msg"></p>
+    <div class="row end" id="share-actions"></div>
+  </div>
+</dialog>
+
+<dialog id="dlg-mods" class="dlg xwide mods-dlg" aria-labelledby="mods-title">
+  <div class="mods-frame" tabindex="-1" autofocus>
+    <div class="mods-head">
+      <div class="mods-title">
+        <h2 id="mods-title">Mods</h2>
+        <select id="mods-target" aria-label="Bot or server"></select>
+        <span class="muted small" id="mods-sub"></span>
+      </div>
+      <button type="button" class="btn ghost" data-close>Close</button>
+    </div>
+    <div class="seg mods-tabs" id="mods-tabs" role="tablist" aria-label="Mods">
+      <button type="button" role="tab" data-tab="installed">Installed</button>
+      <button type="button" role="tab" data-tab="modrinth">Modrinth</button>
+      <button type="button" role="tab" data-tab="curseforge">CurseForge</button>
+      <button type="button" role="tab" data-tab="upload">Upload jar</button>
+    </div>
+    <div id="mods-body" class="mods-body"></div>
+  </div>
+</dialog>
+
+<dialog id="dlg-deep" class="dlg xwide mods-dlg" aria-labelledby="deep-title">
+  <div class="mods-frame" tabindex="-1" autofocus>
+    <div class="mods-head">
+      <div class="mods-title"><h2 id="deep-title">Deep research</h2></div>
+      <button type="button" class="btn ghost" data-close>Close</button>
+    </div>
+    <div id="deep-body" class="mods-body"></div>
+  </div>
+</dialog>
+
+<dialog id="dlg-job" class="dlg wide">
+  <div class="form">
+    <h2 id="job-title">Job</h2>
+    <div id="job-state"></div>
+    <pre class="output tall" id="job-out"></pre>
+    <div class="row end">
+      <button type="button" class="btn ghost" id="job-cancel" hidden>Cancel</button>
+      <button type="button" class="btn primary" data-close>Close</button>
+    </div>
+  </div>
+</dialog>
+</body>
+</html>

@@ -1,0 +1,34 @@
+package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.mindcraftce.mindcraftUnleashed.client.skills.PathResult
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
+
+class ExploreOutcomeTest {
+    private fun outcome(result: PathResult, end: Pair<Int, Int>) =
+        ExploreTool.outcome("north", "oak_log", result, 0 to -51, end, 0 to -251, 3, 256, "(${end.first}, -60, ${end.second})")
+
+    @Test
+    fun legEndingNearStartIsBlockedRegardless() {
+        for (r in listOf(PathResult.SUCCESS, PathResult.FAILED, PathResult.TIMEOUT)) {
+            val o = outcome(r, 0 to -54)
+            assertEquals(ToolStatus.BLOCKED, o.status, r.name)
+            assertEquals(ToolCodes.NO_PROGRESS, o.code)
+            assertTrue(o.text.startsWith("Could not explore north: no progress"), o.text)
+            assertTrue(o.blocker!!.contains("north"), o.blocker)
+        }
+    }
+
+    @Test
+    fun reportsPartialOnTimeoutAfterTravel() {
+        val stalled = outcome(PathResult.TIMEOUT, 3 to -120)
+        assertEquals(ToolStatus.PARTIAL, stalled.status)
+        assertEquals(ToolCodes.NO_PROGRESS, stalled.code)
+        assertTrue(stalled.text.contains("but found no oak_log"), stalled.text)
+        assertEquals(ToolStatus.OK, outcome(PathResult.SUCCESS, 0 to -250).status)
+        assertEquals(ToolCodes.TOO_FAR, outcome(PathResult.TOO_FAR, 0 to -240).code)
+    }
+}

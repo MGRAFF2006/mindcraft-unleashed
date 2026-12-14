@@ -1,0 +1,286 @@
+package org.mindcraftce.mindcraftUnleashed.client.agent
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import net.minecraft.client.gui.screens.DeathScreen
+import net.minecraft.network.chat.Component
+import net.minecraft.network.chat.HoverEvent
+import net.minecraft.network.chat.contents.TranslatableContents
+import net.minecraft.world.entity.EntityType
+import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
+import org.mindcraftce.mindcraftUnleashed.client.awaitUntil
+import org.mindcraftce.mindcraftUnleashed.client.compat.currentScreen
+import org.mindcraftce.mindcraftUnleashed.client.compat.showScreen
+import org.mindcraftce.mindcraftUnleashed.client.onMainThread
+import org.mindcraftce.mindcraftUnleashed.client.skills.InventorySnapshot
+import org.slf4j.LoggerFactory
+import org.mindcraftce.mindcraftUnleashed.core.agent.TaskDirective
+import org.mindcraftce.mindcraftUnleashed.core.agent.RecoveryPolicy
+import org.mindcraftce.mindcraftUnleashed.core.config.AgentMode
+import org.mindcraftce.mindcraftUnleashed.core.agent.DeathArg
+import org.mindcraftce.mindcraftUnleashed.core.agent.DeathMessages
+import org.mindcraftce.mindcraftUnleashed.core.agent.DeathRecord
+import org.mindcraftce.mindcraftUnleashed.core.agent.ParsedDeath
+import org.mindcraftce.mindcraftUnleashed.core.agent.WorldPos
+
+class DeathWatcher(private val agent: Agent) {
+    private val logger = LoggerFactory.getLogger("MindcraftDeath")
+    private val client get() = agent.client
+    private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+
+    private var wasDead = false
+    private var respawning = false
+
+    // snapshot while alive, server clears the inventory before the client sees the death
+    @Volatile private var aliveInventory: Map<String, Int> = emptyMap()
+    private var snapshotTicks = 0
+
+    // latest death broadcast, can come a bit before or after health hits 0
+    @Volatile private var lastOwnDeath: Pair<Long, ParsedDeath>? = null
+
+    private class Recovery(val death: DeathRecord, val directive: TaskDirective, val deadlineAt: Long)
+
+    @Volatile private var recovery: Recovery? = null
+
+    fun tick() {
+        val player = client.player
+        if (player == null) {
+            wasDead = false
+            return
+        }
+        val dead = player.isDeadOrDying || player.health <= 0f
+        when {
+            dead && !wasDead && !respawning -> {
+                wasDead = true
+                respawning = true
+                val pos = player.blockPosition()
+                val at = System.currentTimeMillis()
+                val death = PendingDeath(
+                    at, pos.x, pos.y, pos.z,
+                    dimension = client.level?.dimension()?.identifier()?.path ?: "unknown",
+                    timeOfDay = agent.worldReader.getTimeOfDay(),
+                    doing = agent.currentDirective?.objective ?: agent.actionManager.currentAction,
+                    inventory = aliveInventory,
+                    recovering = recovery?.takeIf { it.inFlight() }?.death,
+                )
+                scope.launch { handleDeath(death) }
+            }
+            !dead -> {
+                wasDead = false
+                if (++snapshotTicks >= 10) {
+                    snapshotTicks = 0
+                    aliveInventory = InventorySnapshot.takeByPath(player)
+                }
+            }
+        }
+    }
+
+    fun onSystemMessage(raw: String, component: Component?) {
+        val parsed = component?.let(::parseComponent) ?: DeathMessages.fromText(raw, selfNames()) ?: return
+        lastOwnDeath = System.currentTimeMillis() to parsed
+    }
+
+    private class PendingDeath(
+        val at: Long, val x: Int, val y: Int, val z: Int,
+        val dimension: String, val timeOfDay: Long, val doing: String?, val inventory: Map<String, Int>,
+        val recovering: DeathRecord?,
+    )
+
+    private suspend fun handleDeath(death: PendingDeath) {
+        try {
+            agent.actionManager.interrupt()
+
+            val parsed = awaitCause(death.at)
+            val players = client.level?.players()?.map { it.name.string }?.toSet().orEmpty()
+            val where = "(${death.x}, ${death.y}, ${death.z})"
+            BrainEventBus.emit("death", mapOf(
+                "cause" to parsed.cause,
+                "killer" to (parsed.killer ?: ""),
+                "killer_type" to (parsed.killerType ?: ""),
+                "x" to death.x.toString(),
+                "y" to death.y.toString(),
+                "z" to death.z.toString()
+            ))
+            logger.info("Bot died (${parsed.cause}) at $where")
+            agent.packs.fire("death", mapOf("cause" to parsed.cause, "killer" to parsed.killer, "x" to death.x, "y" to death.y, "z" to death.z))
+
+            if (!agent.config.behavior.autoRespawn) {
+                val rec = record(death, parsed, players, death.inventory)
+                agent.memoryBank.recordDeath(rec)
+                agent.onDeathRecorded(rec.cause)
+                agent.onSystemEvent(
+                    "SYSTEM",
+                    "You DIED -- ${parsed.cause} -- at $where. Auto-respawn is disabled, so you are stuck " +
+                        "on the death screen. Let the players know what happened."
+                )
+                return
+            }
+
+            awaitUntil(5_000) { client.currentScreen() is DeathScreen || client.player?.isDeadOrDying != false }
+            onMainThread {
+                client.player?.respawn()
+                if (client.currentScreen() is DeathScreen) client.showScreen(null)
+            }
+
+            val alive = awaitUntil(20_000) {
+                val p = client.player
+                p != null && !p.isDeadOrDying && p.health > 0f
+            }
+            delay(1_500) // let spawn load
+
+            val now = client.player?.let { InventorySnapshot.takeByPath(it) }.orEmpty()
+            val lost = death.inventory.mapValues { (item, n) -> n - (now[item] ?: 0) }.filterValues { it > 0 }
+            val record = record(death, parsed, players, lost)
+            val earlier = agent.memoryBank.recentDeaths()
+            agent.memoryBank.recordDeath(record)
+            agent.onDeathRecorded(record.cause)
+
+            if (!alive) {
+                agent.onSystemEvent("SYSTEM", "You DIED -- ${parsed.cause} -- and respawning is taking longer than " +
+                    "expected. Keep trying to get back into the world.")
+                return
+            }
+            applyRecoveryPolicy(record, earlier, death.recovering)
+        } catch (e: Exception) {
+            logger.warn("Respawn handling failed: ${e.message}")
+        } finally {
+            respawning = false
+        }
+    }
+
+    private fun applyRecoveryPolicy(record: DeathRecord, earlier: List<DeathRecord>, recovering: DeathRecord?) {
+        val player = client.player ?: return
+        val here = player.blockPosition()
+        val respawnDim = WorldPos.normalizeDimension(client.level?.dimension()?.identifier()?.path)
+        val respawnWorldPos = WorldPos(here.x, here.y, here.z, respawnDim)
+        var brokenBedNote = ""
+        agent.memoryBank.world.respawnAnchor()?.let { anchor ->
+            val missedBed = !anchor.pos.sameDimension(respawnWorldPos) || anchor.pos.horizontalDist(respawnWorldPos) > 24.0
+            if (missedBed) {
+                agent.memoryBank.world.markRespawnBroken()
+                brokenBedNote = " Note: you did NOT respawn at your recorded ${anchor.kind} ${anchor.pos.shortText(true)} (it may be missing or obstructed)."
+            }
+        }
+        val decision = RecoveryPolicy.decide(
+            record, earlier, recovering, System.currentTimeMillis(),
+            respawn = Triple(here.x, here.y, here.z),
+            respawnDimension = respawnDim,
+            isDay = RecoveryPolicy.isDay(agent.worldReader.getTimeOfDay()),
+        )
+        val where = "(${record.x}, ${record.y}, ${record.z})"
+        val lost = DeathRecord.formatItems(record.itemsLost)
+        val died = "You just DIED -- ${record.cause} -- at $where and respawned at (${here.x}, ${here.y}, ${here.z}).$brokenBedNote"
+        val (kind, reason) = when (decision) {
+            is RecoveryPolicy.Decision.Recover -> "recover" to ""
+            is RecoveryPolicy.Decision.Skip -> "skip" to decision.reason
+            is RecoveryPolicy.Decision.Abandon -> "abandoned" to decision.reason
+        }
+        BrainEventBus.emit("death_recovery", mapOf("decision" to kind, "reason" to reason, "x" to record.x.toString(),
+            "y" to record.y.toString(), "z" to record.z.toString()))
+        logger.info("Death recovery: {}{}", kind, if (reason.isEmpty()) "" else " ($reason)")
+
+        val reactPrompt = if (agent.config.behavior.agentMode == AgentMode.HELPER) {
+            "Report the death briefly and factually"
+        } else {
+            "React briefly in chat in character"
+        }
+        when (decision) {
+            is RecoveryPolicy.Decision.Abandon -> {
+                recovery?.let { r -> if (agent.currentDirective === r.directive) agent.stopTask() }
+                recovery = null
+                agent.onSystemEvent("SYSTEM", "$died ${reason.replaceFirstChar { it.uppercase() }}. The items " +
+                    "from both deaths are lost; do NOT go back for them. $reactPrompt, " +
+                    "then get somewhere safe before carrying on.")
+            }
+            is RecoveryPolicy.Decision.Skip -> {
+                recovery = null
+                agent.onSystemEvent("SYSTEM", "$died Your items ($lost) dropped there, but don't go back for " +
+                    "them: $reason. $reactPrompt, then carry on with what you were " +
+                    "doing, staying safe.")
+            }
+            is RecoveryPolicy.Decision.Recover -> startRecovery(record, decision.deadlineAt, died, reactPrompt)
+        }
+    }
+
+    private fun startRecovery(record: DeathRecord, deadlineAt: Long, died: String, reactPrompt: String) {
+        val where = "(${record.x}, ${record.y}, ${record.z})"
+        val secondsLeft = (deadlineAt - System.currentTimeMillis()) / 1000
+        val objective = "Recover the items you dropped when you died at $where"
+        val briefing = "You died there (${record.cause}) and lost: ${DeathRecord.formatItems(record.itemsLost)}. " +
+            "The drops despawn in about ${secondsLeft}s. STEPS: goToBlock ${record.x} ${record.y} ${record.z}, then " +
+            "collect with radius 8 to pick the drops up, then taskDone saying what you got back. GOTCHAS: if the " +
+            "drops are gone or the spot can't be reached in time, taskBlocked. Don't stop to fight unless attacked."
+        if (!agent.config.behavior.brainEnabled) {
+            agent.onSystemEvent("SYSTEM", "$died $objective. $briefing")
+            return
+        }
+        agent.submitDirective(TaskDirective(objective, briefing))
+        recovery = agent.currentDirective?.let { Recovery(record, it, deadlineAt) }
+        // cancel actions started after respawn, they belong to the replaced directive
+        agent.actionManager.interrupt()
+        agent.onSystemEvent("SYSTEM", "$died A recovery task is already running, the only one for this death: " +
+            "\"$objective\". Do not directTask for it again; send corrections with injectNote. $reactPrompt.")
+    }
+
+    private fun Recovery.inFlight() = agent.currentDirective === directive && System.currentTimeMillis() < deadlineAt
+
+    val recoveryInFlight: Boolean get() = recovery?.inFlight() == true
+
+    fun recoveryStatus(): String? {
+        val r = recovery?.takeIf { it.inFlight() } ?: return null
+        return "Death recovery in flight: the Task is fetching the drops at (${r.death.x}, ${r.death.y}, ${r.death.z}); " +
+            "they despawn in ${(r.deadlineAt - System.currentTimeMillis()) / 1000}s. Don't re-task it; injectNote only."
+    }
+
+    private fun record(death: PendingDeath, parsed: ParsedDeath, players: Set<String>, lost: Map<String, Int>) = DeathRecord(
+        at = death.at, cause = parsed.cause, killer = parsed.killer, killerType = parsed.killerType,
+        killedByMob = parsed.killedByMob(players), x = death.x, y = death.y, z = death.z,
+        dimension = death.dimension, timeOfDay = death.timeOfDay, doing = death.doing, itemsLost = lost,
+    )
+
+    private suspend fun awaitCause(deathAt: Long): ParsedDeath {
+        fun fresh() = lastOwnDeath?.takeIf { it.first >= deathAt - CAUSE_WINDOW_MS }?.second
+        awaitUntil(CAUSE_WINDOW_MS, intervalMs = 100) { fresh() != null }
+        fresh()?.let { return it }
+        onMainThread { deathScreenCause() }?.let { return it }
+        val tracker = runCatching { client.player?.combatTracker?.deathMessage?.string?.trim() }.getOrNull()
+        return ParsedDeath(tracker?.takeIf { it.isNotBlank() } ?: "unknown cause")
+    }
+
+    // causeOfDeath is private, 26.x is unobfuscated so the field name is stable
+    private fun deathScreenCause(): ParsedDeath? = runCatching {
+        val screen = client.currentScreen() as? DeathScreen ?: return null
+        val field = DeathScreen::class.java.getDeclaredField("causeOfDeath").apply { isAccessible = true }
+        val component = field.get(screen) as? Component ?: return null
+        parseComponent(component) ?: DeathMessages.fromText(component.string, selfNames())
+    }.getOrNull()
+
+    private fun parseComponent(component: Component): ParsedDeath? {
+        val contents = component.contents as? TranslatableContents ?: return null
+        val args = contents.args.map { arg ->
+            if (arg !is Component) return@map DeathArg(arg.toString())
+            val entity = (arg.style.hoverEvent as? HoverEvent.ShowEntity)?.entity()
+            DeathArg(arg.string, entity?.let { EntityType.getKey(it.type).path }, entity?.uuid?.toString())
+        }
+        return DeathMessages.fromTranslation(contents.key, component.string, args, selfNames(), client.player?.uuid?.toString())
+    }
+
+    private fun selfNames(): Set<String> = setOfNotNull(client.user.name, client.player?.name?.string)
+
+    fun reset() {
+        lastOwnDeath = null
+        recovery = null
+    }
+
+    fun shutdown() {
+        scope.cancel()
+    }
+
+    private companion object {
+        const val CAUSE_WINDOW_MS = 2_000L
+    }
+}

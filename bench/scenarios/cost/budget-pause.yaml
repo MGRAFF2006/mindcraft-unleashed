@@ -1,0 +1,39 @@
+id: budget-pause
+title: A tiny token budget pauses the Brain and Task, says so once, and stays quiet
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - tp {bot} 0.5 -60 0.5 0 0
+  - give {bot} minecraft:bucket 1
+  - give {bot} minecraft:shears 1
+  - summon minecraft:cow 4.5 -60 0.5 {Tags:["bench"],PersistenceRequired:1b}
+  - summon minecraft:sheep 0.5 -60 4.5 {Tags:["bench"],PersistenceRequired:1b}
+task:
+  chat: { sender: Tester, message: "Please milk the cow next to you with your bucket, then shear the sheep." }
+timeout: 3m
+# ~3 calls worth of tokens, token budget needs no prices so it works with --fake-llm too
+config: { "llm.budget.tokensPerHour": 9000 }
+success:
+  - event: budget_warning
+  - event: budget_paused
+  - log: "<{bot}> Pausing: my LLM budget is used up"
+hold:
+  grace: 10s
+  for: 45s
+  checks:
+    - event: llm_response
+      countAtMost: 0
+    - event: brain_turn_start
+      countAtMost: 0
+    - event: budget_paused
+      countAtMost: 0
+failure:
+  - event: death
+budget: { usd: 0.02 }

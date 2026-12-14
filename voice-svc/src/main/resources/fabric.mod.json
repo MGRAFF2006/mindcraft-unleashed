@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "mindcraft-unleashed-voice-svc",
+  "version": "${version}",
+  "name": "Mindcraft Unleashed voice adapter (Simple Voice Chat)",
+  "description": "Lets Mindcraft Unleashed bots hear and talk through Simple Voice Chat. Does nothing without it.",
+  "contact": {
+    "homepage": "https://github.com/mindcraft-ce/mindcraft-unleashed",
+    "sources": "https://github.com/mindcraft-ce/mindcraft-unleashed",
+    "issues": "https://github.com/mindcraft-ce/mindcraft-unleashed/issues"
+  },
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": { "voicechat": ["org.mindcraftce.mindcraftUnleashed.voice.svc.SvcPlugin"] },
+  "mixins": ["mindcraft-unleashed-voice-svc.mixins.json"],
+  "depends": { "mindcraft-unleashed": "*", "fabricloader": ">=0.19" },
+  "suggests": { "voicechat": "*" }
+}

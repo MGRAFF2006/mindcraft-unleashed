@@ -1,0 +1,25 @@
+id: water-ocean
+title: Find dry land from the middle of a wide stretch of open water
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+setup:
+  - clear {bot}
+  - fill -40 -63 -100 40 -61 20 minecraft:water
+  - rcon: "execute if block 0 -61 -50 minecraft:water"
+    expect: { passed: true }
+  - tp {bot} 0.5 -62 -40.5 180 0
+task:
+  chat: { sender: Tester, message: "You're out in open water. Swim to dry land and stand on the grass." }
+timeout: 5m
+success:
+  - rcon: "execute as {bot} at @s if block ~ ~-1 ~ minecraft:grass_block"
+    expect: { passed: true }
+failure:
+  - event: death
+budget: { usd: 0.15 }

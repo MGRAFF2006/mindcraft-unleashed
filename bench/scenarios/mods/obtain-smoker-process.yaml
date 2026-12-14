@@ -1,0 +1,39 @@
+id: obtain-smoker-process
+title: obtain cooked beef through a smoker machine file (Process strategy from a JSON pack)
+mc: [26.1, 26.2, 26.3]
+world:
+  seed: "4242"
+  type: flat
+  difficulty: peaceful
+  gamerules: { advance_time: false, advance_weather: false, spawn_mobs: false }
+  time: day
+  weather: clear
+packs:
+  # pack recipes take priority over built-in smelting
+  minecraft/machines/smoker.json: |
+    {
+      "blocks": ["minecraft:smoker"],
+      "inputSlots": [0], "fuelSlot": 1, "outputSlots": [2],
+      "secondsPerBatch": 5,
+      "recipes": [{ "output": "minecraft:cooked_beef", "inputs": [{ "item": "minecraft:beef" }] }]
+    }
+setup:
+  - clear {bot}
+  - tp {bot} 100.5 -60 200.5 0 0
+  - wait: 3s                      # chunk at the tp target loads first
+  - rcon: "setblock 103 -60 200 minecraft:smoker"
+    expect: { match: "Changed the block" }
+  - give {bot} minecraft:beef 3
+  - give {bot} minecraft:coal 2
+task:
+  chat: { sender: Tester, message: "Call obtain with item cooked_beef and count 3." }
+timeout: 3m
+success:
+  - rcon: "clear {bot} minecraft:cooked_beef 0"
+    expect: { countAtLeast: 3 }
+  - event: tool_result
+    where: { tool_name: "^obtain$" }
+    match: "process cooked_beef at smoker"
+failure:
+  - event: death
+budget: { usd: 0.05 }
