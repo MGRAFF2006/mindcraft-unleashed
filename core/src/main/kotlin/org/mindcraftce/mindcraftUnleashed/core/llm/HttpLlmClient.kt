@@ -51,6 +51,10 @@ abstract class HttpLlmClient(
 
     protected open fun headers(): Map<String, String> = emptyMap()
 
+    protected open fun headers(call: LlmCall): Map<String, String> = headers()
+
+    protected open fun refreshAuthOnUnauthorized(failedRequest: HttpRequest): Boolean = false
+
     internal abstract fun parseResponse(responseText: String): LlmResponse
 
     internal open fun parseStreamResponse(reader: BufferedReader, onToken: ((String) -> Unit)?): LlmResponse =
@@ -64,7 +68,7 @@ abstract class HttpLlmClient(
         .header("Content-Type", "application/json")
         .timeout(Duration.ofSeconds(config.timeoutSeconds.toLong()))
         .POST(HttpRequest.BodyPublishers.ofString(buildRequestBody(messages, tools, temperature, maxTokens, stream).toString()))
-        .apply { this@HttpLlmClient.headers().forEach { (k, v) -> header(k, v) } }
+        .apply { this@HttpLlmClient.headers(call).forEach { (k, v) -> header(k, v) } }
         .build()
 
     protected open val retryableStatuses: Set<Int> = RetryPolicy.DEFAULT_RETRYABLE
@@ -92,11 +96,13 @@ abstract class HttpLlmClient(
             }
         }
         val call = LlmCall(LlmCaller.current() ?: LlmCaller(tuning.loop ?: "unknown"), UUID.randomUUID().toString())
-        val request = buildRequest(messages, tools, temperature, maxTokens, stream, call)
+        var request = runInterruptible(Dispatchers.IO) { buildRequest(messages, tools, temperature, maxTokens, stream, call) }
         val url = request.uri().toString()
 
         val maxRetries = config.maxRetries.coerceAtLeast(0)
-        for (attempt in 0..maxRetries) {
+        var attempt = 0
+        var refreshedAuth = false
+        while (attempt <= maxRetries) {
             try {
                 val (status, errorText, response) = runInterruptible(Dispatchers.IO) {
                     val response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream())
@@ -108,6 +114,11 @@ abstract class HttpLlmClient(
                     }
                 }
                 if (response != null) return response.measured(startedNs, firstTokenNs.get())
+                if (status == 401 && !refreshedAuth && runInterruptible(Dispatchers.IO) { refreshAuthOnUnauthorized(request) }) {
+                    refreshedAuth = true
+                    request = runInterruptible(Dispatchers.IO) { buildRequest(messages, tools, temperature, maxTokens, stream, call) }
+                    continue
+                }
                 if (!RetryPolicy.shouldRetry(status, attempt, maxRetries, retryableStatuses)) {
                     logger.error("$providerName request to $url failed: $status - ${errorText?.take(500)}")
                     return LlmResponse.error("$status - $errorText")
@@ -123,6 +134,7 @@ abstract class HttpLlmClient(
                 logger.warn("$providerName request exception: ${e.message}, retrying in ${RetryPolicy.backoffMs(attempt)}ms...")
             }
             delay(RetryPolicy.backoffMs(attempt))
+            attempt++
         }
         error("unreachable")
     }

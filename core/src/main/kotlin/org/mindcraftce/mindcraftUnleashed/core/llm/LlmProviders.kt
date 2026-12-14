@@ -40,6 +40,9 @@ object LlmProviders {
         Provider("gpt4all", "GPT4All", Kind.OPENAI, "http://localhost:4891/v1",
             requiresApiKey = false, local = true),
 
+        Provider("andy", "Andy API", Kind.OPENAI, AndyAuth.DEFAULT_BASE_URL,
+            requiresApiKey = false, aliases = setOf("andy-api", "andy_api", "andyapi", "mce-andy"),
+            apiKeyEnvVar = "ANDY_API_KEY"),
         Provider("openai", "OpenAI", Kind.OPENAI, "https://api.openai.com/v1"),
         Provider("openrouter", "OpenRouter", Kind.OPENAI, "https://openrouter.ai/api/v1"),
         Provider("ollama-cloud", "Ollama Cloud", Kind.OPENAI, "https://ollama.com/v1",

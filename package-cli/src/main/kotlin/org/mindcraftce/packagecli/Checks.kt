@@ -140,8 +140,20 @@ class Checks(
             val provider = str("decisions.provider") ?: "openrouter"
             val keyEnv = ConfigSchema.DECISION_PROVIDERS.firstOrNull { it.id == provider }?.keyEnv
             val key = str("decisions.apiKey").orEmpty().ifEmpty { keyEnv?.let(vars::get).orEmpty() }
-            add(if (key.isNotEmpty()) Check("decisions", Level.OK, "Decisions: $provider key set")
-                else Check("decisions", Level.ERROR, "Decisions: no API key", "set decisions.apiKey or $keyEnv", "Set the decisions key", "config:decisions.apiKey"))
+            if (provider == "andy") {
+                val url = str("decisions.url").orEmpty().ifEmpty { AndyOAuth.DEFAULT_BASE_URL }
+                val oauth = AndyOAuth.loadForOrigin(url, AndyOAuth.authFile(layout, vars))
+                add(when {
+                    key.isNotEmpty() -> Check("decisions", Level.OK, "Decisions: andy key set")
+                    oauth != null -> Check("decisions", Level.OK, "Decisions: Andy API signed in${oauth.username.takeIf { it.isNotBlank() }?.let { " as $it" } ?: ""}")
+                    else -> Check("decisions", Level.WARN, "Decisions: Andy API not signed in",
+                        "works anonymously with lower limits; sign in with Mindcraft CE or set ANDY_API_KEY",
+                        "Sign in with Mindcraft CE", "andy-login")
+                })
+            } else {
+                add(if (key.isNotEmpty()) Check("decisions", Level.OK, "Decisions: $provider key set")
+                    else Check("decisions", Level.ERROR, "Decisions: no API key", "set decisions.apiKey or $keyEnv", "Set the decisions key", "config:decisions.apiKey"))
+            }
         }
 
         runCatching { ModLibrary(layout).problems(ModTarget.Bot(bot.name)) }.getOrNull()?.let { p ->
@@ -234,6 +246,19 @@ class Checks(
                     add(if (probeHttp("$baseUrl/models")) Check("$path:up", Level.OK, "$label: ${p?.label ?: id} answers", baseUrl)
                         else Check("$path:up", Level.WARN, "$label: ${p?.label ?: id} not answering", "nothing at $baseUrl; start it before the bot",
                             p?.install?.ifEmpty { null }))
+                } else if (p?.id == "andy") {
+                    val key = s("apiKey").orEmpty().ifEmpty { vars["ANDY_API_KEY"].orEmpty() }
+                    val oauth = AndyOAuth.loadForOrigin(baseUrl, AndyOAuth.authFile(layout, vars))
+                    val model = s("model").orEmpty()
+                    add(when {
+                        key.isNotEmpty() -> Check("$path:key", Level.OK, "$label: Andy API, key set", model)
+                        oauth != null -> Check("$path:auth", Level.OK,
+                            "$label: Andy API signed in${oauth.username.takeIf { it.isNotBlank() }?.let { " as $it" } ?: ""}",
+                            listOfNotNull(model.takeIf { it.isNotEmpty() }, oauth.tier.takeIf { it.isNotBlank() }?.let { "tier: $it" }).joinToString(" · "))
+                        else -> Check("$path:auth", Level.WARN, "$label: Andy API not signed in",
+                            "works anonymously with lower limits; sign in with Mindcraft CE for account limits, or set ANDY_API_KEY",
+                            "Sign in with Mindcraft CE", "andy-login")
+                    })
                 } else {
                     val key = s("apiKey").orEmpty()
                     add(if (key.isNotEmpty()) Check("$path:key", Level.OK, "$label: ${p?.label ?: id}, key set", s("model").orEmpty())
@@ -280,6 +305,7 @@ class Checks(
         // mirrors AcpClient.foreignKey
         fun foreignKey(providerId: String?, key: String): String? {
             val owner = when {
+                key.startsWith("andy_") -> "Andy API"
                 key.startsWith("sk-or-") -> "OpenRouter"
                 key.startsWith("sk-ant-") -> "Anthropic"
                 key.startsWith("AIza") -> "Google"

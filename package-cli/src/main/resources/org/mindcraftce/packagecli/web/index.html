@@ -35,6 +35,7 @@
     <button type="button" data-tab="package">Package</button>
   </nav>
   <div class="top-right">
+    <button type="button" class="andy-pill" id="andy-pill" title="Andy API (Mindcraft CE OAuth)"><span class="dot"></span><span id="andy-pill-text">Andy API</span></button>
     <span class="live" id="live" title="Connection to mindcraft web"><span class="dot"></span><span id="live-text">connecting</span></span>
   </div>
 </header>
@@ -71,6 +72,7 @@
         <div class="actions">
           <button type="button" class="btn" id="start-all">Start all</button>
           <button type="button" class="btn" id="stop-all">Stop all</button>
+          <button type="button" class="btn" id="add-offline-bot">Add offline bot</button>
           <button type="button" class="btn primary" id="add-bot">Add bot</button>
         </div>
       </div>
@@ -96,6 +98,13 @@
         <div class="card-body" id="checks"><p class="muted small">Checking...</p></div>
       </div>
       <div class="col-stack">
+        <div class="card" id="andy-card">
+          <div class="card-head accent-pink">
+            <h2>Andy API</h2>
+            <div class="actions" id="andy-actions"></div>
+          </div>
+          <div class="card-body" id="andy-body"><p class="muted small">Checking Mindcraft CE sign-in...</p></div>
+        </div>
         <div class="card">
           <div class="card-head accent-blue"><h2>Activity</h2></div>
           <div class="card-body" id="jobs"><p class="muted">Nothing running.</p></div>
@@ -222,6 +231,7 @@
       <input name="name" required pattern="[A-Za-z0-9_]{1,16}" maxlength="16" placeholder="steve" autocomplete="off">
       <span class="hint">1-16 letters, digits, or underscore (also used as its folder name)</span>
     </label>
+    <label class="check"><input type="checkbox" name="offline"> Offline / local account (no Microsoft login; joins offline-mode servers only)</label>
     <div class="row2">
       <label>Loader <select name="loader"></select></label>
       <label>Memory <input name="memory" value="3G" pattern="[1-9][0-9]*[MmGg]" placeholder="3G"></label>
@@ -248,12 +258,12 @@
 
 <dialog id="dlg-login" class="dlg">
   <div class="form">
-    <h2 id="login-title">Log in</h2>
-    <p class="muted small" id="login-hint">Sign in with the Microsoft account that owns Minecraft Java Edition for this bot. Every bot that runs at the same time needs its own account.</p>
+    <h2 id="login-title">Sign in</h2>
+    <p class="muted small" id="login-hint"></p>
     <div class="device" id="login-device">
-      <div class="device-wait" id="login-wait"><span class="spinner"></span> Asking Microsoft for a code...</div>
+      <div class="device-wait" id="login-wait"><span class="spinner"></span> <span id="login-wait-text">Requesting a sign-in code...</span></div>
       <div class="device-code" id="login-code-box" hidden>
-        <div class="step">1. Open <a id="login-url" href="#" target="_blank" rel="noopener noreferrer">microsoft.com/link</a></div>
+        <div class="step">1. Open <a id="login-url" href="#" target="_blank" rel="noopener noreferrer"></a></div>
         <div class="step">2. Enter this code</div>
         <div class="code-row">
           <code class="code" id="login-code"></code>
@@ -263,11 +273,11 @@
       <div class="device-result" id="login-result" hidden></div>
     </div>
     <details>
-      <summary>HeadlessMc output</summary>
+      <summary id="login-out-summary">Sign-in output</summary>
       <pre class="output" id="login-out"></pre>
     </details>
     <div class="row end">
-      <button type="button" class="btn ghost" id="login-cancel">Cancel login</button>
+      <button type="button" class="btn ghost" id="login-cancel">Cancel</button>
       <button type="button" class="btn primary" data-close>Close</button>
     </div>
   </div>

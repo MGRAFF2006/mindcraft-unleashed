@@ -138,6 +138,26 @@ class WebServer(
             method == "GET" && segments == listOf("status") -> send(ex, 200, status())
             method == "GET" && segments == listOf("schema") -> send(ex, 200, ConfigSchema.json())
             method == "GET" && segments == listOf("checks") -> send(ex, 200, Checks(layout).all(params["bot"]?.let(::listOf) ?: layout.botNames()))
+            method == "GET" && segments == listOf("andy", "auth") -> {
+                val baseUrl = params["baseUrl"]?.trim()?.takeIf { it.isNotEmpty() } ?: AndyOAuth.DEFAULT_BASE_URL
+                val refresh = params["refresh"] in setOf("1", "true", "yes")
+                send(ex, 200, AndyOAuth.statusJson(baseUrl, AndyOAuth.authFile(layout), refreshAccount = refresh))
+            }
+            method == "POST" && segments == listOf("andy", "login") -> {
+                val baseUrl = body().str("baseUrl")?.trim()?.takeIf { it.isNotEmpty() } ?: AndyOAuth.DEFAULT_BASE_URL
+                send(ex, 202, submit("andy-login", "Sign in to Mindcraft CE (Andy API)", setOf("andy-login")) { cmds, job ->
+                    cmds.andyLogin(
+                        baseUrl = baseUrl,
+                        onDeviceCode = { url, code -> job.setLogin(url, code) },
+                        isCancelled = { job.cancelled },
+                    )
+                })
+            }
+            method == "POST" && segments == listOf("andy", "logout") -> {
+                val baseUrl = body().str("baseUrl")?.trim()?.takeIf { it.isNotEmpty() }
+                AndyOAuth.signOut(baseUrl, AndyOAuth.authFile(layout))
+                send(ex, 200, AndyOAuth.statusJson(baseUrl ?: AndyOAuth.DEFAULT_BASE_URL, AndyOAuth.authFile(layout), refreshAccount = false))
+            }
             method == "POST" && segments == listOf("setup") -> {
                 val manifest = layout.manifest()
                 val loaders = (body()["loaders"] as? JsonArray)?.map { (it as? JsonPrimitive)?.content ?: "" }
@@ -205,12 +225,17 @@ class WebServer(
                 val port = req.int("port") ?: 25565
                 if (port !in 1..65535) throw UsageException("the server port is 1-65535")
                 send(ex, 202, submit("server-add", "Install a $type server", setOf("server", "state")) { cmds, _ ->
-                    cmds.serverAdd(type, port, offlineMode = false, public = req.bool("public") == true)
+                    cmds.serverAdd(type, port, offlineMode = req.bool("offlineMode") == true, public = req.bool("public") == true)
                 })
             }
             method == "POST" && segments == listOf("server", "eula") -> {
                 if (body().bool("accept") != true) throw HttpError(400, "accept the Minecraft EULA (${Commands.EULA_URL}) explicitly")
                 send(ex, 200, sync { it.serverEulaAccept() })
+            }
+            method == "POST" && segments == listOf("server", "mode") -> {
+                val offlineMode = body().bool("offlineMode") ?: throw HttpError(400, "offlineMode missing")
+                if (jobs.list().any { it.running && "server" in it.keys }) throw JobConflict("the server is busy; wait for its job to finish")
+                send(ex, 200, sync { it.serverSetOfflineMode(offlineMode) })
             }
             method == "POST" && segments.size == 2 && segments[0] == "server" && segments[1] in setOf("start", "stop") -> {
                 val action = segments[1]
@@ -286,6 +311,11 @@ class WebServer(
         val keys = setOf("bot:$name")
         when {
             method == "GET" && rest == listOf("settings") -> send(ex, 200, commands {}.botSettings(name))
+            method == "POST" && rest == listOf("offline") -> {
+                val offline = readBody(ex).bool("offline") ?: throw HttpError(400, "offline missing")
+                if (jobs.list().any { it.running && "bot:$name" in it.keys }) throw JobConflict("$name is busy; wait for its job to finish")
+                send(ex, 200, sync { it.botSetOffline(name, offline) })
+            }
             method == "GET" && rest == listOf("config") -> send(ex, 200, configView(name))
             method == "POST" && rest == listOf("config") -> {
                 if (jobs.list().any { it.running && "bot:$name" in it.keys }) throw JobConflict("$name is busy; wait for its job to finish")
@@ -818,7 +848,18 @@ class WebServer(
                 put("setup", state.javaHome != null && state.installed.isNotEmpty())
                 put("platform", Platform.current().id)
                 put("cliJava", Runtime.version().feature())
-                put("llmKey", !sharedEnv["OPENROUTER_API_KEY"].isNullOrBlank() || !System.getenv("OPENROUTER_API_KEY").isNullOrBlank())
+                val andyCreds = AndyOAuth.load(AndyOAuth.authFile(layout))
+                put("andy", buildJsonObject {
+                    put("signedIn", andyCreds != null)
+                    put("origin", andyCreds?.apiOrigin ?: AndyOAuth.DEFAULT_ORIGIN)
+                    put("accountId", andyCreds?.accountId.orEmpty())
+                    put("username", andyCreds?.username.orEmpty())
+                    put("email", andyCreds?.email.orEmpty())
+                    put("tier", andyCreds?.tier.orEmpty())
+                })
+                put("llmKey", andyCreds != null ||
+                    !sharedEnv["ANDY_API_KEY"].isNullOrBlank() || !System.getenv("ANDY_API_KEY").isNullOrBlank() ||
+                    !sharedEnv["OPENROUTER_API_KEY"].isNullOrBlank() || !System.getenv("OPENROUTER_API_KEY").isNullOrBlank())
             })
             put("web", buildJsonObject {
                 put("host", host)

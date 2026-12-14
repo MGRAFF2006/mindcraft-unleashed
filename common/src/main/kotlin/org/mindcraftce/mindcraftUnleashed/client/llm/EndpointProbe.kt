@@ -69,6 +69,14 @@ object EndpointProbe {
         }
     }
 
-    // error bodies sometimes echo the key back
-    fun scrub(text: String, apiKey: String): String = if (apiKey.length < 6) text else text.replace(apiKey, "***")
+    private val JWT_RE = Regex("eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]*")
+    private val ANDY_KEY_RE = Regex("\\bandy_(?:bot_)?[A-Za-z0-9_-]{12,}")
+
+    // error bodies sometimes echo the key or bearer token back
+    fun scrub(text: String, apiKey: String): String {
+        var out = if (apiKey.length < 6) text else text.replace(apiKey, "***")
+        out = JWT_RE.replace(out, "***")
+        out = ANDY_KEY_RE.replace(out, "andy_***")
+        return out
+    }
 }

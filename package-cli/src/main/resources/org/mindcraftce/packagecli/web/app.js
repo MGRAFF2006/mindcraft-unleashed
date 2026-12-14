@@ -149,7 +149,7 @@ function renderJobs() {
 
 function openJob(id) {
   const job = track(id);
-  if (job.kind === "login") return openLoginDialog(job);
+  if (job.kind === "login" || job.kind === "andy-login") return openLoginDialog(job);
   const d = $("dlg-job");
   const render = (j) => {
     if (d.dataset.job !== id) return;
@@ -239,6 +239,7 @@ function render() {
   const p = s.package;
   $("brand-sub").textContent = (p.modVersion || "?") + " - Minecraft " + (p.minecraft || "?");
   renderBanners(s);
+  renderAndy(p.andy);
   renderOnboard();
   renderSetup(p);
   renderBots(s);
@@ -298,6 +299,9 @@ function checkAction(c, bot) {
   } else if (a === "login" && bot) {
     label = "Log in";
     fn = () => openLogin(bot);
+  } else if (a === "andy-login") {
+    label = "Sign in";
+    fn = () => openAndyLogin();
   } else if (a.startsWith("install:")) {
     label = "Install";
     fn = async () => {
@@ -358,36 +362,124 @@ function renderChecks() {
   $("checks").replaceChildren(...parts);
 }
 
+function renderAndy(andy) {
+  const pill = $("andy-pill");
+  const pillText = $("andy-pill-text");
+  const body = $("andy-body");
+  const acts = $("andy-actions");
+  if (!pill || !body || !acts) return;
+  const info = andy || { signedIn: false, origin: "https://andy.mindcraft-ce.com" };
+  const busy = busyKeys().has("andy-login");
+  const key = JSON.stringify([info, busy]);
+  if (body.dataset.key === key) return;
+  body.dataset.key = key;
+
+  const who = info.username || info.email || info.accountId || "Mindcraft CE";
+  pill.className = "andy-pill" + (info.signedIn ? " ok" : "");
+  pillText.textContent = info.signedIn ? ("Andy: " + who) : (busy ? "Signing in..." : "Sign in · Andy API");
+  pill.onclick = info.signedIn
+    ? () => {
+        setTab("overview");
+        $("andy-card").scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    : () => openAndyLogin();
+
+  acts.replaceChildren();
+  if (busy) {
+    acts.append(el("span", { class: "sub" }, el("span", { class: "spinner" }), " signing in"));
+  } else if (info.signedIn) {
+    acts.append(
+      el("button", { class: "btn mini ghost", type: "button", text: "Refresh", onclick: async () => {
+        try {
+          await api("GET", "andy/auth?refresh=1");
+          toast("Refreshed Andy API account.");
+          refresh();
+          loadChecks();
+          if (window.refreshAndyAuth) window.refreshAndyAuth();
+        } catch (e) { toast(e.message, true); }
+      } }),
+      el("button", { class: "btn mini", type: "button", text: "Sign out", onclick: async () => {
+        try {
+          await api("POST", "andy/logout");
+          toast("Signed out of Andy API.");
+          refresh();
+          loadChecks();
+          if (window.refreshAndyAuth) window.refreshAndyAuth();
+        } catch (e) { toast(e.message, true); }
+      } }),
+    );
+  } else {
+    acts.append(el("button", { class: "btn mini primary", type: "button", text: "Sign in", onclick: () => openAndyLogin() }));
+  }
+
+  if (info.signedIn) {
+    const rows = [
+      el("dt", { text: "Status" }), el("dd", {}, el("span", { class: "badge ok", text: "signed in" })),
+      el("dt", { text: "Account" }), el("dd", { text: who + (info.email && info.email !== who ? " (" + info.email + ")" : "") }),
+    ];
+    if (info.tier) rows.push(el("dt", { text: "Tier" }), el("dd", { text: info.tier }));
+    rows.push(el("dt", { text: "Endpoint" }), el("dd", { text: info.origin || "https://andy.mindcraft-ce.com" }));
+    body.replaceChildren(
+      el("dl", { class: "facts" }, ...rows),
+      el("p", { class: "muted small andy-note", text: "Primary cloud provider. Shared automatically by every bot using Andy API (OAuth refreshes tokens automatically)." }),
+    );
+  } else {
+    body.replaceChildren(
+      el("p", { class: "muted small andy-desc", text: "Andy API is the default cloud provider. Sign in with Mindcraft CE (OAuth) for account limits and 0.25x data-sharing bonuses, or run anonymously with lower limits." }),
+      el("div", { class: "row wrap" },
+        el("span", { class: "badge warn", text: "anonymous" }),
+        el("span", { class: "grow" }),
+        el("button", { class: "btn mini primary", type: "button", text: "Sign in with Mindcraft CE", disabled: busy, onclick: () => openAndyLogin() })),
+    );
+  }
+}
+
 function renderOnboard() {
   const s = state.status;
   if (!s) return;
   const p = s.package;
   const bots = s.bots;
   const first = bots[0];
-  const modelBad = (name) => ((checksState.data && checksState.data.bots[name]) || [])
-    .some((c) => c.level === "error" && /:(key|acp|model|url)$/.test(c.id));
+  const botChecks = (name) => (checksState.data && checksState.data.bots[name]) || [];
+  const modelBad = (name) => botChecks(name).some((c) => c.level === "error" && /:(key|acp|model|url)$/.test(c.id));
+  const needsAndyLogin = (name) => botChecks(name).some((c) => c.id === "llm:auth" && c.action === "andy-login");
+  const anyStarted = bots.some((b) => b.state !== "stopped" && b.state !== "failed");
   const steps = [
     { t: "Set up the game", d: "Java " + (p.javaRequired || "") + " and Minecraft " + (p.minecraft || "") + " through HeadlessMc.", done: p.setup,
       b: () => el("button", { class: "btn mini primary", type: "button", text: "Set up", disabled: busyKeys().has("setup"), onclick: runSetup }) },
-    { t: "Add a bot", d: "Each bot is its own Minecraft client and game folder.", done: bots.length > 0,
-      b: () => el("button", { class: "btn mini primary", type: "button", text: "Add bot", onclick: openAdd }) },
+    { t: "Add a bot", d: "Each bot is its own Minecraft client — online (Microsoft) or offline for a local offline server.", done: bots.length > 0,
+      b: () => el("div", { class: "row wrap" },
+        el("button", { class: "btn mini primary", type: "button", text: "Add bot", onclick: () => openAdd() }),
+        el("button", { class: "btn mini", type: "button", text: "Add offline bot", onclick: () => openAdd({ offline: true }) })) },
     {
       t: "Log it in",
-      d: "A Microsoft account that owns Minecraft Java.",
+      d: "Sign in with Microsoft, or switch a bot to offline for an offline-mode server.",
       done: bots.length > 0 && bots.every((b) => b.account || b.offline),
       b: () => {
         const b = bots.find((x) => !x.account && !x.offline);
-        return b ? el("button", { class: "btn mini primary", type: "button", text: "Log in " + b.name, onclick: () => openLogin(b.name) }) : null;
+        return b ? el("div", { class: "row wrap" },
+          el("button", { class: "btn mini primary", type: "button", text: "Log in " + b.name, onclick: () => openLogin(b.name) }),
+          el("button", { class: "btn mini", type: "button", text: "Use offline", onclick: () => setBotOffline(b.name, true) })) : null;
       },
     },
-    { t: "Pick its AI", d: "A cloud model with a key, a local runtime or an agent CLI.", done: bots.length > 0 && !!checksState.data && bots.every((b) => !modelBad(b.name)),
-      b: () => first ? el("button", { class: "btn mini primary", type: "button", text: "Configure", onclick: () => openConfig((bots.find((b) => modelBad(b.name)) || first).name) }) : null },
-    { t: "Start it", d: "It joins its server and keeps running when you close this page.", done: bots.some((b) => b.state !== "stopped" && b.state !== "failed"),
+    {
+      t: "Connect AI (Andy API)",
+      d: "Sign in to Mindcraft CE for Andy API (primary cloud), or pick another provider / local model.",
+      done: bots.length > 0 && !!checksState.data && bots.every((b) => !modelBad(b.name) && (!needsAndyLogin(b.name) || anyStarted)),
+      b: () => {
+        if (!first) return null;
+        const target = bots.find((b) => modelBad(b.name) || needsAndyLogin(b.name)) || first;
+        return el("div", { class: "row wrap" },
+          needsAndyLogin(target.name) ? el("button", { class: "btn mini primary", type: "button", text: "Sign in to Andy API", onclick: () => openAndyLogin() }) : null,
+          el("button", { class: "btn mini" + (needsAndyLogin(target.name) ? "" : " primary"), type: "button", text: "Configure", onclick: () => openConfig(target.name) }));
+      },
+    },
+    { t: "Start it", d: "It joins its server and keeps running when you close this page.", done: anyStarted,
       b: () => first ? el("button", { class: "btn mini green", type: "button", text: "Start " + first.name, onclick: () => startJob("POST", "bots/" + first.name + "/start") }) : null },
   ];
   const now = steps.findIndex((x) => !x.done);
   const box = $("onboard");
-  const key = JSON.stringify([steps.map((x) => x.done), now, bots.map((b) => b.name), busyKeys().has("setup")]);
+  const key = JSON.stringify([steps.map((x) => x.done), now, bots.map((b) => [b.name, b.offline, b.account]), !!(p.andy && p.andy.signedIn), busyKeys().has("setup")]);
   if (box.dataset.key === key) return;
   box.dataset.key = key;
   box.hidden = now < 0;
@@ -459,6 +551,7 @@ function botCells(b, isBusy) {
       acts.append(btn("Start", () => startJob("POST", "bots/" + b.name + "/start"), needsLogin ? "" : "primary", needsLogin ? "Log in first" : null));
     }
     if (!b.offline) acts.append(btn(needsLogin ? "Log in" : "Re-login", () => openLogin(b.name), needsLogin ? "primary" : ""));
+    if (!alive && needsLogin) acts.append(btn("Use offline", () => setBotOffline(b.name, true), "", "Use an offline account instead of Microsoft login"));
     acts.append(el("button", { class: "btn mini", type: "button", text: "Logs", onclick: () => showLogs(b.name, "client") }));
     const n = window.modsPage ? window.modsPage.count(b.name) : null;
     acts.append(el("button", { class: "btn mini", type: "button", title: b.name + "'s mods", "aria-label": "Mods of " + b.name + (n ? " (" + n + ")" : ""), onclick: () => window.modsPage && window.modsPage.open(b.name) },
@@ -474,7 +567,7 @@ function botCells(b, isBusy) {
       b.reason ? el("div", { class: "reason", text: b.reason }) : null,
       b.modProblems ? el("div", { class: "reason link", title: "It will not start until these are switched off or removed", text: b.modProblems + " mod" + (b.modProblems === 1 ? "" : "s") + " cannot load",
         onclick: () => window.modsPage && window.modsPage.open(b.name) }) : null))],
-    [JSON.stringify([b.account, b.offline]), () => el("td", { "data-label": "Account" }, b.account ? el("span", { text: b.account }) : el("span", { class: "muted", text: b.offline ? "offline (CI)" : "not logged in" }))],
+    [JSON.stringify([b.account, b.offline]), () => el("td", { "data-label": "Account" }, b.account ? el("span", { text: b.account }) : b.offline ? el("span", { class: "badge info plain", text: "offline" }) : el("span", { class: "muted", text: "not logged in" }))],
     [JSON.stringify([b.connected, b.health]), () => el("td", { "data-label": "Connected" }, b.connected === "yes" ? el("span", { class: "badge running plain", text: "yes" + (b.health ? " - ♥ " + b.health : "") })
       : el("span", { class: "muted", text: b.connected === "no" ? "no" : "-" }))],
     [doing, () => el("td", { "data-label": "Doing" }, el("div", { class: "objective", title: doing, text: doing || "-" }))],
@@ -492,7 +585,9 @@ function renderBots(s) {
     if (box.dataset.mode !== "empty") {
       box.dataset.mode = "empty";
       box.replaceChildren(el("div", { class: "empty" }, el("p", { text: "No bots yet." }),
-        el("button", { class: "btn primary", type: "button", text: "Add your first bot", onclick: openAdd })));
+        el("div", { class: "row wrap center" },
+          el("button", { class: "btn primary", type: "button", text: "Add your first bot", onclick: () => openAdd() }),
+          el("button", { class: "btn", type: "button", text: "Add offline bot", onclick: () => openAdd({ offline: true }) }))));
     }
   } else {
     let table = box.querySelector("table.bots");
@@ -521,6 +616,25 @@ function renderBots(s) {
   const anyAlive = s.bots.some((b) => b.state !== "stopped" && b.state !== "failed");
   $("start-all").disabled = !anyStopped;
   $("stop-all").disabled = !anyAlive;
+}
+
+async function setBotOffline(name, offline) {
+  try {
+    toast(outputText(await api("POST", "bots/" + encodeURIComponent(name) + "/offline", { offline })));
+    refresh();
+    loadChecks();
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function setServerOfflineMode(offlineMode) {
+  try {
+    toast(outputText(await api("POST", "server/mode", { offlineMode })));
+    refresh();
+  } catch (e) {
+    toast(e.message, true);
+  }
 }
 
 async function removeBot(name, alive) {
@@ -763,12 +877,13 @@ function renderServer(sv) {
       el("div", { class: "row2" },
         el("label", {}, "Type", el("select", { name: "type" }, el("option", { value: "vanilla", text: "Vanilla" }), el("option", { value: "fabric", text: "Fabric" }), el("option", { value: "neoforge", text: "NeoForge" }))),
         el("label", {}, "Port", el("input", { name: "port", type: "number", min: 1, max: 65535, value: 25565 }))),
+      el("label", { class: "check" }, el("input", { type: "checkbox", name: "offlineMode" }), "Offline mode (online-mode=false; lets offline bots join)"),
       el("label", { class: "check" }, el("input", { type: "checkbox", name: "public" }), "Public: listen on every network interface"),
       el("div", { class: "row end" }, el("button", { class: "btn primary", type: "submit", text: "Install server" })));
     form.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       const f = new FormData(form);
-      const job = await startJob("POST", "server", { type: f.get("type"), port: Number(f.get("port")), public: f.get("public") === "on" });
+      const job = await startJob("POST", "server", { type: f.get("type"), port: Number(f.get("port")), offlineMode: f.get("offlineMode") === "on", public: f.get("public") === "on" });
       if (job) openJob(job.id);
     });
     box.replaceChildren(form);
@@ -791,6 +906,17 @@ function renderServer(sv) {
     el("dt", { text: "State" }), el("dd", {}, busy ? el("span", {}, el("span", { class: "spinner" }), " working") : stateBadge(sv.state)),
     el("dt", { text: "Type" }), el("dd", { text: sv.type + (sv.version ? " " + sv.version : "") }),
     el("dt", { text: "Address" }), el("dd", { text: (sv.address || ("127.0.0.1:" + sv.port)) + (sv.public ? " (public)" : " (this machine only)") }),
+    el("dt", { text: "Mode" }), el("dd", {},
+      el("span", { class: "row wrap" },
+        el("span", { class: "badge plain " + (sv.onlineMode === false ? "info" : "ok"), text: sv.onlineMode === false ? "offline (online-mode=false)" : "online (Microsoft accounts)" }),
+        el("button", {
+          class: "btn mini",
+          type: "button",
+          text: sv.onlineMode === false ? "Switch to online" : "Switch to offline",
+          disabled: busy || running,
+          title: running ? "Stop the server first" : null,
+          onclick: () => setServerOfflineMode(sv.onlineMode !== false),
+        }))),
     el("dt", { text: "EULA" }), el("dd", { text: sv.eulaAccepted ? "accepted" : "not accepted" }));
   const parts = [facts];
   if (sv.modProblems && sv.modProblems.length) {
@@ -863,10 +989,11 @@ function renderWebInfo(w) {
   $("signout").hidden = !w.token;
 }
 
-function openAdd() {
+function openAdd(opts) {
   const d = $("dlg-add");
   const form = $("add-form");
   form.reset();
+  if (form.elements.offline) form.elements.offline.checked = !!(opts && typeof opts === "object" && opts.offline === true);
   const loaders = (state.status && state.status.package.loaders) || [{ name: "fabric" }];
   form.elements.loader.replaceChildren(...loaders.map((l) => el("option", { value: l.name, text: l.name + (l.installed ? "" : " (installs first)") })));
   $("add-out").hidden = true;
@@ -880,7 +1007,7 @@ $("add-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const form = ev.target;
   const f = Object.fromEntries(new FormData(form));
-  const body = { name: f.name.trim(), loader: f.loader, memory: f.memory.trim() || "3G", server: f.server.trim(), apiBind: f.apiBind.trim() };
+  const body = { name: f.name.trim(), loader: f.loader, memory: f.memory.trim() || "3G", server: f.server.trim(), apiBind: f.apiBind.trim(), offline: form.elements.offline.checked };
   if (f.apiPort) body.apiPort = Number(f.apiPort);
   $("add-submit").disabled = true;
   const job = await startJob("POST", "bots", body, { quiet: true });
@@ -890,7 +1017,7 @@ $("add-form").addEventListener("submit", async (ev) => {
   }
   track(job.id, (j) => {
     setOutput($("add-out"), j.lines.concat(j.error ? ["Error: " + j.error] : []));
-    if (j.state === "done") {
+    if (j.state === "done" && !body.offline) {
       $("add-login").hidden = false;
       $("add-login").onclick = () => {
         $("dlg-add").close();
@@ -903,42 +1030,74 @@ $("add-form").addEventListener("submit", async (ev) => {
 
 async function openLogin(name) {
   const job = await startJob("POST", "bots/" + name + "/login", {}, { quiet: true });
-  if (job) openLoginDialog(job);
+  if (job) openLoginDialog(job, "login");
 }
 
-function openLoginDialog(job) {
+async function openAndyLogin(baseUrl) {
+  const body = baseUrl ? { baseUrl } : {};
+  const job = await startJob("POST", "andy/login", body, { quiet: true });
+  if (job) openLoginDialog(job, "andy-login");
+}
+
+function openLoginDialog(job, kindHint) {
   const d = $("dlg-login");
   d.dataset.job = job.id;
-  $("login-title").textContent = job.title || "Log in";
-  $("login-hint").textContent = /^Log in research$/.test(job.title || "")
-    ? "Sign in with a Microsoft account that owns Minecraft Java Edition. The research bot plays alone in its own world, so a playing bot's account works."
-    : "Sign in with the Microsoft account that owns Minecraft Java Edition for this bot. Every bot that runs at the same time needs its own account.";
+  const applyKind = (k, title) => {
+    const isAndy = (k || kindHint) === "andy-login";
+    $("login-title").textContent = title || (isAndy ? "Sign in to Mindcraft CE (Andy API)" : "Log in");
+    $("login-hint").textContent = isAndy
+      ? "Sign in with your Mindcraft CE account to connect Mindcraft Unleashed to Andy API. Every bot in this package shares this sign-in."
+      : /^Log in research$/.test(title || "")
+        ? "Sign in with a Microsoft account that owns Minecraft Java Edition. The research bot plays alone in its own world, so a playing bot's account works."
+        : "Sign in with the Microsoft account that owns Minecraft Java Edition for this bot. Every bot that runs at the same time needs its own account.";
+    if ($("login-wait-text")) $("login-wait-text").textContent = isAndy ? "Asking Mindcraft CE for a code..." : "Asking Microsoft for a code...";
+    if ($("login-out-summary")) $("login-out-summary").textContent = isAndy ? "Sign-in output" : "HeadlessMc output";
+    return isAndy;
+  };
+  applyKind(job.kind, job.title);
+  $("login-url").href = "#";
+  $("login-url").textContent = "";
+  $("login-code").textContent = "";
   $("login-wait").hidden = false;
   $("login-code-box").hidden = true;
   $("login-result").hidden = true;
   $("login-out").textContent = "";
   $("login-cancel").onclick = () => api("POST", "jobs/" + job.id + "/cancel").catch((e) => toast(e.message, true));
+  let finished = false;
   track(job.id, (j) => {
     if (d.dataset.job !== j.id) return;
-    $("login-title").textContent = j.title;
+    const andy = applyKind(j.kind, j.title);
     setOutput($("login-out"), j.lines);
-    if (j.loginCode || j.loginUrl) {
+    if (j.state === "running" && (j.loginCode || j.loginUrl)) {
       $("login-wait").hidden = true;
       $("login-code-box").hidden = false;
-      const url = (j.loginUrl && /^https:\/\//.test(j.loginUrl)) ? j.loginUrl : "https://www.microsoft.com/link";
+      const fallback = andy ? "https://auth.mindcraft-ce.com/device" : "https://www.microsoft.com/link";
+      const validUrl = j.loginUrl && (andy ? /^https?:\/\//.test(j.loginUrl) : /^https:\/\//.test(j.loginUrl));
+      const url = validUrl ? j.loginUrl : fallback;
       $("login-url").href = url;
-      $("login-url").textContent = url.replace(/^https:\/\/(www\.)?/, "").replace(/\?.*$/, "");
+      $("login-url").textContent = url.replace(/^https?:\/\/(www\.)?/, "").replace(/\?.*$/, "");
       $("login-code").textContent = j.loginCode || "(see the output below)";
     }
     $("login-cancel").hidden = j.state !== "running";
     if (j.state !== "running") {
       $("login-wait").hidden = true;
-      $("login-code-box").hidden = j.state === "done";
+      $("login-code-box").hidden = true;
       const r = $("login-result");
       r.hidden = false;
       r.className = "device-result " + (j.state === "done" ? "ok" : "bad");
-      r.textContent = j.state === "done" ? (j.lines.filter((l) => / plays as /.test(l)).pop() || "Logged in.")
-        : j.state === "cancelled" ? "Login cancelled." : "Login failed: " + (j.error || "see the output");
+      const doneLine = andy
+        ? (j.lines.filter((l) => /^Signed in to Andy API/.test(l)).pop() || "Signed in to Andy API.")
+        : (j.lines.filter((l) => / plays as /.test(l)).pop() || "Logged in.");
+      r.textContent = j.state === "done" ? doneLine
+        : j.state === "cancelled" ? "Sign-in cancelled." : "Sign-in failed: " + (j.error || "see the output");
+      if (!finished) {
+        finished = true;
+        if (andy && j.state === "done") {
+          refresh();
+          loadChecks();
+          if (window.refreshAndyAuth) window.refreshAndyAuth();
+        }
+      }
     }
   });
   if (!d.open) d.showModal();
@@ -1304,7 +1463,8 @@ $("signout").addEventListener("click", async () => {
   showSignin(true);
 });
 
-$("add-bot").addEventListener("click", openAdd);
+$("add-bot").addEventListener("click", () => openAdd());
+$("add-offline-bot").addEventListener("click", () => openAdd({ offline: true }));
 $("start-all").addEventListener("click", () => startJob("POST", "all/start"));
 $("stop-all").addEventListener("click", async () => {
   if (await confirmDialog("Stop all bots?", "Every running bot disconnects and its supervisor exits.", "Stop all")) startJob("POST", "all/stop");

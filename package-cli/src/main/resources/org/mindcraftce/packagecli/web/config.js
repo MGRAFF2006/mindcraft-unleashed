@@ -20,9 +20,31 @@ const cfg = {
 };
 let cfgEnv = null;
 
-const SIMPLE_CLOUD = ["openrouter", "openai", "claude", "gemini", "groq", "deepseek", "mistral", "xai"];
+const SIMPLE_CLOUD = ["andy", "openrouter", "openai", "claude", "gemini", "groq", "deepseek", "mistral", "xai"];
 const SIMPLE_LOCAL = ["ollama", "lmstudio"];
 const SIMPLE_ACP = ["claude-code", "codex", "antigravity"];
+const andyAuth = { data: null, loading: false, url: null, error: null };
+
+async function loadAndyAuth(refresh, baseUrl) {
+  const target = (baseUrl || "").trim();
+  if (andyAuth.loading && !refresh && andyAuth.url === target) return;
+  andyAuth.loading = true;
+  andyAuth.url = target;
+  andyAuth.error = null;
+  try {
+    const q = new URLSearchParams();
+    if (target) q.set("baseUrl", target);
+    if (refresh) q.set("refresh", "1");
+    andyAuth.data = await api("GET", "andy/auth" + (q.toString() ? "?" + q.toString() : ""));
+  } catch (e) {
+    andyAuth.error = e.message;
+  } finally {
+    andyAuth.loading = false;
+    draw();
+  }
+}
+
+window.refreshAndyAuth = () => loadAndyAuth(true, andyAuth.url || "");
 const ROLE_NAMES = { llm: "Brain", taskLlm: "Task", rpLlm: "Chat" };
 const REPLY_LABELS = {
   nearby: "Talk to close players, type to far ones",
@@ -407,32 +429,76 @@ function noteFor(c) {
 }
 
 const modelLists = {};
+let openComboCloser = null;
 
-async function listModels(role, btn) {
-  const id = "models-" + role;
+document.addEventListener("mousedown", (ev) => {
+  if (openComboCloser && !ev.target.closest(".mcombo")) openComboCloser();
+});
+
+function modelKey(role) {
+  return (val(role + ".provider") || "") + "|" + (val(role + ".baseUrl") || "");
+}
+
+function modelState(role) {
+  const key = modelKey(role);
+  const st = modelLists[role];
+  return st && st.key === key ? st : null;
+}
+
+async function listModels(role, opts) {
+  opts = opts || {};
+  const key = modelKey(role);
+  const existing = modelLists[role];
+  if (existing && existing.key === key && existing.loading) return existing.promise;
   const q = "?role=" + role + "&provider=" + encodeURIComponent(val(role + ".provider") || "") + "&baseUrl=" + encodeURIComponent(val(role + ".baseUrl") || "");
-  const label = btn ? btn.textContent : "";
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = "asking...";
-  }
-  try {
-    const r = await api("GET", "bots/" + encodeURIComponent(cfg.bot) + "/models" + q);
-    let dl = document.getElementById(id);
-    if (!dl) {
-      dl = el("datalist", { id });
-      document.body.append(dl);
+  const st = { key, models: (existing && existing.key === key && existing.models) || [], loading: true, error: null, loaded: false };
+  const p = (async () => {
+    try {
+      const r = await api("GET", "bots/" + encodeURIComponent(cfg.bot) + "/models" + q);
+      st.models = r.models || [];
+      st.loaded = true;
+      if (!st.models.length && !opts.silent) toast("This provider lists no models; type a custom model id.");
+    } catch (e) {
+      st.error = e.message;
+      if (!opts.silent) toast(e.message, true);
+    } finally {
+      st.loading = false;
+      if (modelLists[role] === st && opts.onDone) opts.onDone(st);
     }
-    modelLists[role] = r.models;
-    dl.replaceChildren(...r.models.map((m) => el("option", { value: m })));
-    if (btn) btn.textContent = r.models.length ? r.models.length + " models" : "none listed";
-    if (!r.models.length) toast("This provider lists no models; type the model id.");
-  } catch (e) {
-    toast(e.message, true);
-    if (btn) btn.textContent = label || "list models";
-  } finally {
-    if (btn) btn.disabled = false;
+    return st;
+  })();
+  st.promise = p;
+  modelLists[role] = st;
+  return p;
+}
+
+function highlightMatch(text, terms) {
+  if (!terms.length) return [text];
+  const lower = text.toLowerCase();
+  const spans = [];
+  for (const t of terms) {
+    let idx = lower.indexOf(t);
+    while (idx !== -1) {
+      spans.push([idx, idx + t.length]);
+      idx = lower.indexOf(t, idx + t.length);
+    }
   }
+  if (!spans.length) return [text];
+  spans.sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const s of spans) {
+    if (!merged.length || s[0] > merged[merged.length - 1][1]) merged.push(s.slice());
+    else merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], s[1]);
+  }
+  const nodes = [];
+  let pos = 0;
+  for (const [start, end] of merged) {
+    if (start > pos) nodes.push(text.slice(pos, start));
+    nodes.push(el("mark", { text: text.slice(start, end) }));
+    pos = end;
+  }
+  if (pos < text.length) nodes.push(text.slice(pos));
+  return nodes;
 }
 
 const agentState = {};
@@ -607,7 +673,18 @@ function pickProvider(role, id) {
     if (key.set && key.env && key.env !== (cfg.providers[id] || {}).keyEnv) cfg.detach.add(role + ".apiKey");
     delete agentState[role];
   } else {
-    cfg.detach.delete(role + ".apiKey");
+    if (id === "andy") {
+      const prev = fieldOf(role + ".provider").value;
+      const curModel = val(role + ".model") || "";
+      if (prev !== "andy" && (!curModel || curModel === "openai/gpt-6-luna" || curModel === "llama3")) {
+        setVal(role + ".model", "auto/mindcraft");
+      }
+      const key = fieldOf(role + ".apiKey");
+      if (key.set && key.env && key.env !== "ANDY_API_KEY") cfg.detach.add(role + ".apiKey");
+      else cfg.detach.delete(role + ".apiKey");
+    } else {
+      cfg.detach.delete(role + ".apiKey");
+    }
     if (val(role + ".nativeToolCalls") === false && providerKind(fieldOf(role + ".provider").value) === "acp") {
       setVal(role + ".nativeToolCalls", true);
     }
@@ -621,8 +698,12 @@ function modelCard(role) {
   const kind = providerKind(provider);
   const opt = (id) => {
     const x = cfg.providers[id];
-    const b = el("button", { type: "button", class: "opt" + (provider === id ? " on" : "") }, x.label.replace(/ \(ACP\)$/, ""),
-      el("small", { text: x.kind === "acp" ? x.acpCommand.split(" ")[0] : x.local ? "on this computer" : "API key" }));
+    const sub = x.kind === "acp" ? x.acpCommand.split(" ")[0] : x.local ? "on this computer" : x.id === "andy" ? "Mindcraft CE OAuth" : "API key";
+    const head = x.id === "andy"
+      ? el("span", { class: "opt-top" }, el("span", { text: x.label }), el("span", { class: "opt-pill", text: "Primary" }))
+      : x.label.replace(/ \(ACP\)$/, "");
+    const b = el("button", { type: "button", class: "opt" + (provider === id ? " on" : "") }, head,
+      el("small", { text: sub }));
     b.addEventListener("click", () => pickProvider(role, id));
     return b;
   };
@@ -658,6 +739,53 @@ function modelCard(role) {
       modelField(role)));
     const up = checksHere("up")[0];
     if (up) parts.push(up.level === "ok" ? el("div", { class: "note ok", text: up.title }) : noteFor(up));
+  } else if (provider === "andy") {
+    const baseUrl = (val(role + ".baseUrl") || "").trim();
+    if (!andyAuth.loading && (andyAuth.data === null || andyAuth.url !== baseUrl)) loadAndyAuth(false, baseUrl);
+    const st = andyAuth.data;
+    if (st && st.signedIn) {
+      const who = st.username || st.email || st.accountId || "your Mindcraft CE account";
+      const tier = st.tier ? " (" + st.tier + ")" : "";
+      const refreshBtn = el("button", { type: "button", class: "btn mini ghost", text: "Refresh", onclick: () => loadAndyAuth(true, baseUrl) });
+      const signOutBtn = el("button", {
+        type: "button",
+        class: "btn mini ghost",
+        text: "Sign out",
+        onclick: async () => {
+          try {
+            andyAuth.data = await api("POST", "andy/logout", baseUrl ? { baseUrl } : {});
+            toast("Signed out of Andy API.");
+            loadChecks();
+            refresh();
+            draw();
+          } catch (e) {
+            toast(e.message, true);
+          }
+        },
+      });
+      parts.push(el("div", { class: "note ok flex-row" },
+        el("span", { class: "grow", text: "Signed in to Andy API as " + who + tier + "." }),
+        refreshBtn, signOutBtn));
+    } else {
+      const signInBtn = el("button", {
+        type: "button",
+        class: "btn mini primary",
+        text: "Sign in with Mindcraft CE",
+        onclick: () => openAndyLogin(baseUrl || undefined),
+      });
+      parts.push(el("div", { class: "note flex-row" },
+        el("span", { class: "grow", text: "Sign in with your Mindcraft CE account (OAuth) for account limits and bonuses. Anonymous requests also work with lower limits." }),
+        signInBtn));
+    }
+    if (andyAuth.error) parts.push(el("div", { class: "note error", text: "Andy account status: " + andyAuth.error }));
+    parts.push(el("div", { class: "fgrid" }, modelField(role, "auto/mindcraft", { full: true })));
+    parts.push(el("div", { class: "toggles wide" },
+      toggle(role + ".dataLogAllowed", "Allow Andy request logging (0.25x sharing bonus)", "Signed in: lets Andy log requests for the 0.25x usage bonus. Anonymous requests are always kept.")));
+    parts.push(el("details", {}, el("summary", { text: "Optional API key and custom Andy URL" }),
+      el("div", { class: "fgrid" },
+        field(role + ".apiKey", "Andy API key", "optional — overrides Mindcraft CE OAuth (kept in .env as ANDY_API_KEY)"),
+        field(role + ".baseUrl", "Andy API URL", "blank uses " + p.baseUrl, { placeholder: p.baseUrl })),
+      cfg.secrets.get(role + ".apiKey") ? scopeToggle() : null));
   } else {
     parts.push(el("div", { class: "fgrid" }, modelField(role), field(role + ".apiKey", "API key", p && p.keyEnv ? "kept in .env as " + p.keyEnv : "")));
     if (cfg.secrets.get(role + ".apiKey")) parts.push(scopeToggle());
@@ -681,11 +809,214 @@ function toggleAcp(role, key, label, hint) {
   return wrap;
 }
 
-function modelField(role) {
-  const btn = el("button", { type: "button", class: "btn mini ghost", text: modelLists[role] ? modelLists[role].length + " models" : "list models" });
-  btn.addEventListener("click", () => listModels(role, btn));
-  return el("div", { class: "f" }, el("div", { class: "fl" }, "Model"),
-    el("div", { class: "inline-row" }, input(role + ".model", { list: "models-" + role, placeholder: "model id" }), btn));
+function modelField(role, placeholder, opts) {
+  opts = opts || {};
+  const path = role + ".model";
+  const current = val(path) || "";
+  const st0 = modelState(role);
+
+  const valSpan = el("span", { class: "mcombo-val" + (current ? "" : " empty"), text: current || placeholder || "Select or search a model..." });
+  const caret = el("span", { class: "mcombo-caret", text: "▾", "aria-hidden": "true" });
+  const trigger = el("button", {
+    type: "button",
+    class: "mcombo-trigger" + (cfg.edits.has(path) ? " dirty" : ""),
+    "aria-haspopup": "listbox",
+    "aria-expanded": "false",
+  }, valSpan, caret);
+
+  const searchInput = el("input", {
+    type: "search",
+    class: "mcombo-search",
+    placeholder: "Search models or type a custom id...",
+    autocomplete: "off",
+    spellcheck: "false",
+    "aria-label": "Search models",
+  });
+  const countEl = el("span", { class: "mcombo-count" });
+  const popRefresh = el("button", { type: "button", class: "btn mini ghost", text: "↻", title: "Reload models from provider" });
+  const listEl = el("div", { class: "mcombo-list", role: "listbox" });
+  const pop = el("div", { class: "mcombo-pop" },
+    el("div", { class: "mcombo-head" }, searchInput, countEl, popRefresh),
+    listEl);
+
+  const combo = el("div", { class: "mcombo" }, trigger, pop);
+  const countBtn = el("button", {
+    type: "button",
+    class: "btn mini ghost",
+    text: st0 && st0.loaded ? st0.models.length + " models" : (st0 && st0.loading ? "loading..." : "list models"),
+  });
+
+  let open = false;
+  let activeIdx = -1;
+  let visibleItems = [];
+
+  const updateCountBtn = () => {
+    const s = modelState(role);
+    if (!s) countBtn.textContent = "list models";
+    else if (s.loading) countBtn.textContent = "loading...";
+    else if (s.loaded) countBtn.textContent = s.models.length + " models";
+    else countBtn.textContent = "list models";
+  };
+
+  const selectModel = (id) => {
+    const clean = id.trim();
+    setVal(path, clean);
+    valSpan.textContent = clean || placeholder || "Select or search a model...";
+    valSpan.classList.toggle("empty", !clean);
+    trigger.classList.toggle("dirty", cfg.edits.has(path));
+    closePop();
+    trigger.focus();
+  };
+
+  const setActive = (idx) => {
+    if (!visibleItems.length) { activeIdx = -1; return; }
+    activeIdx = ((idx % visibleItems.length) + visibleItems.length) % visibleItems.length;
+    visibleItems.forEach((it, i) => it.node.classList.toggle("active", i === activeIdx));
+    visibleItems[activeIdx].node.scrollIntoView({ block: "nearest" });
+  };
+
+  const renderList = () => {
+    const s = modelState(role);
+    const cur = val(path) || "";
+    const q = searchInput.value.trim();
+    const terms = q ? q.toLowerCase().split(/\s+/).filter(Boolean) : [];
+    const all = (s && s.models) || [];
+    const matched = terms.length
+      ? all.filter((m) => {
+          const low = m.toLowerCase();
+          return terms.every((t) => low.includes(t));
+        })
+      : all;
+
+    countEl.textContent = s && s.loading
+      ? "loading..."
+      : (terms.length ? matched.length + " / " + all.length : (all.length ? String(all.length) : "0"));
+
+    listEl.replaceChildren();
+    visibleItems = [];
+    activeIdx = -1;
+
+    if (s && s.loading && !all.length) {
+      listEl.append(el("div", { class: "mcombo-empty", text: "Loading models from provider..." }));
+      return;
+    }
+
+    const routers = matched.filter((m) => m === "auto" || m.startsWith("auto/"));
+    const regular = matched.filter((m) => m !== "auto" && !m.startsWith("auto/"));
+
+    const addOption = (id, isCustom) => {
+      const selected = !isCustom && id === cur;
+      const idx = visibleItems.length;
+      const labelNode = isCustom
+        ? el("span", { text: "Use custom model \"" + id + "\"" })
+        : el("span", {}, ...highlightMatch(id, terms));
+      const node = el("button", {
+        type: "button",
+        role: "option",
+        class: "mcombo-item" + (selected ? " selected" : "") + (isCustom ? " custom" : ""),
+        "aria-selected": String(selected),
+        onclick: () => selectModel(id),
+        onmouseenter: () => {
+          activeIdx = idx;
+          visibleItems.forEach((it, i) => it.node.classList.toggle("active", i === idx));
+        },
+      }, labelNode, selected ? el("span", { class: "mcombo-check", text: "✓" }) : null);
+      visibleItems.push({ id, node });
+      listEl.append(node);
+    };
+
+    if (routers.length) {
+      listEl.append(el("div", { class: "mcombo-group", text: "Routers" }));
+      routers.forEach((m) => addOption(m, false));
+      if (regular.length) listEl.append(el("div", { class: "mcombo-group", text: "Models" }));
+    }
+    regular.forEach((m) => addOption(m, false));
+
+    if (q && !all.includes(q)) {
+      addOption(q, true);
+    }
+
+    if (!visibleItems.length) {
+      const msg = s && s.error
+        ? "Could not load models: " + s.error + ". Type a model id above and press Enter."
+        : "No matching models. Type any custom model id and press Enter.";
+      listEl.append(el("div", { class: "mcombo-empty", text: msg }));
+    } else {
+      const selIdx = visibleItems.findIndex((it) => it.id === cur);
+      setActive(selIdx >= 0 ? selIdx : 0);
+    }
+  };
+
+  const closePop = () => {
+    if (!open) return;
+    open = false;
+    combo.classList.remove("open");
+    trigger.setAttribute("aria-expanded", "false");
+    const card = combo.closest(".card");
+    if (card) card.classList.remove("has-open-combo");
+    if (openComboCloser === closePop) openComboCloser = null;
+  };
+
+  const openPop = (forceReload) => {
+    if (openComboCloser && openComboCloser !== closePop) openComboCloser();
+    open = true;
+    openComboCloser = closePop;
+    combo.classList.add("open");
+    trigger.setAttribute("aria-expanded", "true");
+    const card = combo.closest(".card");
+    if (card) card.classList.add("has-open-combo");
+    searchInput.value = "";
+    const s = modelState(role);
+    if (forceReload || !s || (!s.loaded && !s.loading)) {
+      listModels(role, {
+        silent: !forceReload,
+        onDone: () => {
+          updateCountBtn();
+          if (open) renderList();
+        },
+      });
+      updateCountBtn();
+    }
+    renderList();
+    setTimeout(() => searchInput.focus(), 0);
+  };
+
+  trigger.addEventListener("click", () => (open ? closePop() : openPop(false)));
+  countBtn.addEventListener("click", () => openPop(true));
+  popRefresh.addEventListener("click", () => {
+    listModels(role, {
+      silent: false,
+      onDone: () => {
+        updateCountBtn();
+        if (open) renderList();
+      },
+    });
+    updateCountBtn();
+    renderList();
+  });
+  searchInput.addEventListener("input", renderList);
+  searchInput.addEventListener("keydown", (ev) => {
+    if (ev.key === "ArrowDown") { ev.preventDefault(); setActive(activeIdx + 1); }
+    else if (ev.key === "ArrowUp") { ev.preventDefault(); setActive(activeIdx - 1); }
+    else if (ev.key === "Enter") {
+      ev.preventDefault();
+      if (activeIdx >= 0 && visibleItems[activeIdx]) selectModel(visibleItems[activeIdx].id);
+      else if (searchInput.value.trim()) selectModel(searchInput.value.trim());
+    } else if (ev.key === "Escape") {
+      ev.preventDefault();
+      closePop();
+      trigger.focus();
+    }
+  });
+
+  // Preload Andy / local model list quietly on first render so the count badge is live immediately
+  if (!st0 && (val(role + ".provider") === "andy")) {
+    listModels(role, { silent: true, onDone: updateCountBtn });
+  }
+
+  return el("div", { class: "f" + (opts.full ? " full" : "") },
+    el("div", { class: "fl" }, "Model"),
+    el("div", { class: "inline-row" }, combo, countBtn));
 }
 
 function scopeToggle() {
@@ -770,7 +1101,7 @@ function simpleView() {
       field("vision.renderMode", "Render quality", "headless renderer: eco is cheapest; heavy adds textures and animations",
         { labels: { eco: "eco: colors, entity boxes", standard: "standard: real entity shapes", heavy: "heavy: textures, animations" } }),
       field("vision.llmAttach", "Send frames to the model", "needs a model that accepts images", { labels: { off: "never", tool: "when it asks (captureView)", auto: "with every Task turn" } })) : null,
-    decOn ? el("div", { class: "fgrid" }, field("decisions.apiKey", "Decision API key", "blank uses OPENROUTER_API_KEY"),
+    decOn ? el("div", { class: "fgrid" }, field("decisions.apiKey", "Decision API key", "optional for Andy OAuth; blank uses the provider's env var"),
       el("div", { class: "toggles" }, toggle("decisions.chatTriage", "Triage player chat"), toggle("decisions.voiceCheck", "Drop voice noise"))) : null,
     ...checksFor("decisions").filter((c) => c.level !== "ok").map(noteFor));
 

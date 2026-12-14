@@ -272,13 +272,27 @@ class ConfigEdit(private val layout: Layout, private val bot: BotDir) {
         if (p != null && p.kind != "openai") return emptyList()
         val url = (baseUrl?.ifBlank { null } ?: s("baseUrl")?.ifBlank { null } ?: p?.baseUrl ?: return emptyList()).trimEnd('/')
         if (!url.startsWith("http://") && !url.startsWith("https://")) return emptyList()
-        val key = s("apiKey").orEmpty().ifEmpty { p?.keyEnv?.let(vars::get).orEmpty() }
-        val req = HttpRequest.newBuilder(URI.create("$url/models")).timeout(Duration.ofSeconds(6)).GET()
-        if (key.isNotEmpty()) req.header("Authorization", "Bearer $key")
-        val res = runCatching {
-            HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build()
-                .send(req.build(), HttpResponse.BodyHandlers.ofString())
-        }.getOrElse { throw PackageException("$url did not answer: ${it.message}") }
+        val isAndy = p?.id == "andy"
+        var key = s("apiKey").orEmpty().ifEmpty { p?.keyEnv?.let(vars::get).orEmpty() }
+        var usedOAuth = false
+        val authFile = AndyOAuth.authFile(layout, vars)
+        if (key.isEmpty() && isAndy) {
+            key = AndyOAuth.validAccessToken(url, authFile).orEmpty()
+            usedOAuth = key.isNotEmpty()
+        }
+        val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build()
+        fun send(token: String): HttpResponse<String> {
+            val req = HttpRequest.newBuilder(URI.create("$url/models")).timeout(Duration.ofSeconds(6)).GET()
+            if (token.isNotEmpty()) req.header("Authorization", "Bearer $token")
+            if (isAndy) req.header("X-Title", AndyOAuth.CLIENT_TITLE)
+            return runCatching { http.send(req.build(), HttpResponse.BodyHandlers.ofString()) }
+                .getOrElse { throw PackageException("$url did not answer: ${it.message}") }
+        }
+        var res = send(key)
+        if (res.statusCode() == 401 && usedOAuth) {
+            val refreshed = AndyOAuth.validAccessToken(url, authFile, forceRefresh = true, failedToken = key)
+            if (!refreshed.isNullOrEmpty()) res = send(refreshed)
+        }
         if (res.statusCode() !in 200..299) throw PackageException("$url/models answered ${res.statusCode()}")
         val data = runCatching { (PkgJson.parseToJsonElement(res.body()) as JsonObject)["data"] as JsonArray }.getOrNull() ?: return emptyList()
         return data.mapNotNull { ((it as? JsonObject)?.get("id") as? JsonPrimitive)?.content }.distinct().sorted().take(2000)

@@ -131,7 +131,6 @@ class Commands(
         val bot = layout.bot(name)
         if (bot.exists() || bot.dir.exists()) throw PackageException("${bot.dir} already exists")
         if (!Launch.isValidMemory(memory)) throw UsageException("--memory is a heap size like 3G or 2048M")
-        if (offline && !ci) throw PackageException("offline accounts are allowed only in CI/CD pipelines (HeadlessMc's policy); log in with `mindcraft bot login` instead")
         val m = layout.manifest()
         m.loader(loader)
         if (layout.state().javaHome == null) throw PackageException("run `mindcraft setup` first")
@@ -151,7 +150,7 @@ class Commands(
                 env["MC_SERVER_HOST"] = h
                 env["MC_SERVER_PORT"] = p.toString()
             }
-            DotEnv.update(bot.env, env, header = "Variables for bot $name, read by config/mindcraft.json (env:NAME). Owner-only (600).\nShared ones (OPENROUTER_API_KEY) can go in the package's .env instead.")
+            DotEnv.update(bot.env, env, header = "Variables for bot $name, read by config/mindcraft.json (env:NAME). Owner-only (600).\nShared ones (ANDY_API_KEY, OPENROUTER_API_KEY) can go in the package's .env instead.")
             bot.saveMeta(BotMeta(name, loader, memory, offline))
             val l = m.loader(loader)
             val env2 = hmc.botEnv(bot)
@@ -166,8 +165,12 @@ class Commands(
         }
         out("Added $name ($loader, API ${apiBind}:$port, game dir ${bot.dir})")
         out("  server: " + (host?.let { "${it.first}:${it.second}" } ?: "localhost:25565 (set MC_SERVER_HOST / MC_SERVER_PORT in ${bot.env})"))
-        if (!DotEnv.read(layout.envFile).containsKey("OPENROUTER_API_KEY") && System.getenv("OPENROUTER_API_KEY").isNullOrBlank()) {
-            out("  LLM key: put OPENROUTER_API_KEY=... in ${layout.envFile} (all bots) or ${bot.env}")
+        val hasAndyOAuth = AndyOAuth.load(AndyOAuth.authFile(layout)) != null
+        val sharedEnv = DotEnv.read(layout.envFile)
+        val hasKey = !sharedEnv["ANDY_API_KEY"].isNullOrBlank() || !System.getenv("ANDY_API_KEY").isNullOrBlank() ||
+            !sharedEnv["OPENROUTER_API_KEY"].isNullOrBlank() || !System.getenv("OPENROUTER_API_KEY").isNullOrBlank()
+        if (!hasAndyOAuth && !hasKey) {
+            out("  Andy API: run `mindcraft andy login` to sign in with Mindcraft CE (or set ANDY_API_KEY in ${layout.envFile})")
         }
         out(if (offline) "Next: mindcraft start $name" else "Next: mindcraft bot login $name")
     }
@@ -227,6 +230,68 @@ class Commands(
         out("$name plays as $account.")
     }
 
+    fun botSetOffline(name: String, offline: Boolean) {
+        val bot = existing(name)
+        if (SupervisorLock.held(bot.lock)) throw PackageException("$name is running; mindcraft stop $name first")
+        val meta = bot.meta()
+        if (offline) {
+            hmc.ensureOfflineAccount(bot)
+            bot.saveMeta(meta.copy(offline = true))
+            out("$name now uses an offline account (joins offline-mode servers only).")
+        } else {
+            bot.saveMeta(meta.copy(offline = false))
+            out("$name now requires a Microsoft account (run `mindcraft bot login $name`).")
+        }
+    }
+
+    fun andyLogin(
+        baseUrl: String = AndyOAuth.DEFAULT_BASE_URL,
+        onDeviceCode: ((url: String, code: String) -> Unit)? = null,
+        isCancelled: () -> Boolean = { false },
+    ) {
+        val target = baseUrl.trim().ifEmpty { AndyOAuth.DEFAULT_BASE_URL }
+        out("Requesting a Mindcraft CE sign-in code for Andy API...")
+        val auth = AndyOAuth.startDeviceFlow(target)
+        val openUrl = auth.verificationUriComplete ?: auth.verificationUri
+        onDeviceCode?.invoke(openUrl, auth.userCode)
+        out("Sign in with your Mindcraft CE account for Andy API (${auth.discovery.apiOrigin}).")
+        out("  Open: $openUrl")
+        out("  Code: ${auth.userCode}")
+        out("Waiting for approval in your browser...")
+        val creds = AndyOAuth.pollDeviceToken(auth, file = AndyOAuth.authFile(layout), isCancelled = isCancelled)
+        val who = creds.username.ifBlank { creds.email.ifBlank { creds.accountId.ifBlank { "your Mindcraft CE account" } } }
+        val tier = creds.tier.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+        out("Signed in to Andy API as $who$tier.")
+    }
+
+    fun andyStatus(baseUrl: String = AndyOAuth.DEFAULT_BASE_URL, json: Boolean = false) {
+        val status = AndyOAuth.statusJson(baseUrl, AndyOAuth.authFile(layout), refreshAccount = true)
+        if (json) return out(PkgJson.encodeToString(JsonObject.serializer(), status))
+        val signedIn = (status["signedIn"] as? JsonPrimitive)?.booleanOrNull == true
+        val origin = (status["origin"] as? JsonPrimitive)?.contentOrNull ?: AndyOAuth.DEFAULT_ORIGIN
+        if (!signedIn) {
+            out("Not signed in to Andy API ($origin). Run `mindcraft andy login` to sign in with Mindcraft CE.")
+            return
+        }
+        val user = (status["username"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+            .ifBlank { (status["email"] as? JsonPrimitive)?.contentOrNull.orEmpty() }
+            .ifBlank { (status["accountId"] as? JsonPrimitive)?.contentOrNull.orEmpty() }
+            .ifBlank { "Mindcraft CE account" }
+        val tier = (status["tier"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+        out("Signed in to Andy API ($origin) as $user$tier.")
+        if ((status["suspended"] as? JsonPrimitive)?.booleanOrNull == true) {
+            out("  Warning: this account is currently suspended.")
+        }
+        (status["refreshError"] as? JsonPrimitive)?.contentOrNull?.let {
+            out("  Note: could not refresh account details ($it).")
+        }
+    }
+
+    fun andyLogout(baseUrl: String? = null) {
+        val removed = AndyOAuth.signOut(baseUrl, AndyOAuth.authFile(layout))
+        out(if (removed) "Signed out of Andy API." else "Not signed in to Andy API.")
+    }
+
     fun botRemove(name: String, yes: Boolean) {
         val bot = existing(name)
         if (SupervisorLock.held(bot.lock)) throw PackageException("$name is running; mindcraft stop $name first")
@@ -258,7 +323,7 @@ class Commands(
                 out("${bot.name}: already running")
                 continue
             }
-            val launch = Launch.prepare(layout, bot)
+            val launch = Launch.prepare(layout, bot, hmc = hmc)
             launch.warnings.forEach { out("${bot.name}: warning: $it") }
             val account = bot.meta().account
             if (account != null) {
@@ -504,6 +569,17 @@ class Commands(
         hmc.require(hmc.packageEnv(), "server", "eula", "accept", serverName)
         if (!eulaAccepted()) throw PackageException("HeadlessMc did not record the acceptance in ${layout.server.resolve("eula.txt")}")
         out("EULA accepted. Start the server with: mindcraft server start")
+    }
+
+    fun serverSetOfflineMode(offlineMode: Boolean) {
+        requireServer()
+        if (SupervisorLock.held(serverLock)) throw PackageException("the server is running; stop it first")
+        val propsFile = layout.server.resolve("server.properties")
+        val props = Properties().apply { if (propsFile.exists()) propsFile.toFile().reader().use(::load) }
+        props["online-mode"] = if (offlineMode) "false" else "true"
+        props["enforce-secure-profile"] = if (offlineMode) "false" else "true"
+        propsFile.toFile().writer().use { props.store(it, "Updated by mindcraft") }
+        out(if (offlineMode) "Server switched to offline mode (online-mode=false)." else "Server switched to online mode (online-mode=true).")
     }
 
     fun serverUpdate(yes: Boolean) {

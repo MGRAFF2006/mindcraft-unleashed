@@ -11,6 +11,7 @@ import org.mindcraftce.mindcraftUnleashed.core.llm.model.*
 import org.mindcraftce.mindcraftUnleashed.core.obj
 import org.mindcraftce.mindcraftUnleashed.core.str
 import java.io.BufferedReader
+import java.net.http.HttpRequest
 
 class OpenAiClient(config: LlmConfig, tuning: LlmTuning = LlmTuning.NONE) : HttpLlmClient(config, tuning) {
     override val providerName = "openai-compatible"
@@ -19,21 +20,47 @@ class OpenAiClient(config: LlmConfig, tuning: LlmTuning = LlmTuning.NONE) : Http
 
     private val isOpenRouter = LlmProviders.find(config.provider)?.id == "openrouter" || "openrouter.ai" in baseUrl
 
+    private val isAndy = AndyAuth.isAndyEndpoint(config.provider, baseUrl)
+
     // strict openai-compatible servers (mistral, groq) reject unknown top-level fields
     private val acceptsCacheKey = isOpenRouter || LlmProviders.find(config.provider)?.id == "openai" || "api.openai.com" in baseUrl
 
     init {
-        logEndpoint("${baseUrl.ifBlank { "<unset!>" }}/chat/completions", "provider" to config.provider, "model" to config.model)
+        val details = buildList {
+            add("provider" to config.provider)
+            add("model" to config.model)
+            if (isAndy && config.apiKey.isBlank()) {
+                add("auth" to if (AndyAuth.loadForOrigin(baseUrl) != null) "oauth" else "anonymous")
+            }
+        }
+        logEndpoint("${baseUrl.ifBlank { "<unset!>" }}/chat/completions", *details.toTypedArray())
     }
 
     override fun requestUrl() = "$baseUrl/chat/completions"
 
-    override fun headers(): Map<String, String> = buildMap {
-        if (config.apiKey.isNotBlank()) put("Authorization", "Bearer ${config.apiKey}")
+    override fun headers(): Map<String, String> = headers(LlmCall(LlmCaller(tuning.loop ?: "unknown"), ""))
+
+    override fun headers(call: LlmCall): Map<String, String> = buildMap {
+        val token = config.apiKey.trim().ifEmpty {
+            if (isAndy) AndyAuth.validAccessToken(baseUrl).orEmpty() else ""
+        }
+        if (token.isNotEmpty()) put("Authorization", "Bearer $token")
         if (isOpenRouter) {
             put("HTTP-Referer", "https://github.com/mindcraft-ce/mindcraft-unleashed")
             put("X-Title", "Mindcraft Unleashed")
+        } else if (isAndy) {
+            put("X-Title", AndyAuth.CLIENT_TITLE)
+            call.caller.role.trim().takeIf { it.isNotEmpty() }?.let { put("X-Mindcraft-Agent-Type", it) }
+            AndyAuth.sanitizeSessionId(call.caller.session)?.let { put("X-Mindcraft-Session-Id", it) }
+            if (config.dataLogAllowed) put("X-Mindcraft-Data-Log", "allowed")
         }
+    }
+
+    override fun refreshAuthOnUnauthorized(failedRequest: HttpRequest): Boolean {
+        if (!isAndy || config.apiKey.isNotBlank()) return false
+        val failedToken = failedRequest.headers().firstValue("Authorization").orElse("")
+            .removePrefix("Bearer ").trim().takeIf { it.isNotEmpty() } ?: return false
+        return AndyAuth.validAccessToken(baseUrl, forceRefresh = true, failedToken = failedToken) != null
     }
 
     override fun buildRequestBody(

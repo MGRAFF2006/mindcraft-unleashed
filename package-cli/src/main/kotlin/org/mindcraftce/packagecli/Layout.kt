@@ -37,6 +37,7 @@ class Layout(home: Path) {
     val hmc: Path = this.home.resolve("hmc")
     val mcDir: Path = hmc.resolve("minecraft")
     val stateFile: Path = hmc.resolve("package.json")
+    val andyAuthFile: Path = hmc.resolve("andy-auth.json")
     val envFile: Path = this.home.resolve(".env")
     // shared mod knowledge and packs, passed via MINDCRAFT_LIBRARY
     val library: Path = this.home.resolve("library")

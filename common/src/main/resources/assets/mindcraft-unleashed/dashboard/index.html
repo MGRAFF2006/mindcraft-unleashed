@@ -3271,6 +3271,106 @@ function TestResult({ r }) {
   );
 }
 
+function AndyAuthBox({ baseUrl, disabled }) {
+  const [st, setSt] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const target = (baseUrl || "").trim();
+
+  const load = useCallback(async (refresh = false) => {
+    try {
+      const q = new URLSearchParams();
+      if (target) q.set("baseUrl", target);
+      if (refresh) q.set("refresh", "1");
+      const r = await apiFetch("/api/andy/auth" + (q.toString() ? "?" + q.toString() : ""));
+      if (r.ok) {
+        const j = await r.json();
+        setSt(j);
+        if (j.login && j.login.error) setErr(j.login.error);
+      }
+    } catch (e) {}
+  }, [target]);
+
+  useEffect(() => { load(false); }, [load]);
+
+  const pending = st && st.login && st.login.state === "pending";
+  useEffect(() => {
+    if (!pending) return;
+    const id = setInterval(() => load(false), 2000);
+    return () => clearInterval(id);
+  }, [pending, load]);
+
+  const start = async () => {
+    setBusy(true); setErr("");
+    try {
+      const r = await apiFetch("/api/andy/auth/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(target ? { baseUrl: target } : {})
+      });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || "Sign-in failed");
+      setSt(j);
+    } catch (e) { setErr(e.message || String(e)); }
+    finally { setBusy(false); }
+  };
+
+  const cancel = async () => {
+    setBusy(true);
+    try {
+      const r = await apiFetch("/api/andy/auth/cancel", { method: "POST" });
+      if (r.ok) setSt(await r.json());
+    } finally { setBusy(false); }
+  };
+
+  const logout = async () => {
+    setBusy(true); setErr("");
+    try {
+      const r = await apiFetch("/api/andy/auth/logout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(target ? { baseUrl: target } : {})
+      });
+      if (r.ok) setSt(await r.json());
+    } finally { setBusy(false); }
+  };
+
+  const login = st && st.login;
+  const openUrl = login && (login.verificationUriComplete || login.verificationUri);
+
+  return (
+    <div className="sf full" style={{padding:"8px 10px", border:"1px solid var(--border)", borderRadius:4, background:"rgba(255,255,255,.02)"}}>
+      <div className="sf-l">mindcraft ce oauth</div>
+      <div style={{display:"flex", flexWrap:"wrap", alignItems:"center", gap:8, fontSize:11}}>
+        {st && st.signedIn ? (
+          <>
+            <span style={{color:"var(--rp)"}}>
+              ✓ signed in{st.username ? " as " + st.username : (st.email ? " as " + st.email : "")}{st.tier ? " (" + st.tier + ")" : ""}
+            </span>
+            <button className="btn mini" type="button" disabled={disabled || busy} onClick={() => load(true)}>refresh</button>
+            <button className="btn mini" type="button" disabled={disabled || busy} onClick={logout}>sign out</button>
+          </>
+        ) : pending ? (
+          <>
+            <span>open <a href={openUrl} target="_blank" rel="noopener noreferrer" style={{color:"var(--brain)", textDecoration:"underline"}}>{login.verificationUri || openUrl}</a></span>
+            {login.userCode && <code style={{padding:"2px 6px", background:"rgba(255,255,255,.08)", borderRadius:3, fontWeight:700, letterSpacing:".12em"}}>{login.userCode}</code>}
+            <span className="dimmer">waiting for approval...</span>
+            <button className="btn mini" type="button" disabled={busy} onClick={cancel}>cancel</button>
+          </>
+        ) : (
+          <>
+            <button className="btn mini" type="button" disabled={disabled || busy} onClick={start}>
+              {busy ? "starting..." : "sign in with Mindcraft CE"}
+            </button>
+            <span className="dimmer">optional — anonymous requests work with lower limits, or set an API key below</span>
+          </>
+        )}
+      </div>
+      {err && <div style={{color:"var(--red)", fontSize:10, marginTop:4}}>{err}</div>}
+    </div>
+  );
+}
+
 function LlmFields({ x, init, prefix, data, refs, locked, override, unOverride, set, disabled }) {
   const providers = data.providers || [];
   const preset = providers.find(p => p.id === x.provider);
@@ -3306,17 +3406,22 @@ function LlmFields({ x, init, prefix, data, refs, locked, override, unOverride, 
         <input className="field" type="number" min="0" max="2" step="0.05" value={x.temperature} readOnly={lk("temperature")}
           onChange={e => set({ temperature: e.target.value })} />
       </SField>
-      {preset && preset.kind === "mindcraft" && (
+      {preset && (preset.kind === "mindcraft" || preset.id === "andy") && (
         <SField label="data log" {...f("dataLogAllowed")}>
           <span style={{display:"flex", alignItems:"center", gap:6, fontSize:10.5, color:"var(--fg-1)"}}>
             <Toggle on={x.dataLogAllowed} onChange={() => !lk("dataLogAllowed") && set({ dataLogAllowed: !x.dataLogAllowed })} />
-            {x.dataLogAllowed ? "the endpoint may store requests" : "the endpoint must not store requests"}
+            {preset.id === "andy"
+              ? (x.dataLogAllowed ? "allow Andy request logging (0.25x sharing bonus when signed in)" : "do not allow request logging (anonymous requests are still kept)")
+              : (x.dataLogAllowed ? "the endpoint may store requests" : "the endpoint must not store requests")}
           </span>
         </SField>
       )}
+      {preset && preset.id === "andy" && (
+        <AndyAuthBox baseUrl={x.baseUrl || preset.baseUrl} disabled={disabled} />
+      )}
       <KeyField x={x} set={set} disabled={disabled} {...f("apiKey")}
         restore={() => set({ key: null, clearKey: false })}
-        envNote={preset && !preset.requiresApiKey ? "not needed" : "not set"} />
+        envNote={preset && preset.id === "andy" ? "optional (OAuth or $ANDY_API_KEY)" : (preset && !preset.requiresApiKey ? "not needed" : "not set")} />
     </div>
   );
 }
@@ -3400,7 +3505,7 @@ function RoutingTab({ data, draft, initial, refs, locked, override, unOverride, 
                   <Toggle on={d[k]} onChange={() => !locked("decisions." + k) && setDec({ [k]: !d[k] })} /> {label}
                 </span>
               ))}
-              {d.provider === "mindcraft" && (
+              {(d.provider === "mindcraft" || d.provider === "andy") && (
                 <span style={{display:"flex", alignItems:"center", gap:6, fontSize:10.5, color:"var(--fg-1)"}}>
                   <Toggle on={d.dataLogAllowed} onChange={() => !locked("decisions.dataLogAllowed") && setDec({ dataLogAllowed: !d.dataLogAllowed })} /> data log allowed
                 </span>

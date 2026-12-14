@@ -194,9 +194,11 @@ class WebTest {
         assertEquals(listOf(
             "Added bob (fabric, API 127.0.0.1:18081, game dir ${bot.dir})",
             "  server: play.example.org:25570",
-            "  LLM key: put OPENROUTER_API_KEY=... in ${e.layout.envFile} (all bots) or ${bot.env}",
+            "  Andy API: run `mindcraft andy login` to sign in with Mindcraft CE (or set ANDY_API_KEY in ${e.layout.envFile})",
             "Next: mindcraft bot login bob",
-        ).filter { !it.contains("LLM key") || System.getenv("OPENROUTER_API_KEY").isNullOrBlank() }, out)
+        ).filter {
+            !it.contains("Andy API:") || (System.getenv("ANDY_API_KEY").isNullOrBlank() && System.getenv("OPENROUTER_API_KEY").isNullOrBlank())
+        }, out)
         assertTrue(e.hmc.calls.any { it.take(2) == listOf("profile", "add") })
 
         out.clear()
@@ -522,24 +524,42 @@ class WebTest {
     }
 
     @Test
-    fun offlineBotCreationRespectsCiPolicyAndScalesVmArgs() {
+    fun offlineBotAndOfflineServerCreationWorkDirectlyAndScaleVmArgs() {
         val e = env()
         val sNoCi = WebServer(e.layout, "127.0.0.1", 0, null, commands = { out ->
             Commands(e.layout, out, ask = { throw NeedsConfirmation(it) }, hmc = e.hmc, spawn = e.spawn::spawn, ci = false)
         }).start()
         servers += sNoCi
-        val blocked = job("http://127.0.0.1:${sNoCi.port}", "/api/bots", """{"name":"ci1","offline":true,"memory":"768M"}""")
-        assertEquals("failed", blocked.s("state"), blocked.toString())
-        assertTrue(blocked.s("error")!!.contains("CI/CD"), blocked.toString())
+        val base = "http://127.0.0.1:${sNoCi.port}"
 
-        val sCi = WebServer(e.layout, "127.0.0.1", 0, null, commands = { out ->
-            Commands(e.layout, out, ask = { throw NeedsConfirmation(it) }, hmc = e.hmc, spawn = e.spawn::spawn, ci = true)
-        }).start()
-        servers += sCi
-        val created = job("http://127.0.0.1:${sCi.port}", "/api/bots", """{"name":"ci1","offline":true,"server":"127.0.0.1:45123","memory":"768M"}""")
+        val created = job(base, "/api/bots", """{"name":"off1","offline":true,"server":"127.0.0.1:45123","memory":"768M"}""")
         assertEquals("done", created.s("state"), created.toString())
-        assertTrue(e.layout.bot("ci1").meta().offline)
-        assertEquals(listOf("ci1"), e.hmc.offline)
+        assertTrue(e.layout.bot("off1").meta().offline)
+        assertEquals(listOf("off1"), e.hmc.offline)
+        assertEquals("done", job(base, "/api/bots/off1/start").s("state"))
+        assertEquals(listOf("off1"), e.spawn.started)
+
+        val srv = job(base, "/api/server", """{"type":"vanilla","port":25566,"offlineMode":true}""")
+        assertEquals("done", srv.s("state"), srv.toString())
+        val props = e.layout.server.resolve("server.properties").readText()
+        assertTrue(props.contains("online-mode=false"), props)
+        assertTrue(props.contains("enforce-secure-profile=false"), props)
+        val srvStatus = json(call(base, "GET", "/api/status"))["server"]!!.jsonObject
+        assertEquals(false, srvStatus["onlineMode"]!!.jsonPrimitive.content.toBoolean())
+
+        // Toggle server back to online and then offline via POST /api/server/mode
+        assertEquals(200, call(base, "POST", "/api/server/mode", """{"offlineMode":false}""").statusCode())
+        assertEquals(true, json(call(base, "GET", "/api/status"))["server"]!!.jsonObject["onlineMode"]!!.jsonPrimitive.content.toBoolean())
+        assertEquals(200, call(base, "POST", "/api/server/mode", """{"offlineMode":true}""").statusCode())
+        assertEquals(false, json(call(base, "GET", "/api/status"))["server"]!!.jsonObject["onlineMode"]!!.jsonPrimitive.content.toBoolean())
+
+        // Convert an online bot to offline via POST /api/bots/<name>/offline
+        assertEquals("done", job(base, "/api/bots", """{"name":"on1","memory":"768M"}""").s("state"))
+        assertFalse(e.layout.bot("on1").meta().offline)
+        assertEquals(200, call(base, "POST", "/api/bots/on1/offline", """{"offline":true}""").statusCode())
+        assertTrue(e.layout.bot("on1").meta().offline)
+        assertTrue("on1" in e.hmc.offline)
+
         assertTrue(Launch.vmArgs("768M").contains("-Xms256M -Xmx768M"))
         assertTrue(Launch.vmArgs("2048M").contains("-Xms512M -Xmx2048M"))
         assertTrue(Launch.vmArgs("200M").contains("-Xms200M -Xmx200M"))

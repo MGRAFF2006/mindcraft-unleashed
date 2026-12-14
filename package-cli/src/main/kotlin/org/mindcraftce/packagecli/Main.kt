@@ -17,18 +17,22 @@ val USAGE = """
       setup [--yes] [--loader fabric|neoforge|all]
                                  check Java and the pack's checksums, install the game through HeadlessMc
       bot add <name> [--loader fabric|neoforge] [--server host[:port]] [--api-bind <addr>]
-                     [--api-port <port>] [--memory 3G] [--offline (CI only)]
+                     [--api-port <port>] [--memory 3G] [--offline]
                                  create bots/<name>/ with its config, .env and HeadlessMc profile
       bot login <name>           log the bot's Minecraft account in (Microsoft device code)
       bot remove <name> [--yes]  delete the bot's folder and account
       bot list                   bots, loaders, API ports and accounts
+      andy login [--url <url>]   sign in to Andy API with Mindcraft CE (OAuth device code)
+      andy status [--url <url>] [--json]
+                                 show Andy API sign-in and account status
+      andy logout [--url <url>]  sign out of Andy API and revoke saved tokens
       start [<name>...|--all] [--wait] [--timeout <min>]
                                  launch bots headless, each under a restarting supervisor
       stop [<name>...|--all]       stop bots (and their supervisors)
       restart [<name>...|--all]    stop, then start
       status [--json]            state, health, action, objective, today's cost and budget of every bot
       logs <name> [-f] [-n <lines>] [--source client|console|supervisor|session]
-      server add [vanilla|fabric|neoforge] [--port 25565] [--offline-mode (CI)] [--public]
+      server add [vanilla|fabric|neoforge] [--port 25565] [--offline-mode] [--public]
                                  a local server, on 127.0.0.1 without a whitelist unless --public
       server eula accept         accept the Minecraft EULA (https://aka.ms/MinecraftEULA) for that server
       server start | stop
@@ -53,7 +57,7 @@ val USAGE = """
 """.trimIndent()
 
 private val VALUE_FLAGS = setOf("--loader", "--server", "--api-bind", "--api-port", "--memory", "--timeout", "--source", "-n", "--port", "--host",
-    "--mod-version", "--minecraft", "--compat", "--fabric-loader", "--neoforge", "--source-of", "--version", "--bot", "--mc")
+    "--mod-version", "--minecraft", "--compat", "--fabric-loader", "--neoforge", "--source-of", "--version", "--bot", "--mc", "--url")
 
 class Args(raw: List<String>) {
     val positional = mutableListOf<String>()
@@ -153,6 +157,21 @@ fun run(argv: List<String>): Int {
                 c.botList()
             }
             else -> throw UsageException("bot add|login|remove|list")
+        }
+        "andy" -> when (a.positional.firstOrNull()) {
+            "login" -> {
+                a.only("--url")
+                c.andyLogin(a.value("--url") ?: AndyOAuth.DEFAULT_BASE_URL)
+            }
+            "status" -> {
+                a.only("--url", "--json")
+                c.andyStatus(a.value("--url") ?: AndyOAuth.DEFAULT_BASE_URL, a.has("--json"))
+            }
+            "logout" -> {
+                a.only("--url")
+                c.andyLogout(a.value("--url"))
+            }
+            else -> throw UsageException("andy login|status|logout")
         }
         "research" -> when (a.positional.firstOrNull()) {
             "add" -> {

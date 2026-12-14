@@ -32,16 +32,15 @@ class Launch(val command: List<String>, val env: Map<String, String>, val api: B
             throw PackageException("${bot.config}: ${e.message}")
         }
 
-        fun prepare(layout: Layout, bot: BotDir, ci: Boolean = System.getenv("CI") == "true"): Launch {
+        fun prepare(layout: Layout, bot: BotDir, ci: Boolean = System.getenv("CI") == "true", hmc: Hmc = Hmc(layout)): Launch {
             if (!bot.exists()) throw PackageException("no bot named '${bot.name}' (mindcraft bot add ${bot.name})")
             val meta = bot.meta()
             val manifest = layout.manifest()
             val state = layout.state()
             if (state.javaHome == null || meta.loader !in state.installed) throw PackageException("run `mindcraft setup` first")
-            if (meta.offline && !ci) throw PackageException("${bot.name} uses an offline account, which HeadlessMc allows only in CI/CD pipelines (CI=true)")
             if (!meta.offline && meta.account == null) throw PackageException("${bot.name} has no Minecraft account yet: mindcraft bot login ${bot.name}")
             val warnings = mutableListOf<String>()
-            for (f in listOf(layout.envFile, bot.env)) if (f.exists() && DotEnv.isPrivate(f) == false) {
+            for (f in listOf(layout.envFile, bot.env, layout.andyAuthFile)) if (f.exists() && DotEnv.isPrivate(f) == false) {
                 DotEnv.restrict(f)
                 warnings += "$f was readable by others; set to owner-only (600)"
             }
@@ -59,9 +58,11 @@ class Launch(val command: List<String>, val env: Map<String, String>, val api: B
             } catch (e: Exception) {
                 warnings += "${bot.name}: its mods could not be placed: ${e.message}"
             }
-            val hmc = Hmc(layout)
             if (meta.offline) hmc.ensureOfflineAccount(bot)
-            val env = mapOf("MINDCRAFT_LIBRARY" to layout.library.toString()) + vars + loopbackHost(vars) + hmc.botEnv(bot)
+            val env = mapOf(
+                "MINDCRAFT_LIBRARY" to layout.library.toString(),
+                AndyOAuth.ENV_AUTH_FILE to layout.andyAuthFile.toString(),
+            ) + vars + loopbackHost(vars) + hmc.botEnv(bot)
             return Launch(hmc.command(*hmcArgs(meta.name, meta.offline).toTypedArray()), env, api, warnings)
         }
 

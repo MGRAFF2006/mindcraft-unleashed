@@ -54,6 +54,8 @@ object ConfigSchema {
         Provider("jan", "Jan", "openai", "http://localhost:1337/v1", local = true),
         Provider("localai", "LocalAI", "openai", "http://localhost:8080/v1", local = true),
         Provider("gpt4all", "GPT4All", "openai", "http://localhost:4891/v1", local = true),
+        Provider("andy", "Andy API", "openai", AndyOAuth.DEFAULT_BASE_URL, "ANDY_API_KEY",
+            auth = "sign in with Mindcraft CE (OAuth), or set ANDY_API_KEY; anonymous works with lower limits"),
         Provider("openai", "OpenAI", "openai", "https://api.openai.com/v1", "OPENAI_API_KEY"),
         Provider("openrouter", "OpenRouter", "openai", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
         Provider("ollama-cloud", "Ollama Cloud", "openai", "https://ollama.com/v1", "OLLAMA_API_KEY"),
@@ -96,6 +98,7 @@ object ConfigSchema {
         "claudecode" to "claude-code", "claude_code" to "claude-code", "claude code" to "claude-code", "codex-cli" to "codex",
         "codexcli" to "codex", "agy" to "antigravity", "antigravity-acp" to "antigravity", "google-antigravity" to "antigravity",
         "agent-client-protocol" to "acp", "ollama_cloud" to "ollama-cloud", "ollamacloud" to "ollama-cloud",
+        "andy-api" to "andy", "andy_api" to "andy", "andyapi" to "andy", "mce-andy" to "andy",
     )
 
     fun provider(id: String): Provider? {
@@ -106,6 +109,7 @@ object ConfigSchema {
     data class DecisionProvider(val id: String, val keyEnv: String, val defaultModel: String)
 
     val DECISION_PROVIDERS = listOf(
+        DecisionProvider("andy", "ANDY_API_KEY", "auto"),
         DecisionProvider("openrouter", "OPENROUTER_API_KEY", "~typesafe/jev-latest"),
         DecisionProvider("typesafe", "TYPESAFE_API_KEY", "jev-latest"),
         DecisionProvider("openai", "OPENAI_API_KEY", "gpt-6-luna"),
@@ -157,7 +161,7 @@ object ConfigSchema {
         bool("acpAutoApprove", "Let the agent use its own tools", false, "ACP: files and terminal in its working directory; it then acts on this machine")
         bool("acpExposeTools", "Give the agent the bot's tools", false, "ACP: over MCP; needs the API on and native tool calls")
         choice("acpFilePolicy", "Agent file access", "", listOf("", "jail"), "ACP: jail = it reads and writes only in its working directory, through the bot; no terminal or web (the pack developer uses it)")
-        bool("dataLogAllowed", "Endpoint may store calls", false, "provider mindcraft only: tells your server whether it may keep what it is sent")
+        bool("dataLogAllowed", "Endpoint may store calls", false, "andy and mindcraft providers: tells the endpoint whether it may keep requests (0.25x sharing bonus on Andy when signed in)")
         if (main) {
             number("pricing.inputPerMillion", "Input $/M tokens", null, 0.0, 1000.0, "only when the provider reports no cost")
             number("pricing.cachedInputPerMillion", "Cached input $/M", null, 0.0, 1000.0)
@@ -217,7 +221,7 @@ object ConfigSchema {
             bool("social", "Social / worth saying", true)
             bool("voiceCheck", "Voice clarity check", true)
             bool("attachVision", "Attach vision frame", false)
-            bool("dataLogAllowed", "Endpoint may store calls", false, "provider mindcraft only")
+            bool("dataLogAllowed", "Endpoint may store calls", false, "andy and mindcraft providers")
         },
         section("packDev", "Pack developer", "a background lane that writes mods' packs from the gap log; gaps are logged even when it is off") {
             choice("host", "Runs on", "off", listOf("off", "acp", "research"), "acp: a coding agent writes the code; research: the research bot's own model")

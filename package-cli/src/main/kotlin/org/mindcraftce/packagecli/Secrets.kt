@@ -11,10 +11,11 @@ import kotlinx.serialization.json.put
 object Secrets {
     private val SECRET_NAME = Regex("(?i)(key|token|secret|passw|credential|auth)")
     private val SCRUB = listOf(
-        Regex("(?i)(--accessToken|access_?token\\s*[=:])\\s*\\S+") to "$1 ***",
+        Regex("(?i)(--accessToken|(?:access|refresh)_?token\\s*[=:])\\s*\\S+") to "$1 ***",
         Regex("(?i)(bearer\\s+)[A-Za-z0-9._~+/=-]{8,}") to "$1***",
         Regex("eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]*") to "***",
         Regex("\\bsk-[A-Za-z0-9_-]{16,}") to "sk-***",
+        Regex("\\bandy_(?:bot_)?[A-Za-z0-9_-]{12,}") to "andy_***",
     )
 
     fun isSecretName(name: String) = SECRET_NAME.containsMatchIn(name)

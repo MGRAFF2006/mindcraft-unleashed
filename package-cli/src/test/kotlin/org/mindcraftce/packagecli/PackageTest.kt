@@ -162,7 +162,10 @@ class PackageTest {
         val c = BotConfig.render(template, 8083, "127.0.0.1")
         val api = BotConfig.api(c, mapOf("MINDCRAFT_API_KEY" to "k")::get)
         assertEquals(BotConfig.Api(true, 8083, "127.0.0.1", "k"), api)
-        assertEquals(JsonPrimitive("env:OPENROUTER_API_KEY"), (c["llm"] as JsonObject)["apiKey"])
+        val llm = c["llm"] as JsonObject
+        assertEquals(JsonPrimitive("env:LLM_PROVIDER:-andy"), llm["provider"])
+        assertEquals(JsonPrimitive("env:LLM_MODEL:-auto/mindcraft"), llm["model"])
+        assertEquals(JsonPrimitive("env:ANDY_API_KEY"), llm["apiKey"])
         assertEquals(JsonPrimitive(ConfigMigrations.CURRENT), c["version"])
         assertNull(BotConfig.bindProblem(api))
 

@@ -51,6 +51,8 @@ import org.mindcraftce.mindcraftUnleashed.core.config.LlmBudget
 import org.mindcraftce.mindcraftUnleashed.core.config.LlmConfig
 import org.mindcraftce.mindcraftUnleashed.core.double
 import org.mindcraftce.mindcraftUnleashed.core.int
+import org.mindcraftce.mindcraftUnleashed.core.llm.AndyAuth
+import org.mindcraftce.mindcraftUnleashed.core.llm.AndyAuthException
 import org.mindcraftce.mindcraftUnleashed.core.llm.LlmProviders
 import org.mindcraftce.mindcraftUnleashed.core.long
 import org.mindcraftce.mindcraftUnleashed.core.obj
@@ -793,6 +795,35 @@ object ApiRoutes {
             if (rating !in setOf("up", "down") && rating.toIntOrNull() !in 1..5) throw BadRequest("rating is up, down or 1-5")
             training.label(body.required("target"), rating, body.str("note") ?: "")
             sendJson(ex, 200, buildJsonObject { put("ok", true) })
+        }
+
+        fun defaultAndyBaseUrl(): String {
+            val resolved = LlmProviders.resolveBaseUrl(agent.config.llm)
+            return if (AndyAuth.isAndyEndpoint(agent.config.llm.provider, resolved)) resolved else AndyAuth.DEFAULT_BASE_URL
+        }
+        route("/api/andy/auth", authKey, "GET") { ex ->
+            val baseUrl = ex.query("baseUrl")?.trim()?.takeIf { it.isNotEmpty() } ?: defaultAndyBaseUrl()
+            val refresh = ex.query("refresh") in setOf("1", "true", "yes")
+            sendJson(ex, 200, AndyAuthSession.statusJson(baseUrl, refreshAccount = refresh))
+        }
+        route("/api/andy/auth/start", authKey, "POST") { ex ->
+            val raw = ex.requestBody.bufferedReader().readText().trim()
+            val body = if (raw.isEmpty()) JsonObject(emptyMap()) else WireJson.parseToJsonElement(raw).jsonObject
+            val baseUrl = body.str("baseUrl")?.trim()?.takeIf { it.isNotEmpty() } ?: defaultAndyBaseUrl()
+            try {
+                sendJson(ex, 200, AndyAuthSession.startLogin(baseUrl))
+            } catch (e: AndyAuthException) {
+                sendError(ex, 400, e.message ?: "Andy OAuth sign-in failed")
+            }
+        }
+        route("/api/andy/auth/cancel", authKey, "POST") { ex ->
+            sendJson(ex, 200, AndyAuthSession.cancelLogin(defaultAndyBaseUrl()))
+        }
+        route("/api/andy/auth/logout", authKey, "POST") { ex ->
+            val raw = ex.requestBody.bufferedReader().readText().trim()
+            val body = if (raw.isEmpty()) JsonObject(emptyMap()) else WireJson.parseToJsonElement(raw).jsonObject
+            val baseUrl = body.str("baseUrl")?.trim()?.takeIf { it.isNotEmpty() } ?: defaultAndyBaseUrl()
+            sendJson(ex, 200, AndyAuthSession.logout(baseUrl))
         }
     }
 

@@ -117,7 +117,7 @@ class ConfigEditTest {
     fun updatesEnvBackedSettingsInBotEnv() {
         val (layout, b) = bot()
         edit(layout, b, """{"set": {"llm.model": "anthropic/claude-x", "server.port": 25570, "behavior.autoEat": false}}""")
-        assertEquals("env:LLM_MODEL:-openai/gpt-6-luna", config(b).at("llm.model")!!.jsonPrimitive.content)
+        assertEquals("env:LLM_MODEL:-auto/mindcraft", config(b).at("llm.model")!!.jsonPrimitive.content)
         assertEquals("anthropic/claude-x", DotEnv.read(b.env)["LLM_MODEL"])
         assertEquals("25570", DotEnv.read(b.env)["MC_SERVER_PORT"])
         assertEquals("false", config(b).at("behavior.autoEat")!!.jsonPrimitive.content)
@@ -158,14 +158,14 @@ class ConfigEditTest {
         val (layout, b) = bot()
         edit(layout, b, """{"set": {"taskLlm.model": "small"}}""")
         val task = config(b)["taskLlm"]!!.jsonObject
-        assertEquals("openrouter", task["provider"]!!.jsonPrimitive.content)
-        assertEquals("env:OPENROUTER_API_KEY", task["apiKey"]!!.jsonPrimitive.content)
+        assertEquals("andy", task["provider"]!!.jsonPrimitive.content)
+        assertEquals("env:ANDY_API_KEY", task["apiKey"]!!.jsonPrimitive.content)
         assertEquals("small", task["model"]!!.jsonPrimitive.content)
         assertNull(task["budget"])
         assertNull(DotEnv.read(b.env)["LLM_MODEL"])
         edit(layout, b, """{"secrets": {"taskLlm.apiKey": "sk-or-task-123"}}""")
         assertEquals("env:TASKLLM_API_KEY", config(b).at("taskLlm.apiKey")!!.jsonPrimitive.content)
-        assertEquals("env:OPENROUTER_API_KEY", config(b).at("llm.apiKey")!!.jsonPrimitive.content)
+        assertEquals("env:ANDY_API_KEY", config(b).at("llm.apiKey")!!.jsonPrimitive.content)
         edit(layout, b, """{"set": {"taskLlm": null}}""")
         assertNull(config(b)["taskLlm"])
     }

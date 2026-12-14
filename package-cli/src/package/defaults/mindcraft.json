@@ -7,9 +7,9 @@
         "autoReconnect": true
     },
     "llm": {
-        "provider": "env:LLM_PROVIDER:-openrouter",
-        "model": "env:LLM_MODEL:-openai/gpt-6-luna",
-        "apiKey": "env:OPENROUTER_API_KEY"
+        "provider": "env:LLM_PROVIDER:-andy",
+        "model": "env:LLM_MODEL:-auto/mindcraft",
+        "apiKey": "env:ANDY_API_KEY"
     },
     "api": {
         "enabled": true,

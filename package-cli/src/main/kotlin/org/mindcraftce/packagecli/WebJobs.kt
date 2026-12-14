@@ -39,6 +39,11 @@ class WebJob(val id: String, val kind: String, val title: String, val keys: Set<
         (CODE.find(line)?.groupValues?.get(1) ?: OTC.find(line)?.groupValues?.get(1))?.let { loginCode = it }
     }
 
+    fun setLogin(url: String, code: String) {
+        loginUrl = url
+        loginCode = code
+    }
+
     fun cancel() {
         cancelled = true
         process?.let { p ->
@@ -60,7 +65,7 @@ class WebJob(val id: String, val kind: String, val title: String, val keys: Set<
             put("ended", ended?.toString())
             put("next", total)
             put("lines", buildJsonArray { out.forEach { add(JsonPrimitive(it)) } })
-            if (kind == "login") {
+            if (kind == "login" || kind == "andy-login") {
                 put("loginUrl", loginUrl)
                 put("loginCode", loginCode)
             }

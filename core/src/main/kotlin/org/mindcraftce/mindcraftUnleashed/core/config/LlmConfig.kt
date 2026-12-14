@@ -27,7 +27,7 @@ data class LlmConfig(
     val record: String = "",
     // jsonl transcript replayed per role when provider is "replay"
     val replay: String = "",
-    // mindcraft provider only
+    // mindcraft and andy providers
     val dataLogAllowed: Boolean = false,
 
     val acpCommand: String = "",
