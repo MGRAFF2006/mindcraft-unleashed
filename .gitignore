@@ -22,3 +22,6 @@ logs/
 node_modules/
 
 training-server/node_modules/
+
+/test-results/
+/playwright-report/

@@ -44,3 +44,10 @@ subprojects {
         compilerOptions.jvmTarget.set(JvmTarget.JVM_25)
     }
 }
+
+// Both loaders ship the same offline dashboard. Run npm ci once before building.
+tasks.register<Exec>("bundleDashboard") {
+    inputs.files(fileTree("dashboard"), "package.json", "package-lock.json")
+    outputs.dir(layout.projectDirectory.dir("common/build/dashboard"))
+    commandLine("node", "dashboard/build.mjs")
+}

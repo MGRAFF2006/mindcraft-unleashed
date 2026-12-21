@@ -1,109 +1,3 @@
-:root {
-  --ink-0: #04060a;
-  --ink-1: #0a0e16;
-  --ink-2: #0f141f;
-  --ink-3: #151c2a;
-  --ink-4: #1b2434;
-  --line: #1a2233;
-  --line-2: #243049;
-  --line-hi: #33415f;
-  --fg-0: #e9eef8;
-  --fg-1: #aab4c9;
-  --fg-2: #67738b;
-  --fg-3: #3f4a60;
-  --brain: #f471b5;
-  --brain-dim: #f471b520;
-  --task: #ffb224;
-  --task-dim: #ffb22420;
-  --rp: #3ddc97;
-  --rp-dim: #3ddc9720;
-  --sys: #5ea2ff;
-  --sys-dim: #5ea2ff20;
-  --violet: #a78bfa;
-  --violet-dim: #a78bfa20;
-  --red: #ff6b6b;
-  --red-dim: #ff6b6b20;
-  --gold: #ffd166;
-  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
-  --disp: "Chakra Petch", "JetBrains Mono", sans-serif;
-  --r: 6px;
-}
-* {
-  box-sizing: border-box;
-}
-html,
-body {
-  margin: 0;
-  padding: 0;
-  height: 100%;
-  overflow: hidden;
-  background: var(--ink-0);
-  color: var(--fg-0);
-  font-family: var(--mono);
-  font-size: 12px;
-  line-height: 1.5;
-}
-body {
-  background:
-    radial-gradient(1100px 700px at 85% -10%, #f471b50a 0%, transparent 55%),
-    radial-gradient(1000px 700px at -10% 110%, #3ddc9708 0%, transparent 55%),
-    radial-gradient(1400px 900px at 50% 50%, #0a101c 0%, var(--ink-0) 70%);
-}
-body::before {
-  content: "";
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-  background-image:
-    linear-gradient(to right, #8fb4ff06 1px, transparent 1px),
-    linear-gradient(to bottom, #8fb4ff06 1px, transparent 1px);
-  background-size: 44px 44px;
-  mask-image: radial-gradient(ellipse at 50% 40%, #000 30%, transparent 85%);
-}
-body::after {
-  content: "";
-  position: fixed;
-  inset: -50%;
-  z-index: 120;
-  pointer-events: none;
-  opacity: 0.05;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.95' numOctaves='2'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
-  animation: grain 9s steps(10) infinite;
-}
-@keyframes grain {
-  0%,
-  100% {
-    transform: translate(0, 0);
-  }
-  10% {
-    transform: translate(-3%, -5%);
-  }
-  20% {
-    transform: translate(-7%, 2%);
-  }
-  30% {
-    transform: translate(4%, -9%);
-  }
-  40% {
-    transform: translate(-2%, 7%);
-  }
-  50% {
-    transform: translate(-6%, -3%);
-  }
-  60% {
-    transform: translate(7%, 1%);
-  }
-  70% {
-    transform: translate(1%, 5%);
-  }
-  80% {
-    transform: translate(-4%, 8%);
-  }
-  90% {
-    transform: translate(6%, -4%);
-  }
-}
 #root {
   height: 100vh;
   width: 100vw;
@@ -160,14 +54,7 @@ body::after {
 }
 input,
 textarea,
-button {
-  font-family: var(--mono);
-}
-input:focus,
-textarea:focus {
-  outline: none;
-}
-
+button { font: inherit; }
 .pnl {
   background: linear-gradient(180deg, #111726f2 0%, #0b101af2 100%);
   border: 1px solid var(--line);
@@ -288,71 +175,6 @@ textarea:focus {
   color: transparent;
   animation: shimmer 2.2s linear infinite;
 }
-@keyframes hpwarn {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.45;
-  }
-}
-@keyframes equalize {
-  0%,
-  100% {
-    transform: scaleY(0.35);
-  }
-  50% {
-    transform: scaleY(1);
-  }
-}
-@keyframes ringping {
-  0% {
-    transform: scale(0.6);
-    opacity: 0.9;
-  }
-  100% {
-    transform: scale(2.4);
-    opacity: 0;
-  }
-}
-@keyframes floaty {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-2px);
-  }
-}
-@keyframes dash {
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-@keyframes alarm {
-  0%,
-  100% {
-    opacity: 0.92;
-  }
-  50% {
-    opacity: 0.55;
-  }
-}
-@keyframes chev {
-  0% {
-    transform: translateX(0);
-    opacity: 0.3;
-  }
-  50% {
-    opacity: 1;
-  }
-  100% {
-    transform: translateX(3px);
-    opacity: 0.3;
-  }
-}
-
 .btn {
   background: transparent;
   border: 1px solid var(--line-2);
@@ -516,71 +338,6 @@ textarea:focus {
   white-space: nowrap;
 }
 
-.tt {
-  position: relative;
-}
-.tt[data-tt]:hover::after {
-  content: attr(data-tt);
-  position: absolute;
-  bottom: calc(100% + 6px);
-  left: 0;
-  background: #070a10f5;
-  color: var(--fg-1);
-  border: 1px solid var(--line-2);
-  font-size: 10px;
-  line-height: 1.45;
-  padding: 5px 8px;
-  border-radius: 4px;
-  width: max-content;
-  max-width: 230px;
-  white-space: normal;
-  z-index: 40;
-  font-family: var(--mono);
-  box-shadow: 0 8px 24px -8px #000d;
-}
-
-.slot {
-  aspect-ratio: 1/1;
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: linear-gradient(180deg, #0d1320, #0a0e18);
-  border: 1px solid var(--line);
-  border-radius: 3px;
-  box-shadow:
-    inset 0 1px 0 #ffffff06,
-    inset 0 -2px 4px #0008;
-  transition:
-    transform 0.12s,
-    border-color 0.12s,
-    box-shadow 0.12s;
-}
-.slot.filled:hover {
-  transform: translateY(-1px) scale(1.07);
-  border-color: var(--line-hi);
-  z-index: 3;
-  box-shadow:
-    0 4px 12px -2px #000c,
-    inset 0 1px 0 #ffffff0a;
-}
-.slot.sel {
-  border-color: var(--task);
-  box-shadow:
-    0 0 0 1px #ffb22433,
-    0 0 12px -2px #ffb22488,
-    inset 0 0 8px #ffb22415;
-}
-
-.evt {
-  animation: fadein 0.35s ease both;
-}
-.clickable {
-  cursor: pointer;
-}
-.clickable:hover {
-  filter: brightness(1.18);
-}
 
 input.field,
 textarea.field {
@@ -612,51 +369,6 @@ textarea.field:focus {
   display: block;
 }
 
-.boot {
-  position: fixed;
-  inset: 0;
-  z-index: 200;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: radial-gradient(
-    900px 600px at 50% 45%,
-    #0b1322,
-    var(--ink-0) 75%
-  );
-  transition: opacity 0.5s ease;
-  flex-direction: column;
-  gap: 18px;
-}
-.boot.done {
-  opacity: 0;
-  pointer-events: none;
-}
-.boot .cube path {
-  stroke-dasharray: 60;
-  stroke-dashoffset: 60;
-  animation: dash 0.9s ease forwards;
-}
-.boot .cube path:nth-child(2) {
-  animation-delay: 0.15s;
-}
-.boot .cube path:nth-child(3) {
-  animation-delay: 0.3s;
-}
-.boot .word {
-  font-family: var(--disp);
-  font-weight: 700;
-  font-size: 18px;
-  letter-spacing: 0.42em;
-  color: var(--fg-0);
-  padding-left: 0.42em;
-}
-.boot .sub {
-  font-size: 10px;
-  letter-spacing: 0.3em;
-  color: var(--fg-2);
-  font-family: var(--disp);
-}
 .modal-back {
   position: fixed;
   inset: 0;

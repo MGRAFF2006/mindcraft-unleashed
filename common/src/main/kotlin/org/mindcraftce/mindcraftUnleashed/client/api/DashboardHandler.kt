@@ -9,11 +9,17 @@ object DashboardHandler {
     fun register(server: HttpServer) {
         val html = asset("index.html") ?: "<html><body><h1>Dashboard not found</h1></body></html>".toByteArray()
         val css = asset("panel.css")
+        val deck = asset("deck.js")
+        val styles = asset("deck.css")
+        val licenses = asset("LICENSES.txt")
 
         server.createContext("/") { ex ->
             val (type, bytes) = when (ex.requestURI.path) {
                 "/", "/index.html" -> "text/html; charset=utf-8" to html
                 "/panel.css" -> "text/css; charset=utf-8" to css
+                "/deck.css" -> "text/css; charset=utf-8" to styles
+                "/deck.js" -> "text/javascript; charset=utf-8" to deck
+                "/LICENSES.txt" -> "text/plain; charset=utf-8" to licenses
                 else -> "" to null
             }
             if (bytes == null) {
