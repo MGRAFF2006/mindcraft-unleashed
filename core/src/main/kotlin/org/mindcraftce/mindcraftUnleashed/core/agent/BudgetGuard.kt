@@ -49,8 +49,17 @@ class BudgetGuard(
 
     override val paused: Boolean @Synchronized get() = evaluate() != null
 
+    // Planning shares the limits. Leave all notifications, including game chat,
+    // for the next main evaluation, even if a plan crossed a threshold.
+    internal val quietMeter: SpendMeter = object : SpendMeter {
+        override val paused: Boolean get() = synchronized(this@BudgetGuard) { evaluate(quiet = true) != null }
+        override fun record(costUsd: Double?, tokens: Int) = recordUsage(costUsd, tokens, quiet = true)
+    }
+
+    override fun record(costUsd: Double?, tokens: Int) = recordUsage(costUsd, tokens, quiet = false)
+
     @Synchronized
-    override fun record(costUsd: Double?, tokens: Int) {
+    private fun recordUsage(costUsd: Double?, tokens: Int, quiet: Boolean) {
         rollOver()
         if (costUsd != null && costUsd > 0) {
             sessionUsd += costUsd
@@ -61,7 +70,7 @@ class BudgetGuard(
             hourTokens.addLast(clock() to tokens)
             hourSum += tokens
         }
-        evaluate()
+        if (!quiet) evaluate()
     }
 
     @Synchronized
@@ -95,10 +104,10 @@ class BudgetGuard(
 
     @Synchronized
     fun toJson(): JsonObject = buildJsonObject {
-        rollOver()
+        val over = evaluate(quiet = true)
         val l = limits()
-        put("paused", pausedBy != null)
-        put("paused_by", pausedBy)
+        put("paused", over != null)
+        put("paused_by", over)
         putJsonObject("limits") {
             put("usdPerDay", l?.usdPerDay)
             put("usdPerSession", l?.usdPerSession)
@@ -112,10 +121,11 @@ class BudgetGuard(
         }
     }
 
-    private fun evaluate(): String? {
+    private fun evaluate(quiet: Boolean = false): String? {
         rollOver()
         val usage = usage()
         val over = usage.firstOrNull { (_, used, max) -> used >= max }
+        if (quiet) return over?.first
         for ((name, used, max) in usage) {
             if (used < WARN_AT * max) warned.remove(name)
             else if (used < max && warned.add(name)) onChange(Change.Warning(name, used, max))

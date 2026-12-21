@@ -30,6 +30,9 @@ object SseHandler {
             BrainEventBus.subscribe(callback)
             val out = ex.responseBody
             try {
+                // Flush headers immediately even when there are no events yet.
+                out.write(": connected\n\n".toByteArray())
+                out.flush()
                 while (true) {
                     val event = queue.poll(KEEPALIVE_SECONDS, TimeUnit.SECONDS)
                     val frame = if (event == null) ": keepalive\n\n"

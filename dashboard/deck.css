@@ -1,0 +1,198 @@
+:root {
+  color-scheme: dark;
+  --bg: #141615;
+  --panel: #1d201f;
+  --rail: #191b1a;
+  --hover: #292d2a;
+  --border: #303430;
+  --fg: #f0f1ed;
+  --muted: #bec4bf;
+  --subtle: #979f99;
+  --accent: #a2deb3;
+  --danger: #ffa199;
+  --mono: ui-monospace, 'Cascadia Code', monospace;
+  --disp: system-ui, sans-serif;
+  --line: var(--border);
+  --line-2: #3a403c;
+  --line-hi: #59645b;
+  --ink-0: var(--bg);
+  --ink-1: var(--rail);
+  --ink-2: var(--panel);
+  --ink-3: var(--hover);
+  --ink-4: var(--line-2);
+  --fg-0: var(--fg);
+  --fg-1: var(--muted);
+  --fg-2: var(--subtle);
+  --fg-3: var(--subtle);
+  --brain: #dab7f4;
+  --task: #ecc780;
+  --rp: var(--accent);
+  --sys: #a5c9f3;
+  --red: var(--danger);
+  --gold: var(--task);
+  --violet: #c9b5ed;
+  --r: 8px;
+  --task-dim: #ecc78020;
+  --rp-dim: #a2deb320;
+  --red-dim: #ffa19920;
+  --violet-dim: #c9b5ed20;
+  --sys-dim: #a5c9f320;
+  --brain-dim: #dab7f420;
+  font: 14px/1.5 system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--fg);
+  accent-color: var(--accent);
+  scrollbar-color: #444942 transparent;
+  scrollbar-width: thin;
+}
+* { box-sizing: border-box }
+body, h1, h2, h3, fieldset { margin: 0 }
+body { overflow: hidden }
+button, summary, select { cursor: pointer }
+button, fieldset { color: inherit; background: none; border: 0; padding: 0; min-width: 0 }
+button, input, select, textarea { font: inherit }
+button { border-radius: 7px; transition: background .12s, color .12s }
+button:disabled { opacity: .48; cursor: default }
+button:enabled:hover { background: var(--hover); color: var(--fg) }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+a, .positive { color: var(--accent) }
+svg { flex-shrink: 0 }
+::selection { color: white; background: #99dcaa46 }
+.deck { height: 100dvh; display: flex; isolation: isolate }
+nav, main, .inspector, .feed-wrap, .column { display: flex; flex-direction: column; min-width: 0; min-height: 0 }
+nav, .inspector { flex: none; background: var(--rail) }
+nav { width: clamp(210px, 18vw, 276px); border-right: 1px solid var(--border); padding: 0 12px 12px }
+header, .nav-head, .brand, .controls, .controls button, .icon, .nav-row, .inspector-head,
+.state, .feed-head, .byline, .composer-actions, .send, .working, .jump, .choices, .place, .vitals,
+.player-name, .task, .item, .section > summary, .tool summary, .behavior label {
+  display: flex; align-items: center; gap: 9px;
+}
+header, .nav-head, .inspector-head { min-height: 58px; flex: none }
+.nav-head, .inspector-head, .player-name, .behavior label { justify-content: space-between }
+.nav-head { padding: 0 10px; margin-bottom: 12px }
+.brand { font-size: 17px; font-weight: 650; letter-spacing: -.5px; gap: 10px }
+.nav-row { flex: none; padding: 9px 10px; width: 100%; color: var(--muted); font-size: 13px }
+.nav-row[aria-current] { color: var(--fg); background: var(--hover); font-weight: 550 }
+.nav-row[aria-current] svg, .nav-row[aria-pressed=true] svg { color: var(--accent) }
+.tools { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border) }
+.plans-nav { margin-bottom: 12px }
+main { flex: 1; position: relative }
+header { padding: 0 16px; border-bottom: 1px solid var(--border) }
+h1 { font-size: 15px; font-weight: 600; letter-spacing: -.25px }
+h1, .model, .tool summary span, .player-name strong, .state { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.icon, .inspector-head button, .nav-head button { color: var(--subtle); padding: 7px; display: flex }
+.state, time, .model, .working, .ratings, .feed-head, .place, .vitals, .section p, .player-name span, .sub { font-size: 12px; color: var(--subtle) }
+.state { gap: 6px; flex: none }
+.live { color: var(--accent) }
+.state:before, .notice { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--task) }
+.live:before { background: currentColor }
+.notice { margin-left: auto }
+.controls { margin-left: auto; gap: 6px; flex: none }
+.controls button:not(.icon), .choices button, .intervention details button, .jump {
+  padding: 6px 10px; font-size: 12px; border: 1px solid var(--line-2); gap: 6px; font-weight: 500;
+}
+.controls button.stop, .negative, .error, [role=alert] { color: var(--danger) }
+.controls .stop:enabled:hover { background: #4b2824 }
+.banner { text-align: center; padding: 6px; color: var(--task); font-size: 13px; background: #ffbf5512 }
+.column { width: min(720px, 100% - 48px); margin-inline: auto }
+.feed-head { flex-direction: row; justify-content: space-between; padding: 14px 0 8px; flex: none }
+.feed-head strong { font-weight: 500 }
+.feed-head button, .ratings button { padding: 4px 7px; margin-right: -6px }
+.feed-head button[aria-pressed=true], .ratings button[aria-pressed=true] { color: var(--accent) }
+.feed-wrap { flex: 1; position: relative }
+.feed { overflow-y: auto; flex: 1; overflow-anchor: none }
+.feed .column { min-height: 100%; padding-bottom: 12px }
+.welcome { margin: auto; max-width: 355px; text-align: center; color: var(--muted); text-wrap: balance }
+.welcome svg { color: var(--accent) }
+.welcome h2 { font-size: 21px; font-weight: 600; margin-top: 13px; color: var(--fg); letter-spacing: -.45px; overflow-wrap: anywhere }
+.welcome p { margin: 7px 0; line-height: 1.65 }
+.entry { margin: 13px 0; overflow-wrap: anywhere; flex: none }
+.byline { color: var(--accent); gap: 7px; font-size: 13px; margin-bottom: 5px }
+.byline strong, .section > summary { font-weight: 550 }
+.user .byline { color: var(--muted) }
+time { font-weight: 400; margin-left: 3px; font-size: 11px }
+.message { font-size: 15px; line-height: 1.65; white-space: pre-wrap }
+.entry.tool, .entry.detail { margin: 2px 0; font-size: 13px; color: var(--subtle) }
+.tool summary { padding: 6px; margin-inline: -6px; border-radius: 6px }
+.tool summary:hover { background: var(--panel) }
+.tool summary strong { color: var(--muted); font: 500 13px var(--mono); max-width: 48% }
+details[open] > summary .chevron { transform: rotate(90deg) }
+pre { margin: 5px 0; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: var(--panel); border-radius: 6px; color: var(--muted); font: 12px/1.6 var(--mono) }
+.working { margin: 12px 0 }
+.jump { background: var(--panel); position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%) }
+.composer-wrap { padding: 12px 0 24px; flex: none }
+.composer, .intervention {
+  border-radius: 16px; background: var(--panel); border: 1px solid #3b413c; padding: 14px; box-shadow: 0 3px 14px #0001;
+}
+.composer:focus-within { border-color: #738678 }
+.composer textarea { display: block; width: 100%; background: none; border: none; padding: 0 2px; font-size: 15px; color: inherit; resize: vertical; min-height: 46px; max-height: 27dvh; outline: none }
+.composer-actions { color: var(--muted); margin-top: 8px; font-size: 13px; gap: 7px }
+.model { padding-left: 10px; margin-left: 3px; border-left: 1px solid var(--line-2) }
+.send { background: var(--accent); color: #17241b; padding: 7px 11px; font-size: 13px; font-weight: 600; flex: none; margin-left: auto }
+.send:enabled:hover { color: #17241b; background: #b6efc5 }
+.send:disabled { opacity: .68 }
+.intervention { gap: 10px; margin-bottom: 20px; border-color: #8e7547; max-height: 48dvh; overflow-y: auto; flex: none }
+.intervention strong { color: var(--task); overflow-wrap: anywhere }
+.intervention input, .intervention textarea, select {
+  border-radius: 6px; padding: 7px; background: var(--bg); color: var(--fg); border: 1px solid var(--line-2);
+}
+.intervention textarea { flex: none; max-width: 100%; font: 13px var(--mono) }
+.inspector { width: clamp(280px, 23vw, 340px); border-left: 1px solid var(--border) }
+.inspector-head { padding: 0 14px 0 20px; border-bottom: 1px solid var(--border) }
+.inspect-body { overflow: auto; padding: 18px; font-size: 13px; overflow-wrap: anywhere }
+.inspect-body .pnl { margin: 14px 0 }
+.inspect-body .pnl:first-child { min-height: 340px !important; margin-top: 0 }
+.scene { width: 100%; display: block; border-radius: 8px }
+.player-name { margin: 12px 0 7px; font-size: 15px }
+.player-name span { text-align: right }
+.vitals, .place { text-transform: capitalize; padding: 4px 0; color: var(--muted) }
+.place svg { color: var(--subtle) }
+.vitals svg:first-child { color: #ef918f }
+.vitals svg:nth-child(2) { color: #e8ba81; margin-left: 12px }
+.section, .behavior section { margin-top: 17px; border-top: 1px solid var(--border); padding-top: 15px }
+.section > summary { margin-bottom: 11px; font-size: 14px }
+.section > summary svg:last-child { margin-left: auto; color: var(--subtle) }
+.section:not([open]) > summary svg:last-child { transform: rotate(-90deg) }
+.section small { font-size: 12px; color: var(--subtle) }
+.task, .item { font-size: 13px; color: var(--muted); padding: 4px 0 }
+.task { align-items: baseline }
+.task svg { color: var(--accent) }
+.sub { margin-left: 18px }
+.item b { margin-left: auto; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums }
+.behavior label, .behavior h3 { text-transform: capitalize; padding: 5px 0 }
+.behavior h3 { font-size: 13px; color: var(--subtle) }
+.behavior input { width: 17px; height: 17px }
+.pnl, .pnl.modal { background: var(--panel); box-shadow: none }
+.pnl::before, .ph .tick { display: none }
+.pnl .ph .t, .pnl .btn, .pnl .seg button, .pnl .sf-l { text-transform: none; font-family: inherit; letter-spacing: 0; font-size: 13px }
+.pnl .seg { flex-wrap: wrap }
+.pnl .btn, .pnl .seg button { font-size: 12px; padding: 6px 8px }
+.pnl .field, .pnl .seg { background: var(--bg); font-size: 13px }
+.pnl .snote { font-size: 12px }
+.pnl .ph { background: none; padding: 12px; height: auto; flex-wrap: wrap }
+.pnl.modal { border-radius: 13px; overflow: hidden }
+.pnl .mbody { padding: 14px }
+.pnl .scard { padding: 14px; border-radius: 8px }
+@media (max-width: 1000px) {
+  nav, .inspector { position: absolute; inset-block: 0; z-index: 3; box-shadow: 0 10px 40px #0005; overflow: auto }
+  nav { left: 0; width: min(290px, 91vw) }
+  .inspector { right: 0; width: min(370px, 96vw) }
+  .shade { position: absolute; inset: 0; z-index: 2; background: #0008 !important }
+  .nav-row { min-height: 40px }
+  .plans-nav { min-height: 104px }
+}
+@media (max-width: 600px) {
+  .column { width: calc(100% - 28px) }
+  .controls, header { gap: 4px }
+  .state { font-size: 0; gap: 0 }
+  header { padding: 0 7px }
+  h1 { margin-right: 3px; font-size: 14px }
+  .controls button:not(.icon) { padding: 8px; gap: 4px }
+  .composer-wrap { padding-bottom: 12px }
+  .composer textarea { font-size: 16px }
+  .feed-head { padding-top: 8px }
+  .welcome h2 { font-size: 19px }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important }
+}

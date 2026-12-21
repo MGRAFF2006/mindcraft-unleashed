@@ -24,6 +24,7 @@ import org.mindcraftce.mindcraftUnleashed.client.knowledge.research.ResearchQues
 import org.mindcraftce.mindcraftUnleashed.client.knowledge.research.ResearchState
 import org.mindcraftce.mindcraftUnleashed.client.knowledge.research.ResearchStatus
 import org.mindcraftce.mindcraftUnleashed.client.llm.EndpointProbe
+import org.mindcraftce.mindcraftUnleashed.client.llm.LlmProvider
 import org.mindcraftce.mindcraftUnleashed.client.platform.BuildInfo
 import org.mindcraftce.mindcraftUnleashed.client.platform.Platform
 import org.mindcraftce.mindcraftUnleashed.client.scripting.LayerChange
@@ -41,6 +42,7 @@ import org.mindcraftce.mindcraftUnleashed.core.api.BrainEvent
 import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
 import org.mindcraftce.mindcraftUnleashed.core.api.InterventionAction
 import org.mindcraftce.mindcraftUnleashed.core.api.InterventionResult
+import org.mindcraftce.mindcraftUnleashed.core.api.PlanningService
 import org.mindcraftce.mindcraftUnleashed.core.arr
 import org.mindcraftce.mindcraftUnleashed.core.bool
 import org.mindcraftce.mindcraftUnleashed.core.config.AgentMode
@@ -109,6 +111,14 @@ object ApiRoutes {
                 put("version", BuildInfo.version)
                 put("commit", BuildInfo.commit)
                 put("connected", player != null)
+                put("paused", BrainEventBus.isPaused.get())
+                BrainEventBus.pendingIntervention?.let { request ->
+                    putJsonObject("intervention") {
+                        put("id", request.id)
+                        put("tool", request.tool)
+                        put("args", request.args)
+                    }
+                }
                 put("health", player?.health ?: 0f)
                 put("max_health", player?.maxHealth ?: 20f)
                 put("food", player?.foodData?.foodLevel ?: 0)
@@ -130,7 +140,7 @@ object ApiRoutes {
                 put("weather", agent.worldReader.getWeather())
                 put("baritone_available", agent.navigation.isAvailable)
                 put("is_pathing", agent.navigation.isPathing)
-                put("is_processing", agent.actionManager.isBusy)
+                put("is_processing", agent.isProcessing || agent.actionManager.isBusy)
                 put("proactiveness", config.behavior.proactiveness.wire)
                 put("playstyle", agent.activePlaystyle().wire)
                 put("playstyle_preference", config.behavior.playstyle.wire)
@@ -175,6 +185,23 @@ object ApiRoutes {
             })
         }
 
+        val planner = PlanningService(agent.budget) { LlmProvider.create(it) }
+        route("/api/plan", authKey, "POST") { ex ->
+            val type = ex.requestHeaders.getFirst("Content-Type")?.substringBefore(';')?.trim()
+            if (!type.equals("application/json", ignoreCase = true)) {
+                return@route sendError(ex, 415, "Planning requires a JSON request.")
+            }
+            val body = ex.requestBody.readNBytes(PlanningService.MAX_BYTES + 1)
+            val requestId = ex.requestHeaders.getFirst("X-Plan-Request")
+            val result = runBlocking { planner.plan(agent.llmConfig, body, requestId) }
+            sendJson(ex, result.status, result.body)
+        }
+
+        route("/api/plan/cancel", authKey, "POST") { ex ->
+            val requestId = ex.requestHeaders.getFirst("X-Plan-Request") ?: throw BadRequest("Missing request ID")
+            sendJson(ex, 200, buildJsonObject { put("cancelled", planner.cancel(requestId)) })
+        }
+
         route("/api/chat", authKey, "POST") { ex ->
             val body = ex.jsonBody()
             agent.onChatMessage(body.str("sender") ?: "api", body.required("message"))
@@ -199,6 +226,7 @@ object ApiRoutes {
                 allowedTools = tools,
                 modelId = body.str("model")?.trim()?.ifBlank { null }
             ))
+            BrainEventBus.emit("dashboard_directive", mapOf("objective" to body.required("objective")))
             sendJson(ex, 200, """{"status":"directive submitted"}""")
         }
 
@@ -417,13 +445,14 @@ object ApiRoutes {
             sendJson(ex, 200, """{"paused":true}""")
         }
         route("/api/brain/unpause", authKey, "POST") { ex ->
-            BrainEventBus.isPaused.set(false)
-            if (BrainEventBus.hasPendingIntervention()) BrainEventBus.resolveIntervention(InterventionResult(InterventionAction.RESUME))
+            if (!BrainEventBus.unpause(ex.query("id"))) {
+                return@route sendError(ex, 409, "The pending action changed. Review it before resuming.")
+            }
             sendJson(ex, 200, """{"paused":false}""")
         }
         fun intervention(path: String, done: String, result: (HttpExchange) -> InterventionResult) =
             route(path, authKey, "POST") { ex ->
-                val ok = BrainEventBus.resolveIntervention(result(ex))
+                val ok = BrainEventBus.resolveIntervention(result(ex), ex.query("id"))
                 sendJson(ex, if (ok) 200 else 409, if (ok) """{"status":"$done"}""" else """{"error":"No pending intervention"}""")
             }
         intervention("/api/brain/resume", "resumed") { InterventionResult(InterventionAction.RESUME) }
@@ -831,7 +860,7 @@ object ApiRoutes {
         if (authKey.isBlank()) return true
         val headerToken = ex.requestHeaders.getFirst("Authorization")?.removePrefix("Bearer ")?.trim()
         // EventSource can't set headers so the dashboard sse uses ?token=
-        val queryToken = ex.requestURI.rawQuery?.split("&")?.find { it.startsWith("token=") }?.substringAfter("token=")
+        val queryToken = ex.query("token")
         if (tokenMatches(headerToken, authKey) || tokenMatches(queryToken, authKey)) return true
         sendError(ex, 401, "Unauthorized")
         return false

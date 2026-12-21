@@ -1465,8 +1465,7 @@ class Agent(
             is BudgetGuard.Change.Paused -> {
                 logger.warn("LLM budget {} reached ({}), pausing Brain and Task", change.limit, amount(change.limit, change.max))
                 BrainEventBus.emit("budget_paused", mapOf("limit" to change.limit, "used" to number(change.limit, change.used), "max" to number(change.limit, change.max)))
-                sendChat("Pausing: my LLM budget is used up (${change.limit} ${amount(change.limit, change.max)}). " +
-                    "My reflexes stay on; raise or reset the limit to wake me.")
+                // Planning shares the budget. Keep limit notifications local to the log and dashboard.
             }
             BudgetGuard.Change.Resumed -> {
                 logger.info("LLM budget: calls resume")

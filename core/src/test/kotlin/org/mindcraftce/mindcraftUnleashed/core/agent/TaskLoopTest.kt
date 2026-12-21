@@ -194,6 +194,17 @@ class TaskLoopTest {
     }
 
     @Test
+    fun stoppingWhileWaitingForApprovalAbortsWithoutRunningTool() {
+        val h = host()
+        events.isPaused.set(true)
+        events.subscribe { if (it.type == "paused") h.loop.stop() }
+        h.script = { calls(mineLog) }
+        h.run()
+        assertTrue(h.ran.isEmpty())
+        assertNull(events.pendingIntervention)
+    }
+
+    @Test
     fun runsToolCallsUntilTaskDone() {
         val h = host()
         h.script = { listOf(calls(mineLog), calls(done))[it] }

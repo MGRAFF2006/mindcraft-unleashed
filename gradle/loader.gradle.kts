@@ -109,3 +109,9 @@ val deploy = tasks.register("copyToMods") {
 }
 
 tasks.named("jar") { finalizedBy(deploy) }
+
+tasks.named<ProcessResources>("processResources") {
+    from(rootProject.tasks.named("bundleDashboard")) {
+        into("assets/mindcraft-unleashed/dashboard")
+    }
+}
