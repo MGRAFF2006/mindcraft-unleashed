@@ -79,7 +79,12 @@ export async function serveDeck() {
         Object.assign(settings.roles.brain, body.roles?.brain);
         return json(settings);
       }
+      if (pathname === '/api/plan/cancel') {
+        deck.cancelled = req.headers['x-plan-request'];
+        return json({ cancelled: true });
+      }
       if (pathname === '/api/plan') {
+        deck.requestId = req.headers['x-plan-request'];
         const reply = await deck.reply;
         return reply ? json({ reply }) : json({ error: 'Planner unavailable' }, 503);
       }

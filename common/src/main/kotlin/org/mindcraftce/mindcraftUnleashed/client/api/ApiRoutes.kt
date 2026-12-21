@@ -140,7 +140,7 @@ object ApiRoutes {
                 put("weather", agent.worldReader.getWeather())
                 put("baritone_available", agent.navigation.isAvailable)
                 put("is_pathing", agent.navigation.isPathing)
-                put("is_processing", agent.actionManager.isBusy)
+                put("is_processing", agent.isProcessing || agent.actionManager.isBusy)
                 put("proactiveness", config.behavior.proactiveness.wire)
                 put("playstyle", agent.activePlaystyle().wire)
                 put("playstyle_preference", config.behavior.playstyle.wire)
@@ -192,8 +192,14 @@ object ApiRoutes {
                 return@route sendError(ex, 415, "Planning requires a JSON request.")
             }
             val body = ex.requestBody.readNBytes(PlanningService.MAX_BYTES + 1)
-            val result = runBlocking { planner.plan(agent.llmConfig, body) }
+            val requestId = ex.requestHeaders.getFirst("X-Plan-Request")
+            val result = runBlocking { planner.plan(agent.llmConfig, body, requestId) }
             sendJson(ex, result.status, result.body)
+        }
+
+        route("/api/plan/cancel", authKey, "POST") { ex ->
+            val requestId = ex.requestHeaders.getFirst("X-Plan-Request") ?: throw BadRequest("Missing request ID")
+            sendJson(ex, 200, buildJsonObject { put("cancelled", planner.cancel(requestId)) })
         }
 
         route("/api/chat", authKey, "POST") { ex ->
@@ -247,7 +253,6 @@ object ApiRoutes {
 
         route("/api/stop", authKey) { ex ->
             agent.stopTask()
-            BrainEventBus.resolveIntervention(InterventionResult(InterventionAction.ABORT))
             agent.selfPrompter.stop()
             sendJson(ex, 200, """{"status":"stopped"}""")
         }
@@ -440,8 +445,9 @@ object ApiRoutes {
             sendJson(ex, 200, """{"paused":true}""")
         }
         route("/api/brain/unpause", authKey, "POST") { ex ->
-            BrainEventBus.isPaused.set(false)
-            if (BrainEventBus.hasPendingIntervention()) BrainEventBus.resolveIntervention(InterventionResult(InterventionAction.RESUME))
+            if (!BrainEventBus.unpause(ex.query("id"))) {
+                return@route sendError(ex, 409, "The pending action changed. Review it before resuming.")
+            }
             sendJson(ex, 200, """{"paused":false}""")
         }
         fun intervention(path: String, done: String, result: (HttpExchange) -> InterventionResult) =

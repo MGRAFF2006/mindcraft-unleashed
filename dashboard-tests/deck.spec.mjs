@@ -216,3 +216,56 @@ test('settings edits can be applied and reopened without contacting a model', as
   await expect(model).toHaveValue('alternate-model');
   expect(deck.posts.map(p => p.path)).toEqual(['/api/settings']);
 });
+
+test('Stop stays available while the stream is reconnecting', async ({ page, deck }) => {
+  deck.disconnect();
+  await expect(page.getByText('Reconnecting')).toBeVisible();
+  await button(page, 'Stop').click();
+  await expect.poll(() => deck.posts.map(post => post.path)).toEqual(['/api/stop']);
+});
+
+test('hidden Brain tokens never evict tasks and blocked actions are identified', async ({ page, deck }) => {
+  deck.emit('dashboard_directive', { objective: 'Find iron.' });
+  await expect(page.getByText('Find iron.')).toBeVisible();
+  for (let i = 0; i < 510; i++) deck.emit('brain_token', { text: 'hidden' });
+  deck.emit('tool_call', { tool_call_id: 'a', tool_name: 'mine', arguments: '{}' });
+  deck.emit('tool_result', { tool_call_id: 'a', tool_name: 'mine', status: 'blocked', result: 'No pickaxe' });
+  await expect(page.getByText('blocked', { exact: true })).toBeVisible();
+  await expect(page.getByText('Find iron.')).toBeVisible();
+  await expect(page.getByText('hidden')).toHaveCount(0);
+});
+
+test('cancelling a plan only targets the pending request and keeps its draft', async ({ page, deck }) => {
+  let finish;
+  deck.reply = new Promise(resolve => { finish = resolve; });
+  await button(page, 'New plan').click();
+  const input = textbox(page, 'Planning message');
+  await input.fill('Which route is shorter?');
+  await button(page, 'Ask planner').click();
+  await expect.poll(() => deck.requestId).toBeTruthy();
+  await button(page, 'Cancel request').click();
+  await expect.poll(() => deck.cancelled).toBe(deck.requestId);
+  finish('Take the river.');
+  await expect(input).toHaveValue('Which route is shorter?');
+  await expect(page.getByText('Take the river.')).toHaveCount(0);
+  expect(deck.posts.map(post => post.path)).toEqual(['/api/plan', '/api/plan/cancel']);
+});
+
+test('finishing a slow Main submission leaves the selected plan and its draft intact', async ({ page, deck }) => {
+  let release;
+  const wait = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/brain/directive', async route => {
+    await wait;
+    await route.continue();
+  });
+  await textbox(page, 'Task').fill('Gather oak');
+  await button(page, 'Send task').click();
+  await button(page, 'New plan').click();
+  const input = textbox(page, 'Planning message');
+  await input.fill('Bridge design');
+  release();
+  await expect.poll(() => deck.posts.length).toBe(1);
+  await expect(input).toHaveValue('Bridge design');
+  await button(page, 'Main').click();
+  await expect(textbox(page, 'Task')).toBeEmpty();
+});

@@ -281,10 +281,13 @@ function WorldView({ mode, surfaceData, volumeData, entities, trail, orbit, time
     if (!s) return;
     if (s.terrain) {
       s.scene.remove(s.terrain);
+      s.terrain.dispose();
       s.terrain = null;
     }
     if (s.waterPlane) {
       s.scene.remove(s.waterPlane);
+      s.waterPlane.geometry.dispose();
+      s.waterPlane.material.dispose();
       s.waterPlane = null;
     }
     const dummy = new THREE.Object3D();

@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.mindcraftce.mindcraftUnleashed.core.api.InterventionAction
+import org.mindcraftce.mindcraftUnleashed.core.api.InterventionResult
 import org.mindcraftce.mindcraftUnleashed.core.decision.DecisionService
 import org.mindcraftce.mindcraftUnleashed.core.llm.BudgetedLlmClient
 import org.mindcraftce.mindcraftUnleashed.core.llm.model.ChatMessage
@@ -54,9 +55,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
     // aborts the turn and drops any in-flight reply
     fun reset() {
         epoch.incrementAndGet()
-        stopEpoch.incrementAndGet()
-        stopRequested = true
-        pendingSystemNotes.clear()
+        stop()
     }
 
     // ends the turn as "stopped" without waking the brain
@@ -64,6 +63,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         stopEpoch.incrementAndGet()
         stopRequested = true
         pendingSystemNotes.clear()
+        agent.events.resolveIntervention(InterventionResult(InterventionAction.ABORT))
     }
 
     fun enqueueNote(sender: String, content: String) {
@@ -265,7 +265,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
                                 directiveChanged = true
                                 break
                             }
-                            val result = when (val outcome = executeToolCallWithIntervention(call.name, call.args, null, tracker, pendingCircuitNudges)) {
+                            val result = when (val outcome = executeToolCallWithIntervention(call.name, call.args, null, tracker, pendingCircuitNudges, turnStopEpoch)) {
                                 is ToolOutcome.Ran -> outcome.result
                                 ToolOutcome.Aborted -> return
                                 is ToolOutcome.Injected -> {
@@ -301,7 +301,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
                         }
                         val args = parseToolArgs(toolCall.function.arguments)
                         val result = when (val outcome = executeToolCallWithIntervention(
-                            toolCall.function.name, args, toolCall.id, tracker, pendingCircuitNudges
+                            toolCall.function.name, args, toolCall.id, tracker, pendingCircuitNudges, turnStopEpoch
                         )) {
                             is ToolOutcome.Ran -> outcome.result
                             ToolOutcome.Aborted, is ToolOutcome.Injected -> {
@@ -545,13 +545,16 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         args: Map<String, Any?>,
         toolCallId: String? = null,
         tracker: TurnTracker? = null,
-        pendingNudges: MutableList<String>? = null
+        pendingNudges: MutableList<String>? = null,
+        startEpoch: Int = stopEpoch.get()
     ): ToolOutcome {
+        fun stopped() = stopRequested || stopEpoch.get() != startEpoch
+        if (stopped()) return ToolOutcome.Aborted
         var actualArgs = args
 
         if (agent.events.isPaused.get()) {
             val argsJson = argsToJson(args)
-            val intervention = agent.events.awaitIntervention(name, argsJson)
+            val intervention = agent.events.awaitIntervention(name, argsJson, ::stopped)
 
             when (intervention.action) {
                 InterventionAction.ABORT -> {
@@ -572,6 +575,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
             }
         }
 
+        if (stopped()) return ToolOutcome.Aborted
         agent.events.emit("tool_call", mapOf(
             "tool_name" to name,
             "arguments" to argsToJson(actualArgs),
@@ -583,6 +587,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         val invBefore = if (isAction) agent.inventoryText() else null
         val directiveBefore = turnDirective
 
+        if (stopped()) return ToolOutcome.Aborted
         val exec = executeToolCall(name, actualArgs, resolvedTool, isAction)
         val rawResult = exec.result
         val explicitGoalProgressed = exec.explicitGoalProgressed

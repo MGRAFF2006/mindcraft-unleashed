@@ -8,9 +8,9 @@ export function apiFetch(path, options = {}) {
   return fetch(path, { ...options, headers, cache: 'no-store' })
 }
 
-export async function request(path, data, signal = AbortSignal.timeout(12000)) {
+export async function request(path, data, signal = AbortSignal.timeout(12000), headers = {}) {
   const options = data === undefined ? {} : {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data)
+    method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(data)
   }
   const response = await apiFetch('/api/' + path, { ...options, signal })
   const json = await response.json().catch(() => null)
@@ -52,6 +52,7 @@ export function usePoll(path, interval = 3000) {
 export function useStream(refreshStatus) {
   const [online, setOnline] = useState(false)
   const [events, setEvents] = useState([])
+  const [visionSeq, setVisionSeq] = useState(0)
   const [historyError, setHistoryError] = useState(false)
   useEffect(() => {
     let source, retry, snapshot
@@ -67,8 +68,11 @@ export function useStream(refreshStatus) {
           if (seen.has(event.id)) continue
           seen.add(event.id)
           if (seen.size > 2000) seen.delete(seen.values().next().value)
+          if (event.type === "vision_frame") setVisionSeq(event.id)
+          if (["brain_token", "status_update", "vision_frame", "paused", "resumed"].includes(event.type)) continue
           fresh.push({ data: {}, ...event })
         }
+        if (!replace && !fresh.length) return
         setEvents(old => {
           const next = replace ? [] : old.slice()
           for (const event of fresh) {
@@ -124,5 +128,5 @@ export function useStream(refreshStatus) {
       snapshot?.abort()
     }
   }, [refreshStatus])
-  return { events, online, historyError }
+  return { events, online, historyError, visionSeq }
 }

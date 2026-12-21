@@ -128,7 +128,7 @@ function Tasks({ status }) {
   </details>
 }
 
-export function Inspector({ view, close, status, config, refresh, events, training, setShare, openPack }) {
+export function Inspector({ view, close, status, config, refresh, events, visionSeq, training, setShare, openPack }) {
   const [pack] = usePoll(view === 'Session' ? 'packdev' : null, 30000)
   const calls = events.filter(e => e.type === 'llm_response')
   const tokens = calls.reduce((sum,e) => sum + Number(e.data.prompt_tokens || 0) + Number(e.data.completion_tokens || 0), 0)
@@ -140,7 +140,7 @@ export function Inspector({ view, close, status, config, refresh, events, traini
         <Tasks status={status || {}}/>
         <Inventory/>
       </>}
-      {view === 'World' && <World status={status || {}} visionSeq={events.findLast(e => e.type === 'vision_frame')?.id}/>}
+      {view === 'World' && <World status={status || {}} visionSeq={visionSeq}/>}
       {view === 'Behavior' && <Behavior config={config} refresh={refresh}/>}
       {view === 'Session' && <>
         <strong>Recent model usage</strong>

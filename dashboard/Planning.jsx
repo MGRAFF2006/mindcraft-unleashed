@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } fro
 import {
   ArrowUp, ArrowUpRight, FileText, LoaderCircle, Pencil, Plus, Route, Trash2,
 } from "lucide-react";
-import { request } from "./api.js";
+import { apiFetch, request } from "./api.js";
 import "./planning.css";
 
 // One key per plan so two open dashboards never overwrite each other's thread list.
@@ -99,8 +99,24 @@ export function usePlans(scope) {
     select(null);
     setPending(null);
     setFailure(null);
-    return () => inFlight.current?.abort();
+    window.addEventListener("pagehide", cancel);
+    return () => {
+      window.removeEventListener("pagehide", cancel);
+      cancel();
+    };
   }, [store]);
+
+  function cancel() {
+    const current = inFlight.current;
+    if (!current) return;
+    inFlight.current = null;
+    current.controller.abort();
+    setPending(null);
+    // Keepalive lets the request survive navigation. The ID only matches this turn.
+    apiFetch("/api/plan/cancel", {
+      method: "POST", headers: current.headers, keepalive: true
+    }).catch(() => {});
+  }
 
   function create() {
     const id = crypto.getRandomValues(new Uint32Array(4)).join("-");
@@ -114,13 +130,14 @@ export function usePlans(scope) {
     const context = contextFor(active);
     const question = context.at(-1);
     const controller = new AbortController();
-    inFlight.current = controller;
+    const headers = { "X-Plan-Request": crypto.getRandomValues(new Uint32Array(4)).join("-") };
+    inFlight.current = { controller, headers };
     setPending({ id, question });
     setFailure(null);
     try {
       // The server allows up to two minutes for a model response.
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(130_000)]);
-      const result = await request("plan", { messages: context }, signal);
+      const result = await request("plan", { messages: context }, signal, headers);
       if (typeof result.reply !== "string" || !result.reply.trim()) throw new Error("The planner returned an empty reply.");
       if (controller.signal.aborted) return;
 
@@ -138,12 +155,15 @@ export function usePlans(scope) {
     } catch (error) {
       if (!controller.signal.aborted) setFailure({ id, message: error.message });
     } finally {
-      if (!controller.signal.aborted) setPending(null);
+      if (!controller.signal.aborted) {
+        inFlight.current = null;
+        setPending(null);
+      }
     }
   }
 
   return {
-    ready: !!scope, threads, active, temporary, select, create, ask, pending,
+    ready: !!scope, threads, active, temporary, select, create, ask, cancel, pending,
     error: failure?.id === active?.id ? failure?.message : null,
     update(fields) { store.save({ ...active, ...fields }); },
     remove() { store.remove(active.id); select(null); },
@@ -301,9 +321,10 @@ export function PlanView({ plans, onHandoff }) {
           <div className="plan-actions">
             <span>{plans.temporary ? "Unsaved changes" : pending && !waiting ? "Planner busy" :
               shortened ? "Using recent turns only" : "Saved in this browser"}</span>
+            {waiting ? <button onClick={plans.cancel}>Cancel request</button> :
             <button className="plan-submit" disabled={!!pending || !active.draft.trim()} onClick={plans.ask}>
               {error ? "Retry" : "Ask planner"} <ArrowUp size={15} />
-            </button>
+            </button>}
           </div>
         </div>
       </div>

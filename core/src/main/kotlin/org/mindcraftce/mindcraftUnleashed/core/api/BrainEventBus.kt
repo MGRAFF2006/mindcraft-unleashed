@@ -35,10 +35,10 @@ open class AgentEvents(private val replayLimit: Int = 500, private val transient
     private val recentEvents = ArrayDeque<BrainEvent>(replayLimit)
     val isPaused = AtomicBoolean(false)
 
-    data class Intervention(val id: String, val tool: String, val args: String)
+    internal data class Intervention(val id: String, val tool: String, val args: String)
     private data class Pending(val info: Intervention, val continuation: CancellableContinuation<InterventionResult>)
     private val pending = AtomicReference<Pending?>()
-    val pendingIntervention: Intervention? get() = pending.get()?.info
+    internal val pendingIntervention: Intervention? get() = pending.get()?.info
 
     fun emit(type: String, data: Map<String, String> = emptyMap()) = emit(type, data, replay = true)
 
@@ -68,12 +68,29 @@ open class AgentEvents(private val replayLimit: Int = 500, private val transient
     fun getRecentEvents(since: Long = 0): List<BrainEvent> =
         synchronized(recentEvents) { recentEvents.filter { it.id > since } }
 
-    suspend fun awaitIntervention(toolName: String, args: String): InterventionResult {
+    suspend fun awaitIntervention(toolName: String, args: String): InterventionResult =
+        awaitIntervention(toolName, args, null)
+
+    internal suspend fun awaitIntervention(
+        toolName: String, args: String, stopped: (() -> Boolean)?
+    ): InterventionResult {
         return suspendCancellableCoroutine { cont ->
             val info = Intervention(java.util.UUID.randomUUID().toString(), toolName, args)
             val request = Pending(info, cont)
-            check(pending.compareAndSet(null, request)) { "Only one tool intervention may be pending" }
+            // Register under the same lock as unpause, then check whether Stop
+            // won the race between the tool loop's initial check and registration.
+            synchronized(pending) {
+                if (stopped != null && !isPaused.get()) {
+                    cont.resume(InterventionResult(InterventionAction.RESUME))
+                    return@suspendCancellableCoroutine
+                }
+                check(pending.compareAndSet(null, request)) { "Only one tool intervention may be pending" }
+            }
             cont.invokeOnCancellation { pending.compareAndSet(request, null) }
+            if (stopped?.invoke() == true) {
+                resolveIntervention(InterventionResult(InterventionAction.ABORT), info.id)
+                return@suspendCancellableCoroutine
+            }
             if (cont.isActive) emit("paused", mapOf(
                 "intervention_id" to info.id, "pending_tool" to toolName, "pending_args" to args
             ))
@@ -83,7 +100,19 @@ open class AgentEvents(private val replayLimit: Int = 500, private val transient
     fun resolveIntervention(result: InterventionResult): Boolean = resolveIntervention(result, null)
 
     // An old browser tab must never approve a subsequent tool call.
-    fun resolveIntervention(result: InterventionResult, expectedId: String?): Boolean {
+    internal fun unpause(expectedId: String?): Boolean {
+        val request = synchronized(pending) {
+            val current = pending.get()
+            // Older clients omit the ID. The deck sends an empty ID if there was no prompt.
+            if (expectedId != null && current?.info?.id.orEmpty() != expectedId) return false
+            isPaused.set(false)
+            current
+        }
+        if (request != null) resolveIntervention(InterventionResult(InterventionAction.RESUME), request.info.id)
+        return true
+    }
+
+    internal fun resolveIntervention(result: InterventionResult, expectedId: String?): Boolean {
         val request = pending.get() ?: return false
         if (expectedId != null && request.info.id != expectedId) return false
         if (!pending.compareAndSet(request, null)) return false

@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, Check, ChevronRight, CircleAlert, LoaderCircle, Pickaxe, SquareTerminal, UserRound } from 'lucide-react'
+import { ArrowDown, ArrowUp, Check, ChevronRight, LoaderCircle, Pickaxe, SquareTerminal, UserRound } from 'lucide-react'
 import { request } from './api.js'
 
-const time = timestamp => new Date(timestamp).toLocaleTimeString([], { hour:'2-digit', minute:'2-digit' })
+const clock = new Intl.DateTimeFormat([], { hour:'2-digit', minute:'2-digit' })
 
 // Turn a bounded replay into a conversation. Never resurrect intervention controls
 // from this log. Only the server's current pending request can create one.
@@ -11,7 +11,7 @@ function activity(events, detailed) {
   const pending = new Map()
   let stream
   for (const { id, type, timestamp, data } of events) {
-    const row = { id, type, at:time(timestamp) }
+    const row = { id, type, timestamp }
     const add = (name, text, kind) => text && rows.push({ ...row, name, text, kind })
     switch (type) {
       case 'llm_token':
@@ -28,6 +28,9 @@ function activity(events, detailed) {
       case 'chat_sent': add('Game chat', data.message); break
       case 'voice_transcript': add(data.speaker, data.text, 'user'); break
       case 'voice_speak': add('Voice', data.text); break
+      case 'budget_warning': add('Model budget', 'Approaching ' + data.limit); break
+      case 'budget_paused': add('Model budget', 'Paused at the ' + data.limit + ' limit.', 'error'); break
+      case 'budget_resumed': add('Model budget', 'Requests resumed.'); break
       case 'brain_error': case 'error':
         stream = null
         add('Error', data.message || 'Unknown error', 'error')
@@ -50,7 +53,9 @@ function activity(events, detailed) {
           rows.push(tool)
           pending.set(key, tool)
         } else if (call) {
-          call.result = data.result || 'Completed'
+          call.status = data.status
+          call.code = data.code
+          call.result = data.result || data.status || 'Completed'
           pending.delete(key)
         } else add(data.tool_name, data.result, 'detail')
         break
@@ -62,16 +67,16 @@ function activity(events, detailed) {
 }
 
 function Tool({ row }) {
-  const failed = /^(error|failed|cancelled)/i.test(row.result)
+  const failed = row.status ? row.status !== 'ok' : /^(error|failed|cancelled)/i.test(row.result)
   return <details className="tool">
     <summary>
       <SquareTerminal size={16} />
       <strong>{row.name}</strong>
       <span>{row.result || row.args}</span>
-      {failed ? <CircleAlert className="negative" size={14}/> : row.result ? <Check className="positive" size={15}/> : null}
+      {failed ? <small className="negative">{row.status || 'failed'}</small> : row.result ? <Check className="positive" size={15}/> : null}
       <ChevronRight className="chevron" size={14}/>
     </summary>
-    <pre>{row.brain ? 'Brain' : 'Task'} · {row.at}{'\n'}{row.args}{'\n'}{row.result}</pre>
+    <pre>{row.brain ? 'Brain' : 'Task'} · {clock.format(row.timestamp)}{'\n'}{row.args}{'\n'}{row.code && row.code + ' · '}{row.result}</pre>
   </details>
 }
 
@@ -88,10 +93,10 @@ function Row({ row, player, recording }) {
   const user = row.kind === 'user'
   return <div className={'entry ' + (row.kind || '')}>
     {row.kind === 'tool' ? <Tool row={row}/> : row.kind === 'detail' ?
-      <details><summary>{row.name} · {row.at}</summary><pre>{row.text}</pre></details> : <>
+      <details><summary>{row.name} · {clock.format(row.timestamp)}</summary><pre>{row.text}</pre></details> : <>
       <div className="byline">
         {user ? <UserRound size={15}/> : <Pickaxe size={15}/>}
-        <strong>{row.name || player}</strong><time>{row.at}</time>
+        <strong>{row.name || player}</strong><time>{clock.format(row.timestamp)}</time>
       </div>
       <div className="message">{row.text}</div>
     </>}
@@ -127,19 +132,7 @@ export function Activity({ events, player, busy, detailed, recording }) {
   </div>
 }
 
-export function Composer({ draft, setDraft, submit, model, disabled }) {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  async function send() {
-    if (busy || disabled || !draft.trim()) return
-    setBusy(true)
-    setError('')
-    try {
-      await submit(draft.trim())
-      setDraft('')
-    } catch (e) { setError(e.message) }
-    finally { setBusy(false) }
-  }
+export function Composer({ draft, setDraft, send, busy, error, model, disabled }) {
   return <div className="composer-wrap column">
     {error && <p role="alert">{error}</p>}
     <div className="composer">
@@ -147,7 +140,7 @@ export function Composer({ draft, setDraft, submit, model, disabled }) {
         onChange={e => setDraft(e.target.value)} onKeyDown={e => {
           if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault()
-            send()
+            if (!busy && !disabled && draft.trim()) send()
           }
         }}/>
       <div className="composer-actions">

@@ -55,10 +55,57 @@ class PlanningServiceTest {
         assertEquals(200, service.plan(config, other.toByteArray()).status)
         assertEquals("system", seen.last().first().role)
         assertEquals(listOf("Farm", "Wheat?", "Yes"), seen.last().drop(1).map { it.content })
-        assertTrue(budget.paused)
-        assertTrue(budgetEvents.isEmpty())
         assertEquals(429, service.plan(config, request).status)
         assertEquals(2, seen.size)
+        assertEquals("tokensPerHour", budget.toJson().str("paused_by"))
+        assertTrue(budgetEvents.isEmpty())
+        assertTrue(budget.paused)
+        assertTrue(budgetEvents.single() is BudgetGuard.Change.Paused)
+    }
+
+    @Test
+    fun plannerDoesNotConsumeMainBudgetWarning() = runBlocking {
+        respond = { answer.copy(usage = Usage(70, 10)) }
+        assertEquals(200, service.plan(config, request).status)
+        assertFalse(budget.quietMeter.paused)
+        assertTrue(budgetEvents.isEmpty())
+        assertFalse(budget.paused)
+        assertTrue(budgetEvents.single() is BudgetGuard.Change.Warning)
+    }
+
+    @Test
+    fun onlyMatchingRequestCanCancelAndReleaseThePlanner() = runBlocking {
+        val waiting = CompletableDeferred<Unit>()
+        respond = { waiting.await(); answer }
+        val first = async(start = CoroutineStart.UNDISPATCHED) { service.plan(config, request, "first") }
+        assertFalse(service.cancel("other"))
+        assertEquals(429, service.plan(config, request, "second").status)
+        assertTrue(service.cancel("first"))
+        assertEquals(409, first.await().status)
+        assertFalse(service.cancel("first"))
+        respond = { answer }
+        assertEquals(200, service.plan(config, request, "second").status)
+    }
+
+    @Test
+    fun hidesPrivateThinkingEvenWhenTheClosingTagIsMissing() = runBlocking {
+        respond = { answer.copy(content = "<think>private</think>Plan<think>more private") }
+        assertEquals("Plan", service.plan(config, request).body.str("reply"))
+        respond = { answer.copy(content = "<think>private") }
+        val result = service.plan(config, request)
+        assertEquals(502, result.status)
+        assertFalse(result.body.toString().contains("private"))
+    }
+
+    @Test
+    fun truncatedPlansCannotBeHandedOffAsComplete() = runBlocking {
+        for (reason in listOf("length", "max_tokens")) {
+            respond = { answer.copy(finishReason = reason) }
+            val result = service.plan(config, request)
+            assertEquals(502, result.status)
+            assertTrue(result.body.str("error").orEmpty().contains("token limit"))
+            assertNull(result.body["reply"])
+        }
     }
 
     @Test

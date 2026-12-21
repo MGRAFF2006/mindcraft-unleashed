@@ -49,16 +49,17 @@ class BudgetGuard(
 
     override val paused: Boolean @Synchronized get() = evaluate() != null
 
-    // Dashboard planning shares these limits, but onChange can broadcast game chat.
+    // Planning shares the limits. Leave all notifications, including game chat,
+    // for the next main evaluation, even if a plan crossed a threshold.
     internal val quietMeter: SpendMeter = object : SpendMeter {
-        override val paused: Boolean get() = synchronized(this@BudgetGuard) { evaluate {} != null }
-        override fun record(costUsd: Double?, tokens: Int) = recordUsage(costUsd, tokens) {}
+        override val paused: Boolean get() = synchronized(this@BudgetGuard) { evaluate(quiet = true) != null }
+        override fun record(costUsd: Double?, tokens: Int) = recordUsage(costUsd, tokens, quiet = true)
     }
 
-    override fun record(costUsd: Double?, tokens: Int) = recordUsage(costUsd, tokens, onChange)
+    override fun record(costUsd: Double?, tokens: Int) = recordUsage(costUsd, tokens, quiet = false)
 
     @Synchronized
-    private fun recordUsage(costUsd: Double?, tokens: Int, notify: (Change) -> Unit) {
+    private fun recordUsage(costUsd: Double?, tokens: Int, quiet: Boolean) {
         rollOver()
         if (costUsd != null && costUsd > 0) {
             sessionUsd += costUsd
@@ -69,7 +70,7 @@ class BudgetGuard(
             hourTokens.addLast(clock() to tokens)
             hourSum += tokens
         }
-        evaluate(notify)
+        if (!quiet) evaluate()
     }
 
     @Synchronized
@@ -103,10 +104,10 @@ class BudgetGuard(
 
     @Synchronized
     fun toJson(): JsonObject = buildJsonObject {
-        rollOver()
+        val over = evaluate(quiet = true)
         val l = limits()
-        put("paused", pausedBy != null)
-        put("paused_by", pausedBy)
+        put("paused", over != null)
+        put("paused_by", over)
         putJsonObject("limits") {
             put("usdPerDay", l?.usdPerDay)
             put("usdPerSession", l?.usdPerSession)
@@ -120,20 +121,21 @@ class BudgetGuard(
         }
     }
 
-    private fun evaluate(notify: (Change) -> Unit = onChange): String? {
+    private fun evaluate(quiet: Boolean = false): String? {
         rollOver()
         val usage = usage()
         val over = usage.firstOrNull { (_, used, max) -> used >= max }
+        if (quiet) return over?.first
         for ((name, used, max) in usage) {
             if (used < WARN_AT * max) warned.remove(name)
-            else if (used < max && warned.add(name)) notify(Change.Warning(name, used, max))
+            else if (used < max && warned.add(name)) onChange(Change.Warning(name, used, max))
         }
         val previous = pausedBy
         pausedBy = over?.first
         if (over != null && previous != over.first) {
             warned += over.first
-            notify(Change.Paused(over.first, over.second, over.third))
-        } else if (over == null && previous != null) notify(Change.Resumed)
+            onChange(Change.Paused(over.first, over.second, over.third))
+        } else if (over == null && previous != null) onChange(Change.Resumed)
         return pausedBy
     }
 

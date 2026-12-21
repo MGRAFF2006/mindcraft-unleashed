@@ -42,10 +42,13 @@ function App() {
   const [detail, setDetail] = useState(false)
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
+  const [stopping, setStopping] = useState(false)
+  const [sending, setSending] = useState(false)
+  const [sendError, setSendError] = useState('')
   const [status, refresh, statusError] = usePoll('status')
   const [config, loadConfig] = usePoll('config', 30000)
   const [training, loadTraining] = usePoll('training', 30000)
-  const { events, online, historyError } = useStream(refresh)
+  const { events, online, historyError, visionSeq } = useStream(refresh)
   const plans = usePlans(status?.name)
   const player = status?.name || 'the player'
   const disabled = !status?.connected || !!statusError || !online
@@ -69,21 +72,33 @@ function App() {
   }, [compact, nav])
 
   async function control(path) {
-    setPending(true)
+    const markBusy = path === 'stop' ? setStopping : setPending
+    markBusy(true)
     setError('')
     try {
       await request(path, {})
       await refresh()
     } catch (e) { setError(e.message) }
-    finally { setPending(false) }
+    finally { markBusy(false) }
   }
 
   async function submit(objective) {
     if (disabled) throw new Error('Wait for the player to connect before sending a task.')
     if (waiting) throw new Error('Review the pending action in Main first.')
-    await request('brain/directive', { objective })
-    refresh()
-    main()
+    if (sending) throw new Error('Another task is being sent. Check Main before continuing.')
+    setSending(true)
+    try {
+      await request('brain/directive', { objective })
+      refresh()
+    } finally { setSending(false) }
+  }
+
+  async function sendDraft() {
+    setSendError('')
+    try {
+      await submit(draft.trim())
+      setDraft('')
+    } catch (e) { setSendError(e.message) }
   }
 
   return <div className="deck">
@@ -108,11 +123,11 @@ function App() {
           {!online || statusError ? 'Reconnecting' : !status?.connected ? 'Out of world' : pause ? 'Paused' : 'Live'}
         </span>
         <div className="controls">
-          <button disabled={pending || disabled} onClick={() => control(pause ? 'brain/unpause' : 'brain/pause')}
+          <button disabled={pending || disabled} onClick={() => control(pause ? 'brain/unpause?id=' + encodeURIComponent(waiting?.id || '') : 'brain/pause')}
             title={pause ? 'Continue all actions, including the pending action' : 'Pause before the next tool call'}>
             {pause ? <Play size={14}/> : <Pause size={14}/>}{pause ? 'Resume' : 'Pause'}
           </button>
-          <button className="stop" disabled={pending || disabled} onClick={() => control('stop')}><Square size={13}/>Stop</button>
+          <button className="stop" disabled={stopping} onClick={() => control('stop')}><Square size={13}/>Stop</button>
           <button className="icon" title="Toggle player panel" aria-label="Toggle player panel" onClick={() => setView(view ? null : 'Player')}><PanelRight size={17}/></button>
         </div>
       </header>
@@ -120,7 +135,7 @@ function App() {
         <div className="banner" role="alert">{error || statusError || (historyError ? 'Activity history unavailable' : 'Player is out of world. You can still plan.')}</div>}
       {plans.active ? <>
         {waiting && <button className="banner" onClick={main}>Review {waiting.tool} in Main</button>}
-        <PlanView key={plans.active.id} plans={plans} onHandoff={submit}/>
+        <PlanView key={plans.active.id} plans={plans} onHandoff={async text => { await submit(text); main() }}/>
       </> : <>
         <div className="feed-head column">
           <strong>Activity</strong>
@@ -128,11 +143,11 @@ function App() {
         </div>
         <Activity events={events} player={player} busy={status?.is_processing && !waiting && !disabled} detailed={detail} recording={training?.recording}/>
         {waiting ? <Intervention key={waiting.id} current={waiting} refresh={refresh} disabled={disabled}/> :
-          <Composer draft={draft} setDraft={setDraft} submit={submit} model={status?.taskModel || config?.llm?.model} disabled={disabled}/>}
+          <Composer draft={draft} setDraft={setDraft} send={sendDraft} busy={sending} error={sendError} model={status?.taskModel || config?.llm?.model} disabled={disabled}/>}
       </>}
     </main>
     {view && <Inspector view={view} close={() => setView(null)} status={status} config={config} refresh={loadConfig}
-      events={events} training={training} setShare={setShare} openPack={() => setPack(true)}/>}
+      events={events} visionSeq={visionSeq} training={training} setShare={setShare} openPack={() => setPack(true)}/>}
     <SettingsModal open={settings} onClose={() => setSettings(false)} onSaved={loadConfig}/>
     {share && <ShareModal mode={share} onClose={() => setShare(null)} onChanged={loadTraining}/>}
     {pack && <PackDevModal onClose={() => setPack(false)} onChanged={() => {}}/>}
