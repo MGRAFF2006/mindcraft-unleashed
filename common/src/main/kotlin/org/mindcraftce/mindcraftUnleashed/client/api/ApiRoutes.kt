@@ -109,6 +109,14 @@ object ApiRoutes {
                 put("version", BuildInfo.version)
                 put("commit", BuildInfo.commit)
                 put("connected", player != null)
+                put("paused", BrainEventBus.isPaused.get())
+                BrainEventBus.pendingIntervention?.let { request ->
+                    putJsonObject("intervention") {
+                        put("id", request.id)
+                        put("tool", request.tool)
+                        put("args", request.args)
+                    }
+                }
                 put("health", player?.health ?: 0f)
                 put("max_health", player?.maxHealth ?: 20f)
                 put("food", player?.foodData?.foodLevel ?: 0)
@@ -225,6 +233,7 @@ object ApiRoutes {
 
         route("/api/stop", authKey) { ex ->
             agent.stopTask()
+            BrainEventBus.resolveIntervention(InterventionResult(InterventionAction.ABORT))
             agent.selfPrompter.stop()
             sendJson(ex, 200, """{"status":"stopped"}""")
         }
@@ -423,7 +432,7 @@ object ApiRoutes {
         }
         fun intervention(path: String, done: String, result: (HttpExchange) -> InterventionResult) =
             route(path, authKey, "POST") { ex ->
-                val ok = BrainEventBus.resolveIntervention(result(ex))
+                val ok = BrainEventBus.resolveIntervention(result(ex), ex.query("id"))
                 sendJson(ex, if (ok) 200 else 409, if (ok) """{"status":"$done"}""" else """{"error":"No pending intervention"}""")
             }
         intervention("/api/brain/resume", "resumed") { InterventionResult(InterventionAction.RESUME) }

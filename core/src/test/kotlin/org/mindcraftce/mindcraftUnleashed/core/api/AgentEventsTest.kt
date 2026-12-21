@@ -49,6 +49,24 @@ class AgentEventsTest {
     }
 
     @Test
+    fun staleInterventionCannotResolveNextCall() = runBlocking {
+        withTimeout(5_000) {
+            val events = AgentEvents()
+            val old = async(start = CoroutineStart.UNDISPATCHED) { events.awaitIntervention("mine", "{}") }
+            val id = events.pendingIntervention!!.id
+            old.cancelAndJoin()
+            val next = async(start = CoroutineStart.UNDISPATCHED) { events.awaitIntervention("craft", "{}") }
+            val result = InterventionResult(InterventionAction.SKIP)
+            assertFalse(events.resolveIntervention(result, id))
+            val current = events.pendingIntervention!!
+            assertEquals("craft", current.tool)
+            assertTrue(events.resolveIntervention(result, current.id))
+            assertEquals(result, next.await())
+            assertFalse(events.hasPendingIntervention())
+        }
+    }
+
+    @Test
     fun transientEventsSkipReplayBuffer() = runBlocking {
         withTimeout(5_000) {
             val events = AgentEvents(transientTypes = setOf("llm_token"))
