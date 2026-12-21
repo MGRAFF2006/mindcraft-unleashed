@@ -1,3 +1,8 @@
+> [!NOTE]
+> **Control Deck fork** · [Planning threads, screenshots and installation](docs/control-deck/README.md)
+>
+> The upstream downloads below contain the original dashboard. Build this fork for the redesigned Control Deck.
+
 <div align="center">
 
 <a href="https://mindcraft-ce.com/blog/mindcraft-unleashed">
@@ -38,7 +43,7 @@ Traditional Minecraft AI bots (including classic [Mindcraft CE](https://github.c
 > **Want to try it right now with zero setup?** Join **`mc.mindcraft-ce.com`** and link your Mindcraft CE account to get your own survival world with an Unleashed bot running on your Andy account — nothing to install and nothing to pay. [How the server works &rarr;](https://mindcraft-ce.com/minecraft)
 
 <div align="center">
-  <img src="https://docs.mindcraft-ce.com/img/screenshots/unleashed-dashboard.jpg" alt="Mindcraft Unleashed live web dashboard showing mission log, 3D world view, first-person POV, inventory, and agent controls" width="100%" />
+  <img src="docs/control-deck/main.png" alt="Control Deck showing Main activity, planning threads, player status and inventory with sample data" width="100%" />
 </div>
 
 ---
@@ -188,7 +193,7 @@ Full guides live at [**docs.mindcraft-ce.com/unleashed**](https://docs.mindcraft
 
 ## Building from Source
 
-Requires **JDK 25**. The project uses a multiloader layout where `core/` and `common/` hold the shared Kotlin codebase (compiled against unobfuscated Minecraft 26.x via Architectury Loom), and `fabric/` and `neoforge/` provide thin loader entrypoints. Version targets are pinned in `gradle/versions/<mc>.properties` (default: `26.3`).
+Requires **JDK 25**. For mod JARs, also install **Node.js 22** and run `npm ci` in the repository root. The dashboard bundles automatically during resource processing. The project uses a multiloader layout where `core/` and `common/` hold the shared Kotlin codebase (compiled against unobfuscated Minecraft 26.x via Architectury Loom), and `fabric/` and `neoforge/` provide thin loader entrypoints. Version targets are pinned in `gradle/versions/<mc>.properties` (default: `26.3`).
 
 ```bash
 ./gradlew :common:compileKotlin          # fast type-check of shared code
