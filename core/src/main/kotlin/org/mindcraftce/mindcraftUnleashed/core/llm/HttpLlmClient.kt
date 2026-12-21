@@ -120,6 +120,8 @@ abstract class HttpLlmClient(
                     continue
                 }
                 if (!RetryPolicy.shouldRetry(status, attempt, maxRetries, retryableStatuses)) {
+                    // A provider can echo a private planning transcript or credentials on failure.
+                    if (call.caller.role == "planner") return LlmResponse.error("HTTP $status")
                     logger.error("$providerName request to $url failed: $status - ${errorText?.take(500)}")
                     return LlmResponse.error("$status - $errorText")
                 }
@@ -128,6 +130,7 @@ abstract class HttpLlmClient(
                 throw e
             } catch (e: Exception) {
                 if (attempt == maxRetries) {
+                    if (call.caller.role == "planner") return LlmResponse.error("Planning request failed")
                     logger.error("$providerName request failed after ${attempt + 1} attempts", e)
                     return LlmResponse.error(e.message)
                 }

@@ -24,6 +24,7 @@ import org.mindcraftce.mindcraftUnleashed.client.knowledge.research.ResearchQues
 import org.mindcraftce.mindcraftUnleashed.client.knowledge.research.ResearchState
 import org.mindcraftce.mindcraftUnleashed.client.knowledge.research.ResearchStatus
 import org.mindcraftce.mindcraftUnleashed.client.llm.EndpointProbe
+import org.mindcraftce.mindcraftUnleashed.client.llm.LlmProvider
 import org.mindcraftce.mindcraftUnleashed.client.platform.BuildInfo
 import org.mindcraftce.mindcraftUnleashed.client.platform.Platform
 import org.mindcraftce.mindcraftUnleashed.client.scripting.LayerChange
@@ -41,6 +42,7 @@ import org.mindcraftce.mindcraftUnleashed.core.api.BrainEvent
 import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
 import org.mindcraftce.mindcraftUnleashed.core.api.InterventionAction
 import org.mindcraftce.mindcraftUnleashed.core.api.InterventionResult
+import org.mindcraftce.mindcraftUnleashed.core.api.PlanningService
 import org.mindcraftce.mindcraftUnleashed.core.arr
 import org.mindcraftce.mindcraftUnleashed.core.bool
 import org.mindcraftce.mindcraftUnleashed.core.config.AgentMode
@@ -183,6 +185,17 @@ object ApiRoutes {
             })
         }
 
+        val planner = PlanningService(agent.budget) { LlmProvider.create(it) }
+        route("/api/plan", authKey, "POST") { ex ->
+            val type = ex.requestHeaders.getFirst("Content-Type")?.substringBefore(';')?.trim()
+            if (!type.equals("application/json", ignoreCase = true)) {
+                return@route sendError(ex, 415, "Planning requires a JSON request.")
+            }
+            val body = ex.requestBody.readNBytes(PlanningService.MAX_BYTES + 1)
+            val result = runBlocking { planner.plan(agent.llmConfig, body) }
+            sendJson(ex, result.status, result.body)
+        }
+
         route("/api/chat", authKey, "POST") { ex ->
             val body = ex.jsonBody()
             agent.onChatMessage(body.str("sender") ?: "api", body.required("message"))
@@ -207,6 +220,7 @@ object ApiRoutes {
                 allowedTools = tools,
                 modelId = body.str("model")?.trim()?.ifBlank { null }
             ))
+            BrainEventBus.emit("dashboard_directive", mapOf("objective" to body.required("objective")))
             sendJson(ex, 200, """{"status":"directive submitted"}""")
         }
 
@@ -840,7 +854,7 @@ object ApiRoutes {
         if (authKey.isBlank()) return true
         val headerToken = ex.requestHeaders.getFirst("Authorization")?.removePrefix("Bearer ")?.trim()
         // EventSource can't set headers so the dashboard sse uses ?token=
-        val queryToken = ex.requestURI.rawQuery?.split("&")?.find { it.startsWith("token=") }?.substringAfter("token=")
+        val queryToken = ex.query("token")
         if (tokenMatches(headerToken, authKey) || tokenMatches(queryToken, authKey)) return true
         sendError(ex, 401, "Unauthorized")
         return false

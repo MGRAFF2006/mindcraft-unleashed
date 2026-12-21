@@ -49,8 +49,16 @@ class BudgetGuard(
 
     override val paused: Boolean @Synchronized get() = evaluate() != null
 
+    // Dashboard planning shares these limits, but onChange can broadcast game chat.
+    internal val quietMeter: SpendMeter = object : SpendMeter {
+        override val paused: Boolean get() = synchronized(this@BudgetGuard) { evaluate {} != null }
+        override fun record(costUsd: Double?, tokens: Int) = recordUsage(costUsd, tokens) {}
+    }
+
+    override fun record(costUsd: Double?, tokens: Int) = recordUsage(costUsd, tokens, onChange)
+
     @Synchronized
-    override fun record(costUsd: Double?, tokens: Int) {
+    private fun recordUsage(costUsd: Double?, tokens: Int, notify: (Change) -> Unit) {
         rollOver()
         if (costUsd != null && costUsd > 0) {
             sessionUsd += costUsd
@@ -61,7 +69,7 @@ class BudgetGuard(
             hourTokens.addLast(clock() to tokens)
             hourSum += tokens
         }
-        evaluate()
+        evaluate(notify)
     }
 
     @Synchronized
@@ -112,20 +120,20 @@ class BudgetGuard(
         }
     }
 
-    private fun evaluate(): String? {
+    private fun evaluate(notify: (Change) -> Unit = onChange): String? {
         rollOver()
         val usage = usage()
         val over = usage.firstOrNull { (_, used, max) -> used >= max }
         for ((name, used, max) in usage) {
             if (used < WARN_AT * max) warned.remove(name)
-            else if (used < max && warned.add(name)) onChange(Change.Warning(name, used, max))
+            else if (used < max && warned.add(name)) notify(Change.Warning(name, used, max))
         }
         val previous = pausedBy
         pausedBy = over?.first
         if (over != null && previous != over.first) {
             warned += over.first
-            onChange(Change.Paused(over.first, over.second, over.third))
-        } else if (over == null && previous != null) onChange(Change.Resumed)
+            notify(Change.Paused(over.first, over.second, over.third))
+        } else if (over == null && previous != null) notify(Change.Resumed)
         return pausedBy
     }
 
