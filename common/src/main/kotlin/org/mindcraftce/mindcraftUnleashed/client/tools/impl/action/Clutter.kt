@@ -167,7 +167,7 @@ internal suspend fun clearClutter(agent: Agent, target: Int): String {
                 )
                 if (!player.inventory.getItem(stack.slot).isEmpty) break
                 sent += stack
-                agent.pickups.discarded(aim.origin, stack.id)
+                agent.pickups.discarded(aim.origin, stack.id, aim.helper)
             }
             player.tickCount
         }
