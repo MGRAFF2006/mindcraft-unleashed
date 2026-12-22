@@ -11,8 +11,10 @@ import net.minecraft.world.level.GameType
 import net.minecraft.world.level.Level
 import net.minecraft.world.level.levelgen.Heightmap
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.Combat
+import org.mindcraftce.mindcraftUnleashed.client.skills.FoodPolicy
 import org.mindcraftce.mindcraftUnleashed.client.skills.InventorySnapshot
 import org.mindcraftce.mindcraftUnleashed.client.skills.PathResult
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
@@ -67,6 +69,18 @@ object HuntEntityTool : TypedTool {
             undergroundStop(types, feet.y, surfaceY, progress)
         }
 
+    // A long melee chase after a swimming fish can repeatedly fight water safety.
+    internal fun fishingAlternative(
+        type: String, attack: Boolean, ranged: Boolean, health: Float, hasRod: Boolean
+    ): ToolResult? {
+        if (!attack || ranged || !hasRod || health > FoodPolicy.CRITICAL_HEALTH) return null
+        val id = Identifier.tryParse(type.lowercase()) ?: return null
+        if (id.namespace != Identifier.DEFAULT_NAMESPACE || id.path !in setOf("salmon", "cod")) return null
+        val reason = "Health is critical. Avoid chasing ${id.path} underwater. Reach dry ground and shelter if unsafe. " +
+            "Use fish(count=3) with your rod from a safe bank in daylight."
+        return ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
+    }
+
     override suspend fun perform(agent: Agent, args: Map<String, Any?>): ToolResult {
         val entityType = args.stringArg("entityType")?.takeIf { it.isNotBlank() }
             ?: return ToolResult.failed("No entity type provided", ToolCodes.BAD_ARGS)
@@ -77,6 +91,10 @@ object HuntEntityTool : TypedTool {
         val maxLegs = (args.intArg("maxLegs") ?: 5).coerceIn(0, 12)
 
         val player = agent.client.player ?: return ToolResult.failed("Not connected", ToolCodes.NOT_CONNECTED)
+        onMainThread {
+            if (!agent.activeSurvivalHelper()) null else fishingAlternative(entityType, attack, ranged,
+                player.health, agent.inventoryOps.findItem(Identifier.parse("fishing_rod")) != null)
+        }?.let { return it }
         val startPos = player.blockPosition()
         var killed = 0
         var leg = 0

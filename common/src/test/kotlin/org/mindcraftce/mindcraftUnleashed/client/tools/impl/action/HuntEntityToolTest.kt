@@ -11,6 +11,21 @@ import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
 
 class HuntEntityToolTest {
     @Test
+    fun chooseTheRodOnlyForCriticalMeleeHuntsOfFoodFish() {
+        for (type in listOf("salmon", "minecraft:cod", ":salmon", "Salmon")) {
+            val result = requireNotNull(HuntEntityTool.fishingAlternative(type, true, false, 5.29f, true))
+            assertEquals(ToolStatus.BLOCKED, result.status)
+            assertTrue("fish(count=3)" in result.text && "shelter" in result.text)
+        }
+        for (type in listOf("mod:salmon", "cow", "zombie", "squid", "tropical_fish"))
+            assertNull(HuntEntityTool.fishingAlternative(type, true, false, 5f, true))
+        assertNull(HuntEntityTool.fishingAlternative("cod", true, false, 20f, true))
+        assertNull(HuntEntityTool.fishingAlternative("cod", true, false, 5f, false))
+        assertNull(HuntEntityTool.fishingAlternative("cod", false, false, 5f, true))
+        assertNull(HuntEntityTool.fishingAlternative("cod", true, true, 5f, true))
+    }
+
+    @Test
     fun deepLivestockSearchExplainsHowToReachTheSurface() {
         val result = requireNotNull(HuntEntityTool.undergroundStop("minecraft:cow", -40, 65, null))
         assertEquals(ToolStatus.BLOCKED, result.status)
