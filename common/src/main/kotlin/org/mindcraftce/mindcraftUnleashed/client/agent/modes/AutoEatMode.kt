@@ -22,7 +22,7 @@ class AutoEatMode : Mode {
 
     override fun shouldTrigger(agent: Agent): Boolean {
         val player = agent.client.player ?: return false
-        if (player.isDeadOrDying || player.health <= 0f) return false
+        if (player.isDeadOrDying || player.health <= 0f || !agent.inventoryOps.canStartMeal()) return false
         val hostileClose = hasCloseHostile(agent)
         val hasGapple = agent.inventoryOps.hasGoldenApple()
         if (!FoodPolicy.shouldEat(player.foodData.foodLevel, player.health, player.maxHealth, hostileClose, hasGapple)) {

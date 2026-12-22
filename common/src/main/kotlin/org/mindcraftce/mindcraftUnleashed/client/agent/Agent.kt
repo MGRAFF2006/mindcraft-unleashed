@@ -177,7 +177,7 @@ class Agent(
     internal val pickups = PickupRoutes(client, navigation)
     val blockInteraction = BlockInteraction(client)
     val menuOps = MenuOps(client)
-    val inventoryOps = InventoryOps(client)
+    val inventoryOps = InventoryOps(client) { config.behavior.agentMode == AgentMode.HELPER }
     val building = Building(client, navigation, blockInteraction, inventoryOps)
     val combat = Combat(client, inventoryOps, navigation, building)
     val crafting = Crafting(client, navigation, blockInteraction, inventoryOps, worldReader, building)

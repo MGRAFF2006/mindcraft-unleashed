@@ -1,19 +1,27 @@
 package org.mindcraftce.mindcraftUnleashed.client.skills
 
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import net.minecraft.client.Minecraft
 import net.minecraft.core.component.DataComponents
 import net.minecraft.resources.Identifier
+import net.minecraft.world.InteractionHand
+import net.minecraft.world.level.GameType
 import net.minecraft.world.entity.EquipmentSlot
 import net.minecraft.world.inventory.ContainerInput
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.level.block.Block
 import org.mindcraftce.mindcraftUnleashed.client.awaitUntil
 import org.mindcraftce.mindcraftUnleashed.client.cleanup
+import org.mindcraftce.mindcraftUnleashed.client.compat.currentScreen
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 
-class InventoryOps(private val client: Minecraft) {
+class InventoryOps @JvmOverloads constructor(
+    private val client: Minecraft,
+    private val helper: () -> Boolean = { false }
+) {
 
     // Enchanting temporarily removes armor, including between opening and closing menus.
     internal val autoEquipLock = Mutex()
@@ -71,7 +79,74 @@ class InventoryOps(private val client: Minecraft) {
         return selectInHotbar(slot)
     }
 
+    private fun directMeals() = helper() && client.singleplayerServer?.isPublished == false &&
+        client.gameMode?.playerMode == GameType.SURVIVAL
+
+    // A held use key can open the furnace again as soon as the last bite finishes.
+    // Release on the client tick, before vanilla processes the next right click.
+    private val meal = MealHold { client.options.keyUse.isDown = it }
+    internal fun tickMeal() = meal.tick()
+    internal fun releaseMeal() = meal.release()
+
+    internal fun canStartMeal(): Boolean {
+        val p = client.player ?: return false
+        return !directMeals() || (!autoEquipLock.isLocked && !p.isUsingItem && !client.options.keyUse.isDown &&
+            p.containerMenu === p.inventoryMenu && p.inventoryMenu.carried.isEmpty && client.currentScreen() == null)
+    }
+
+    private suspend fun directBite(abortIf: () -> Boolean): Boolean {
+        val player = client.player ?: return false
+        val context = currentCoroutineContext()
+        fun current() = context.isActive && player === client.player && player.isAlive && directMeals() &&
+            !client.isPaused && client.currentScreen() == null && player.containerMenu === player.inventoryMenu &&
+            player.inventoryMenu.carried.isEmpty && !abortIf()
+        if (!autoEquipLock.tryLock()) return false
+        var previous = -1
+        var selected = -1
+        try {
+            val before = onMainThread {
+                if (!current() || player.isUsingItem || client.options.keyUse.isDown) return@onMainThread null
+                val slot = findFood() ?: return@onMainThread null
+                val id = player.inventory.getItem(slot).itemId
+                val count = countItem(id)
+                val hunger = player.foodData.foodLevel
+                previous = player.inventory.selectedSlot
+                if (!selectIfReady(id, ::current)) return@onMainThread null
+                selected = player.inventory.selectedSlot
+                if (!current() || player.mainHandItem.get(DataComponents.FOOD) == null) return@onMainThread null
+                val used = client.gameMode?.useItem(player, InteractionHand.MAIN_HAND)
+                if (used?.consumesAction() != true) return@onMainThread null
+                meal.start { current() && player.isUsingItem && player.mainHandItem.itemId == id }
+                Triple(id, count, hunger)
+            } ?: return false
+            val (id, count, hunger) = before
+            var eaten = false
+            awaitUntil(2_500, 50) {
+                onMainThread {
+                    if (player !== client.player) return@onMainThread true
+                    eaten = player.foodData.foodLevel > hunger || countItem(id) < count
+                    eaten || !current()
+                }
+            }
+            return eaten
+        } finally {
+            try {
+                cleanup {
+                    onMainThread {
+                        meal.release()
+                        if (player === client.player && player.inventory.selectedSlot == selected &&
+                            player.containerMenu === player.inventoryMenu && client.currentScreen() == null)
+                            player.inventory.selectedSlot = previous
+                    }
+                }
+            } finally {
+                autoEquipLock.unlock()
+            }
+        }
+    }
+
     suspend fun eatOnce(abortIf: () -> Boolean = { false }): Boolean {
+        if (onMainThread { directMeals() }) return directBite(abortIf)
         val player = client.player ?: return false
         val slot = findFood() ?: return false
         val previous = onMainThread { player.inventory.selectedSlot }

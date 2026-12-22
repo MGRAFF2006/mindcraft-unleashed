@@ -37,6 +37,7 @@ object MindcraftNeoForge {
             it.registerAboveAll(HUD_ID, GuiLayer { ctx, _ -> ClientHooks.renderHud(ctx) })
         }
 
+        FORGE_BUS.addListener(ClientTickEvent.Pre::class.java) { _ -> ClientHooks.onClientTickStart() }
         FORGE_BUS.addListener(ClientTickEvent.Post::class.java) { _ ->
             while (toggleHudKey.consumeClick()) ClientHooks.onHudToggle()
             while (operatorKey.consumeClick()) ClientHooks.openOperator(Minecraft.getInstance())

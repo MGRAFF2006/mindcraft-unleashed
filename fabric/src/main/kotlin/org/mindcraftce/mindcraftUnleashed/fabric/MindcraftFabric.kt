@@ -27,6 +27,7 @@ class MindcraftFabric : ClientModInitializer {
         val toggleHudKey = KeyMappingHelper.registerKeyMapping(ClientHooks.toggleHudKey(category))
         val operatorKey = KeyMappingHelper.registerKeyMapping(ClientHooks.operatorKey(category))
 
+        ClientTickEvents.START_CLIENT_TICK.register { ClientHooks.onClientTickStart() }
         ClientTickEvents.END_CLIENT_TICK.register { client ->
             while (toggleHudKey.consumeClick()) ClientHooks.onHudToggle()
             while (operatorKey.consumeClick()) ClientHooks.openOperator(client)
