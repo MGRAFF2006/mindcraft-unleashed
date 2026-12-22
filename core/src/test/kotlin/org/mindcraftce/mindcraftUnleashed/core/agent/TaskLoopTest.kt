@@ -195,6 +195,71 @@ class TaskLoopTest {
         hosts.forEach { it.scope.cancel() }
     }
 
+    private fun FakeHost.startRoutine(close: () -> Unit = {}, next: suspend () -> RoutineStep) {
+        val goal = goalManager.addGoal("Get iron_pickaxe")
+        loop.setRoutine(TaskRoutine(directive!!, goal.id, close, advice = { "Check the furnace." }, next = next))
+        runBlocking { loop.run("BRAIN", "Begin the assigned task.") }
+    }
+
+    @Test fun routineUsesTheWorkerPipelineWithoutWaitingForTheModel() {
+        val h = host()
+        var closed = false
+        h.startRoutine(close = { closed = true }) {
+            when (h.ran.size) {
+                0 -> RoutineStep.Call("mine", mapOf("block" to "stone"))
+                1 -> RoutineStep.Call("craft", mapOf("item" to "stone_pickaxe"))
+                else -> RoutineStep.Done("Stone pickaxe verified")
+            }
+        }
+        assertEquals(listOf("mine", "craft"), h.ran.map { it.first })
+        assertEquals(2, toolResults.size)
+        assertTrue(h.requests.isEmpty())
+        assertTrue(h.completed!!.contains("Check the furnace."))
+        assertTrue(closed)
+        assertEquals("done", endReason)
+    }
+
+    @Test fun firstBlockerEndsRoutineAndPreservesTheReason() {
+        val h = host()
+        h.onTypedTool = { _, _ -> ToolResult.blocked("No path", "Lava in route", ToolCodes.BLOCKED) }
+        h.startRoutine { RoutineStep.Call("mine", mapOf("block" to "iron_ore")) }
+        assertEquals(1, h.ran.size)
+        assertTrue(h.blocker!!.contains("Lava in route"))
+        assertEquals("blocked", endReason)
+    }
+
+    @Test fun routineRespectsGrants() {
+        val h = host()
+        h.startRoutine { RoutineStep.Call("trade", emptyMap()) }
+        assertTrue(h.ran.isEmpty())
+        assertEquals("blocked", endReason)
+    }
+
+    @Test fun routineCannotRunAfterAStopOrGoalChange() {
+        val stopped = host()
+        stopped.startRoutine {
+            stopped.loop.stop()
+            RoutineStep.Call("mine", emptyMap())
+        }
+        assertTrue(stopped.ran.isEmpty())
+        val changed = host()
+        changed.startRoutine {
+            changed.goalManager.addGoal("Return home", priority = 10)
+            RoutineStep.Call("mine", emptyMap())
+        }
+        assertTrue(changed.ran.isEmpty())
+        assertNull(changed.completed)
+    }
+
+    @Test fun routineHonorsDashboardIntervention() {
+        val h = host()
+        events.isPaused.set(true)
+        events.subscribe { if (it.type == "paused") h.loop.stop() }
+        h.startRoutine { RoutineStep.Call("mine", emptyMap()) }
+        assertTrue(h.ran.isEmpty())
+        assertEquals("stopped", endReason)
+    }
+
     @Test
     fun stoppingWhileWaitingForApprovalAbortsWithoutRunningTool() {
         val h = host()

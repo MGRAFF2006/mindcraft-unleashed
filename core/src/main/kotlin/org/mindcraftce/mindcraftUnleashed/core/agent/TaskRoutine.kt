@@ -1,0 +1,21 @@
+package org.mindcraftce.mindcraftUnleashed.core.agent
+
+/** A short, state-checked run of ordinary worker tools. Never a source of tool grants. */
+internal class TaskRoutine(
+    val directive: TaskDirective,
+    val goalId: String,
+    val close: () -> Unit = {},
+    val advice: () -> String? = { null },
+    val next: suspend () -> RoutineStep
+) {
+    fun withAdvice(message: String): String {
+        val note = advice()?.takeIf(String::isNotBlank)?.take(480) ?: return message
+        return "$message\nOptional earlier suggestion. Re-check against live state: $note"
+    }
+}
+
+internal sealed interface RoutineStep {
+    data class Call(val name: String, val args: Map<String, Any?>) : RoutineStep
+    data class Done(val summary: String) : RoutineStep
+    data class Blocked(val reason: String) : RoutineStep
+}

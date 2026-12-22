@@ -9,6 +9,7 @@ import org.mindcraftce.mindcraftUnleashed.core.api.InterventionAction
 import org.mindcraftce.mindcraftUnleashed.core.api.InterventionResult
 import org.mindcraftce.mindcraftUnleashed.core.decision.DecisionService
 import org.mindcraftce.mindcraftUnleashed.core.llm.BudgetedLlmClient
+import org.mindcraftce.mindcraftUnleashed.core.llm.model.FunctionCall
 import org.mindcraftce.mindcraftUnleashed.core.llm.model.ChatMessage
 import org.mindcraftce.mindcraftUnleashed.core.llm.model.ImageAttachment
 import org.mindcraftce.mindcraftUnleashed.core.llm.model.ToolCall
@@ -32,6 +33,15 @@ private val thinkTagRegex = Regex("<think>(.*?)</think>", RegexOption.DOT_MATCHE
 class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
     private val logger = LoggerFactory.getLogger("MindcraftAgent")
     private val processing = AtomicBoolean(false)
+    private val routine = AtomicReference<TaskRoutine?>()
+
+    internal fun setRoutine(value: TaskRoutine?) {
+        routine.getAndSet(value)?.close?.invoke()
+    }
+
+    private fun retireRoutine(value: TaskRoutine) {
+        if (routine.compareAndSet(value, null)) value.close()
+    }
 
     @Volatile
     var stopRequested = false
@@ -71,6 +81,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
 
     // ends the turn as "stopped" without waking the brain
     fun stop() {
+        setRoutine(null)
         synchronized(pendingSystemNotes) {
             stopEpoch.incrementAndGet()
             stopRequested = true
@@ -101,7 +112,10 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
             turnHandoff = null
             turnDirective = null
             agent.drainPendingVisionFrame()
-            if (sender != null && message != null) agent.history.addUserMessage(sender, message)
+            if (sender != null && message != null) {
+                routine.get()?.let(::retireRoutine)
+                agent.history.addUserMessage(sender, message)
+            }
             val hadNotes = drainSystemNotes(turnStopEpoch)
             if (message == null && !hadNotes) return
             if (stopRequested || stopEpoch.get() != turnStopEpoch) return
@@ -156,6 +170,17 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
                 }
                 if (stopRequested || stopEpoch.get() != turnStopEpoch || agent.currentDirective !== directive) continue
                 turnDirective = directive
+                val plan = routine.get()?.takeIf { it.directive === directive }
+                if (plan != null) {
+                    when (runRoutineStep(plan, turnStopEpoch)) {
+                        RoutineOutcome.EXECUTED -> commandsRun++
+                        RoutineOutcome.FINISHED -> break
+                        RoutineOutcome.ABORTED -> return
+                        RoutineOutcome.REASSESS -> Unit
+                    }
+                    if (turnHandoff != null) break
+                    continue
+                }
                 val selectedTaskLlmConfig = agent.taskLlmConfigFor(directive)
                 val selectedTaskLlm = agent.taskLlmFor(directive)
                 val selectedTaskModel = agent.taskModelLabelFor(directive)
@@ -444,6 +469,56 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         }
     }
 
+    private enum class RoutineOutcome { EXECUTED, FINISHED, ABORTED, REASSESS }
+
+    private suspend fun runRoutineStep(plan: TaskRoutine, startEpoch: Int): RoutineOutcome {
+        fun assigned() = !stopRequested && startEpoch == stopEpoch.get() &&
+            routine.get() === plan && agent.currentDirective === plan.directive
+        fun current() = assigned() && agent.goalManager.getActiveGoal()?.id == plan.goalId && !agent.llmPaused
+        fun superseded(): RoutineOutcome {
+            val completed = assigned() && agent.goalManager.getGoal(plan.goalId)?.status == GoalStatus.COMPLETED
+            retireRoutine(plan)
+            if (completed) agent.signalTaskComplete("Verified goal in the live world.")
+            return RoutineOutcome.FINISHED
+        }
+        if (!current()) return superseded()
+        val step = plan.next()
+        if (!current()) return superseded()
+        if (step !is RoutineStep.Call) {
+            retireRoutine(plan)
+            when (step) {
+                is RoutineStep.Done -> agent.signalTaskComplete(plan.withAdvice(step.summary))
+                is RoutineStep.Blocked -> agent.signalTaskBlocked(plan.withAdvice(step.reason))
+                else -> error("Unknown routine step")
+            }
+            return RoutineOutcome.FINISHED
+        }
+
+        // The dashboard, grants, action manager and inventory delta checks are shared with model calls.
+        val id = "routine_" + java.util.UUID.randomUUID().toString()
+        val outcome = executeToolCallWithIntervention(
+            step.name, step.args, id, startEpoch = startEpoch, stillCurrent = ::current
+        )
+        if (outcome == ToolOutcome.Aborted) {
+            retireRoutine(plan)
+            return RoutineOutcome.ABORTED
+        }
+        if (!current()) return superseded()
+        if (outcome is ToolOutcome.Injected) {
+            retireRoutine(plan)
+            recordDashboardInject(outcome.message)
+            return RoutineOutcome.REASSESS
+        }
+        val result = (outcome as ToolOutcome.Ran).result
+        val call = ToolCall(id, function = FunctionCall(step.name, argsToJson(step.args)))
+        agent.history.addToolExchange(null, listOf(call to result))
+        if (result.status != ToolStatus.OK) {
+            retireRoutine(plan)
+            agent.signalTaskBlocked(plan.withAdvice("${step.name}: ${result.blocker ?: result.text.take(320)}"))
+        }
+        return RoutineOutcome.EXECUTED
+    }
+
     private fun directiveReplaced(directive: TaskDirective?) =
         turnHandoff == null && agent.currentDirective !== directive
 
@@ -463,6 +538,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
                 if (stopEpoch.get() != turnStopEpoch) return any
                 pendingSystemNotes.removeFirstOrNull()
             } ?: break
+            if (noteSender != "BRAIN") routine.get()?.let(::retireRoutine)
             agent.history.addUserMessage(noteSender, noteContent)
             agent.events.emit("message_received", mapOf("sender" to noteSender, "content" to noteContent))
             any = true
@@ -581,9 +657,10 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         toolCallId: String? = null,
         tracker: TurnTracker? = null,
         pendingNudges: MutableList<String>? = null,
-        startEpoch: Int = stopEpoch.get()
+        startEpoch: Int = stopEpoch.get(),
+        stillCurrent: () -> Boolean = { true }
     ): ToolOutcome {
-        fun stopped() = stopRequested || stopEpoch.get() != startEpoch
+        fun stopped() = stopRequested || stopEpoch.get() != startEpoch || !stillCurrent()
         if (stopped()) return ToolOutcome.Aborted
         var actualArgs = args
 

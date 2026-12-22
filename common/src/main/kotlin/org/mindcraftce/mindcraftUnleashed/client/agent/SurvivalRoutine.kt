@@ -1,0 +1,102 @@
+package org.mindcraftce.mindcraftUnleashed.client.agent
+
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import net.minecraft.core.registries.BuiltInRegistries
+import net.minecraft.resources.Identifier
+import net.minecraft.tags.BlockTags
+import net.minecraft.world.level.GameType
+import org.mindcraftce.mindcraftUnleashed.client.onMainThread
+import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
+import org.mindcraftce.mindcraftUnleashed.client.skills.nonEmptyStacks
+import org.mindcraftce.mindcraftUnleashed.client.tools.impl.brain.PlanStepTool
+import org.mindcraftce.mindcraftUnleashed.core.agent.RoutineStep
+import org.mindcraftce.mindcraftUnleashed.core.agent.TaskDirective
+import org.mindcraftce.mindcraftUnleashed.core.agent.TaskRoutine
+import org.mindcraftce.mindcraftUnleashed.core.agent.WorldPos
+import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
+import org.mindcraftce.mindcraftUnleashed.core.config.AgentMode
+
+/** Only a fresh operator assignment can start a routine. Retasking drops its pending advice. */
+internal class SurvivalRoutine private constructor(
+    private val agent: Agent, private val route: SurvivalRoute, private val goalId: String
+) {
+    companion object {
+        private fun eligible(agent: Agent) = with(agent) {
+            config.behavior.fastMacros && config.behavior.agentMode == AgentMode.HELPER &&
+                client.singleplayerServer != null && client.gameMode?.playerMode == GameType.SURVIVAL &&
+                currentDimension() == WorldPos.OVERWORLD && !disconnected && !recoveryInFlight
+        }
+
+        fun start(agent: Agent, message: String): Boolean {
+            val route = SurvivalRoute.parse(message) ?: return false
+            val goal = agent.goalManager.getActiveGoal() ?: return false
+            if (goal.description != message || goal.subGoals.isNotEmpty() || !eligible(agent)) return false
+            val run = SurvivalRoutine(agent, route, goal.id)
+            agent.submitRoutine(TaskDirective("Obtain ${route.quantity} ${route.target}", message), run::bind)
+            return true
+        }
+    }
+
+    private val level = agent.client.level
+    private val player = agent.client.player
+    private val generation = agent.brain.currentGeneration()
+    private var planning: Job? = null
+    @Volatile private var advice: String? = null
+
+    private fun bind(directive: TaskDirective) = TaskRoutine(directive, goalId, close = { planning?.cancel() },
+        advice = { advice }) {
+        onMainThread {
+            if (!eligible(agent) || generation != agent.brain.currentGeneration() || level == null ||
+                level !== agent.client.level || player == null || player !== agent.client.player || !player.isAlive ||
+                agent.currentDirective !== directive || agent.goalManager.getActiveGoal()?.id != goalId)
+                return@onMainThread RoutineStep.Blocked("World, goal, player or automation settings changed. Reassess.")
+            if (player.health < 14 || player.foodData.foodLevel < 8 || player.isInLava || player.isOnFire ||
+                player.containerMenu !== player.inventoryMenu || !player.inventoryMenu.carried.isEmpty)
+                return@onMainThread RoutineStep.Blocked("Check health, food, danger and open menus before continuing.")
+
+            val stacks = player.inventory.nonEmptyStacks()
+            val counts = mutableMapOf<String, Int>()
+            val enchanted = mutableSetOf<String>()
+            val worn = mutableSetOf<String>()
+            for ((slot, stack) in stacks) {
+                val id = stack.itemId
+                if (id.namespace != "minecraft") continue
+                counts[id.path] = counts.getOrDefault(id.path, 0) + stack.count
+                if (stack.isEnchanted) enchanted += id.path
+                if (slot in 36..39) worn += id.path
+            }
+            val log = if (counts.keys.none { it.endsWith("_pickaxe") || it.endsWith("_log") || it.endsWith("_planks") })
+                agent.worldReader.findNearestBlockWhere(12) { it.`is`(BlockTags.LOGS) }?.let {
+                    BuiltInRegistries.BLOCK.getKey(level.getBlockState(it).block).toString()
+                        .takeIf { id -> id.startsWith("minecraft:") && id.endsWith("_log") }?.substringAfter(':')
+                } else null
+            val table = "lapis_lazuli" in counts &&
+                agent.worldReader.findNearestBlock(Identifier.parse("enchanting_table"), 8) != null
+            val state = SurvivalRoute.State(counts, player.blockPosition().y, log, worn, enchanted, table, player.experienceLevel)
+            val next = route.next(state)
+            if (next is RoutineStep.Call) {
+                if (next.name == "mine" && player.inventory.freeSlot < 0)
+                    return@onMainThread RoutineStep.Blocked("Inventory full. Make room safely before mining.")
+                if (next.name == "mine" && next.args["block"].toString().contains("diamond_ore") &&
+                    planning == null && route.fullSet) prepareNextMilestone(directive)
+            }
+            next
+        }
+    }
+
+    // One read-only suggestion during a long operation. Never wait for it or execute its output.
+    private fun prepareNextMilestone(directive: TaskDirective) {
+        planning = agent.scope.launch {
+            BrainEventBus.emit("milestone_planning")
+            val suggestion = PlanStepTool.brief(agent,
+                "While diamonds are being mined, prepare the first missing enchanting prerequisite after crafting the gear. " +
+                    "Include one safe fallback if the ore route stalls.", "Survival only. Check actual inventory again before acting.")
+            if (generation == agent.brain.currentGeneration() && agent.currentDirective === directive &&
+                agent.goalManager.getActiveGoal()?.id == goalId) {
+                advice = suggestion
+                BrainEventBus.emit("milestone_ready", mapOf("advised" to (suggestion != null).toString()))
+            }
+        }
+    }
+}
