@@ -64,7 +64,7 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
     private var previousState: State? = null
     private var lastTable: String? = null
 
-    fun next(state: State): RoutineStep {
+    fun next(state: State, bridge: (List<String>) -> Call? = { null }): RoutineStep {
         val prior = previous
         val before = previousState
         if (prior != null && before != null && !advanced(prior, before, state))
@@ -83,15 +83,23 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
             if (state.offhand in required && required.none { state.count(it) > (if (it == state.offhand) 1 else 0) })
                 return RoutineStep.Blocked("Move the ${state.offhand} from the offhand to the hotbar before mining.")
         }
-        previous = step as? Call
+        // The bridge gets its own approval and result. Always reassess inventory before the mine.
+        val next = if (step is Call && step.name == "mine" && prior?.name != "bridge")
+            bridge(step.args.getValue("block").toString().split(',')) ?: step
+        else step
+        previous = next as? Call
         previousState = state
-        return step
+        return next
     }
 
     private fun advanced(call: Call, before: State, now: State): Boolean {
         val item = call.args["item"] as? String
         return when (call.name) {
             "goToYLevel" -> kotlin.math.abs(now.y - (call.args.getValue("y") as Int)) <= 1
+            "bridge" -> {
+                val block = call.args.getValue("block") as String
+                before.count(block) - now.count(block) >= (call.args.getValue("length") as Int)
+            }
             "mine" -> {
                 val drop = call.args.getValue("block") as String
                 val id = when (drop) {

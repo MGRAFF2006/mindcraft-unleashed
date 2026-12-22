@@ -9,6 +9,7 @@ import net.minecraft.world.level.GameType
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
 import org.mindcraftce.mindcraftUnleashed.client.skills.nonEmptyStacks
+import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.LavaBridge
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.StationPlacementGuard
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.brain.PlanStepTool
 import org.mindcraftce.mindcraftUnleashed.core.agent.RoutineStep
@@ -117,7 +118,7 @@ internal class SurvivalRoutine private constructor(
             val offhand = player.offhandItem.itemId.takeIf { it.namespace == "minecraft" }?.path
             val state = SurvivalRoute.State(counts, player.blockPosition().y, log, worn, enchanted, table,
                 player.experienceLevel, offhand)
-            val step = route.next(state)
+            val step = route.next(state) { names -> LavaBridge.plan(agent, names)?.call() }
             val food = player.foodData.foodLevel
             val canEat = step is RoutineStep.ContinueWithWorker && foodBlocker(food) != null && agent.inventoryOps.findFood() != null
             val next = checkSupplies(step, food, canEat, state.y)
