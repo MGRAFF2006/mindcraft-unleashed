@@ -607,13 +607,15 @@ object ObtainTool : TypedTool {
     }
 
     private suspend fun fillBucket(agent: Agent, fluid: String, log: MutableList<String>, depth: Int): String? {
-        ensureBucket(agent, log, depth)?.let { return it }
         val kind = if (fluid == "lava") FluidKind.LAVA else FluidKind.WATER
         var blocked: String? = null
         val ready: suspend () -> Boolean = {
             if (kind == FluidKind.LAVA) blocked = onMainThread { helperTripBlocker(agent) }
             blocked == null
         }
+        // Obtaining an empty bucket can itself start a descent for iron.
+        if (!ready()) return blocked
+        ensureBucket(agent, log, depth)?.let { return it }
         val filledId = Identifier.parse(kind.filledBucketId)
         val before = countOf(agent, filledId)
         val pools = if (kind == FluidKind.LAVA) FluidLogistics.ensureLavaPool(agent, desiredSources = 1, log = log, ready = ready)
