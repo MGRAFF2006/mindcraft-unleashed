@@ -625,7 +625,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         val directiveBefore = turnDirective
 
         if (stopped()) return ToolOutcome.Aborted
-        val exec = executeToolCall(name, actualArgs, resolvedTool, isAction)
+        val exec = executeToolCall(name, actualArgs, resolvedTool, isAction, startEpoch)
         val rawResult = exec.result
         val explicitGoalProgressed = exec.explicitGoalProgressed
         val (effectiveName, canonicalArgs) = effectiveCall(name, actualArgs)
@@ -735,8 +735,9 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
     private suspend fun executeToolCall(
         name: String,
         args: Map<String, Any?>,
-        resolvedTool: T? = agent.findTool(name),
-        isAction: Boolean = resolvedTool != null && isActionCall(name, args, resolvedTool)
+        resolvedTool: T?,
+        isAction: Boolean,
+        startEpoch: Int
     ): ExecutionResult {
         val tool = resolvedTool
             ?: return ExecutionResult(ToolResult.failed(
@@ -767,13 +768,15 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         val label = if (name == TaskToolContracts.USE_TOOL.name) {
             args.stringArg("name")?.let(ToolGrants::normalizeToolName)?.takeIf { it.isNotBlank() } ?: name
         } else name
+        val goalId = agent.goalManager.getActiveGoal()?.id
         val goalProgressBefore = agent.goalManager.lastProgressAtMs
         return try {
             val result = agent.runTaskTool(tool, args)
             val explicitGoalProgressed = agent.goalManager.lastProgressAtMs > goalProgressBefore
-            if (isAction) {
-                if (result.succeeded) agent.goalManager.getActiveGoal()?.let { g ->
-                    agent.goalManager.updateProgress(g.id, "$label: ${result.text.lineSequence().first().take(160)}")
+            if (isAction && stopEpoch.get() == startEpoch && !stopRequested &&
+                goalId == agent.goalManager.getActiveGoal()?.id && directive === agent.currentDirective) {
+                if (result.succeeded && goalId != null) {
+                    agent.goalManager.updateProgress(goalId, "$label: ${result.text.lineSequence().first().take(160)}")
                 }
                 result.blocker?.let { agent.noteBlocker("$label: $it") }
             }

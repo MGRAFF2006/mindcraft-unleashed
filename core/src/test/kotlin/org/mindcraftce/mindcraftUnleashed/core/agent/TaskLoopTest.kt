@@ -222,6 +222,21 @@ class TaskLoopTest {
     }
 
     @Test
+    fun anOldActionCannotReportProgressOnTheReplacementGoal() {
+        val h = host()
+        h.goalManager.addGoal("get logs")
+        h.script = { calls(mineLog) }
+        h.onTool = { _, _ ->
+            h.loop.stop()
+            h.goalManager.clear()
+            h.goalManager.addGoal("find shelter")
+            "Mined an oak log"
+        }
+        h.run()
+        assertTrue(h.goalManager.getActiveGoal()!!.progressLog.isEmpty())
+    }
+
+    @Test
     fun budgetEndReportsTurnProgress() {
         val h = host(BehaviorConfig(maxCommandsPerTurn = 1, maxCommandsPerGoal = 1))
         h.script = { calls(mineLog) }

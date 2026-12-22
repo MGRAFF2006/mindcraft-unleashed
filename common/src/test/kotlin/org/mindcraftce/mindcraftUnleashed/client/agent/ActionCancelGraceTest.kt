@@ -3,6 +3,7 @@ package org.mindcraftce.mindcraftUnleashed.client.agent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
@@ -21,6 +22,29 @@ import org.mindcraftce.mindcraftUnleashed.client.cleanup
 
 class ActionCancelGraceTest {
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+
+    @Test
+    fun interruptInvalidatesSafetyWaitLockWaitAndRegisteredJobs() = runBlocking {
+        val gate = ActionGate()
+        val safety = gate.ticket()
+        gate.interrupt()
+        assertTrue(!gate.replacePrevious(safety))
+
+        val queued = gate.ticket()
+        assertTrue(gate.replacePrevious(queued))
+        gate.interrupt()
+        val obsolete = async(start = CoroutineStart.LAZY) { error("stale action ran") }
+        assertTrue(!gate.register(queued, obsolete))
+        assertTrue(obsolete.isCancelled)
+
+        val active = async(start = CoroutineStart.LAZY) { error("interrupted action ran") }
+        assertTrue(gate.register(gate.ticket(), active))
+        gate.interrupt()
+        assertTrue(!active.start())
+        val next = async(start = CoroutineStart.LAZY) { "new" }
+        assertTrue(gate.register(gate.ticket(), next))
+        assertEquals("new", next.await())
+    }
 
     @Test
     fun returnsResultWhenJobCompletesNormally() = runBlocking {
