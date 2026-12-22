@@ -72,12 +72,12 @@ object GoToYLevelTool : TypedTool {
             result == PathResult.NO_BARITONE -> ToolResult.failed("Baritone not available", ToolCodes.NO_BARITONE)
             else -> {
                 val msg = when (cause?.kind) {
-                    StopKind.HAZARD -> "Navigation to Y=$targetY cancelled at Y=$finalY (${cause.detail}). " +
+                    StopKind.HAZARD -> "Navigation to Y=$targetY blocked at Y=$finalY (${cause.detail}). " +
                         "Move at least ${HazardAbortGuard.DEFAULT_Y_CLEARANCE} blocks away horizontally before trying goToYLevel($targetY) again."
                     StopKind.DISCONNECT -> "Navigation to Y=$targetY cancelled at Y=$finalY (${cause.detail})"
                     else -> "Navigation cancelled at Y=$finalY"
                 }
-                ToolResult.ofPath(result, msg)
+                ToolResult.ofPath(result, msg, cause = cause)
             }
         }
     }

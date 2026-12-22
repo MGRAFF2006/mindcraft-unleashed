@@ -361,6 +361,8 @@ object ObtainTool : TypedTool {
             }
         }
 
+        // Keep the route and recovery hint when a component mine was blocked.
+        r.blocker?.let { return it }
         // other shortfalls show up as no progress next pass
         return if (r.code == ToolCodes.MISSING_TOOL || r.code == ToolCodes.NO_BARITONE)
             r.firstLine() else null

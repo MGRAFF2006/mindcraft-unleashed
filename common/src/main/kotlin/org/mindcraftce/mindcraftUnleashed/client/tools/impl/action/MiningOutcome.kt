@@ -83,7 +83,7 @@ object MiningOutcome {
         got: Int,
         knowsDrops: Boolean,
         gains: String,
-        cancelReason: String? = null,
+        hazard: String? = null,
         failure: (PathResult) -> ToolResult,
     ): ToolResult = when (result) {
         PathResult.SUCCESS -> when {
@@ -99,14 +99,17 @@ object MiningOutcome {
             else -> ToolResult.partial("Mining timed out ($gains so far)", ToolCodes.TIMEOUT)
         }
         PathResult.FAILED -> failure(PathResult.FAILED)
-        PathResult.CANCELLED -> ToolResult.cancelled(
-            if (cancelReason != null) "Mining cancelled ($gains so far; $cancelReason)"
-            else "Mining cancelled ($gains so far)"
-        )
+        PathResult.CANCELLED -> interrupted(label, got, gains, hazard)
         PathResult.TOO_FAR -> if (got > 0) {
             val stop = failure(PathResult.TOO_FAR)
             ToolResult.partial("Mined $gains, then ${stop.text.replaceFirstChar { it.lowercase() }}", ToolCodes.TOO_FAR)
         } else failure(PathResult.TOO_FAR)
         PathResult.NO_BARITONE -> ToolResult.failed("Baritone not available", ToolCodes.NO_BARITONE)
+    }
+
+    internal fun interrupted(label: String, got: Int, gains: String, hazard: String?): ToolResult = when {
+        hazard == null -> ToolResult.cancelled("Mining cancelled ($gains so far)")
+        got > 0 -> ToolResult.partial("Mining $label stopped ($gains so far). $hazard", ToolCodes.BLOCKED)
+        else -> ToolResult.blocked("Mining $label blocked ($gains so far). $hazard", hazard, ToolCodes.BLOCKED)
     }
 }

@@ -89,7 +89,7 @@ object MineTool : TypedTool {
             knowsDrops = MiningOutcome.knowsDrops(blockNames),
             gains = InventorySnapshot.formatGains(diff),
             failure = { agent.navigation.failureResult(it, label, nav.cause) },
-            cancelReason = nav.cause?.takeIf { it.kind == StopKind.HAZARD }?.detail,
+            hazard = nav.cause?.takeIf { it.kind == StopKind.HAZARD }?.detail,
         )
         val softHints = blockNames.mapNotNull { checks.getValue(it).softHint }.distinct()
         return base.mapText { text ->
@@ -130,7 +130,13 @@ object MineTool : TypedTool {
             val world = agent.client.level ?: break
             val state = world.getBlockState(pos)
             if (state.isAir || state.block is LiquidBlock) continue
-            agent.navigation.goNear(pos, 2)
+            val nav = agent.navigation.goNearOutcome(pos, 2)
+            if (nav.result == PathResult.CANCELLED) {
+                val diff = InventorySnapshot.diff(before, InventorySnapshot.take(player))
+                val gains = if (creative) "$broken $label broken" else InventorySnapshot.formatGains(diff)
+                val got = if (creative) broken else MiningOutcome.targetGain(blockNames, diff)
+                return MiningOutcome.interrupted(label, got, gains, nav.cause?.takeIf { it.kind == StopKind.HAZARD }?.detail)
+            }
             if (!creative) agent.inventoryOps.equipBestTool(state.block)
             if (agent.blockInteraction.dig(pos) && world.getBlockState(pos).isAir) {
                 agent.blockInteraction.forgetPlaced(pos)

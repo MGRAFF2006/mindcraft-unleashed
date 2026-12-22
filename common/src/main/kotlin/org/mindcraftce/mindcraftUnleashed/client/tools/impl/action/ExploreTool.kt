@@ -4,7 +4,7 @@ import org.mindcraftce.mindcraftUnleashed.core.tools.stringArg
 import net.minecraft.resources.Identifier
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.skills.PathResult
-import org.mindcraftce.mindcraftUnleashed.client.skills.StopKind
+import org.mindcraftce.mindcraftUnleashed.client.tools.failureResult
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
 import org.mindcraftce.mindcraftUnleashed.client.tools.TypedTool
@@ -56,8 +56,7 @@ object ExploreTool : TypedTool {
         }
         val result = nav.result
         if (result == PathResult.CANCELLED) {
-            val detail = if (nav.cause?.kind == StopKind.HAZARD) " (${nav.cause.detail})" else ""
-            return ToolResult.cancelled("Exploration cancelled$detail")
+            return agent.navigation.failureResult(result, "the $direction route", nav.cause)
         }
         if (result == PathResult.NO_BARITONE) return ToolResult.failed("Baritone not available", ToolCodes.NO_BARITONE)
 
