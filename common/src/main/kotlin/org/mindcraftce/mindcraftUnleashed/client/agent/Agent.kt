@@ -169,6 +169,7 @@ class Agent(
     val worldReader = WorldReader(client)
     val botState = BotState(client, worldReader)
     val navigation = Navigation(client)
+    internal val pickups = PickupRoutes(client, navigation)
     val blockInteraction = BlockInteraction(client)
     val menuOps = MenuOps(client)
     val inventoryOps = InventoryOps(client)
@@ -388,7 +389,7 @@ class Agent(
             val stats = botState.getCompactStatsText()
             if (stats == "Not connected") null
             else WorldPulseSnapshot(stats, botState.getEquipmentText(), botState.getInventoryText(),
-                botState.getCompactNearbyText(), assessWorldSenseOnMainThread())
+                botState.getCompactNearbyText(canApproach = pickups::canApproach), assessWorldSenseOnMainThread())
         } catch (e: RuntimeException) {
             logger.warn("World pulse refresh failed: {}", e.toString())
             null
@@ -528,6 +529,7 @@ class Agent(
     override fun madeProgressWithin(ms: Long) = navigation.madeProgressWithin(ms)
 
     fun start() {
+        pickups.reset()
         ConfigValidation.warningsFor(config, configRefs.warnings).forEach { logger.warn("Config: {}", it) }
         sessionLogger.start()
         training.start()
@@ -1183,6 +1185,7 @@ class Agent(
         relationships.clear()
         rpAgent.clearChat()
         navigation.forgetFailedTargets()
+        pickups.reset()
         lastBlockerRef.set(null)
         lastBlockedReason = null
         lastSpoken = null

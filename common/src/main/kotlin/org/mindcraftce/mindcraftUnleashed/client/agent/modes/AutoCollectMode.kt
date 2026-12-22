@@ -3,6 +3,7 @@ package org.mindcraftce.mindcraftUnleashed.client.agent.modes
 import org.mindcraftce.mindcraftUnleashed.core.config.BehaviorConfig
 import net.minecraft.world.entity.item.ItemEntity
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.DropPickup
 
 class AutoCollectMode : Mode {
     override val name = "autoCollect"
@@ -10,22 +11,16 @@ class AutoCollectMode : Mode {
     override val exclusive = true
 
     override fun shouldTrigger(agent: Agent): Boolean {
+        if (agent.isProcessing || agent.navigation.isPathing) return false
         val player = agent.client.player ?: return false
         val world = agent.client.level ?: return false
         return world.entitiesForRendering().any {
-            it is ItemEntity && it.distanceToSqr(player) <= 25.0
+            it is ItemEntity && !it.isRemoved && it.distanceToSqr(player) <= 25.0 &&
+                agent.pickups.canApproach(it.blockPosition()) && DropPickup.hasRoom(player, it)
         }
     }
 
     override suspend fun execute(agent: Agent) {
-        val player = agent.client.player ?: return
-        val world = agent.client.level ?: return
-
-        val nearestItem = world.entitiesForRendering()
-            .filterIsInstance<ItemEntity>()
-            .filter { it.distanceToSqr(player) <= 25.0 }
-            .minByOrNull { it.distanceToSqr(player) } ?: return
-
-        agent.navigation.goTo(nearestItem.blockPosition())
+        DropPickup.sweep(agent, 5.0, automatic = true)
     }
 }
