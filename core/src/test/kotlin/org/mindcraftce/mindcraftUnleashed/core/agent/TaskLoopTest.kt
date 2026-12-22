@@ -961,6 +961,64 @@ class TaskLoopTest {
     }
 
     @Test
+    fun requestedRefreshWaitsForToolAndKeepsDirectiveAndFailureBudget() {
+        val h = host(directive = TaskDirective("collect wood", briefing = "Do not touch the house"))
+        h.directiveMessageProvider = { "${it.objective}. ${it.briefing}" }
+        h.script = { calls(mineLog) }
+        h.onTypedTool = { _, _ ->
+            if (h.ran.size == 2) {
+                assertTrue(h.loop.requestContextRefresh())
+                assertTrue(events.getRecentEvents().none { it.type == "worker_context_refreshed" })
+                h.loop.enqueueNote("BRAIN", "Stay on dry land")
+            }
+            ToolResult.blocked("No drops", "The target is inside a wall", ToolCodes.BLOCKED)
+        }
+        h.run()
+        assertEquals("blocked", endReason)
+        assertEquals(3, h.ran.size)
+        val refreshed = h.requests.last()
+        assertTrue(refreshed.none { it.role == "assistant" || it.role == "tool" })
+        assertTrue(refreshed.any { "collect wood. Do not touch the house" in it.content.orEmpty() })
+        assertTrue(refreshed.any { "The target is inside a wall" in it.content.orEmpty() })
+        assertTrue(refreshed.any { "Stay on dry land" in it.content.orEmpty() })
+        assertEquals("state", refreshed.last().content)
+        val event = events.getRecentEvents().single { it.type == "worker_context_refreshed" }
+        assertEquals(mapOf("reason" to "requested"), event.data)
+    }
+
+    @Test
+    fun periodicWorkerRefreshStaysWithinCommandBudgetAndDoesNotCallSummarizer() {
+        val h = host(BehaviorConfig(maxCommandsPerTurn = 21))
+        h.script = { calls(mineLog) }
+        h.run()
+        assertEquals("budget", endReason)
+        assertEquals(21, h.requests.size)
+        assertTrue(h.requests.all { request -> request.count { it.role == "assistant" } < 8 })
+        assertTrue(h.requests.all { request -> request.count { "[Task checkpoint]" in it.content.orEmpty() } <= 1 })
+        assertTrue(events.getRecentEvents().count { it.type == "worker_context_refreshed" && it.data["reason"] == "automatic" } >= 2)
+    }
+
+    @Test
+    fun refreshCannotLeakAcrossIdenticalRetaskOrStopOrIntoDirectChat() {
+        val h = host()
+        h.script = { calls(done) }
+        assertTrue(h.loop.requestContextRefresh())
+        h.directive = h.directive!!.copy()
+        h.run()
+        assertTrue(h.loop.requestContextRefresh())
+        h.loop.stop()
+        assertTrue(!h.loop.requestContextRefresh())
+        h.run()
+        assertTrue(h.loop.requestContextRefresh())
+        h.loop.reset()
+        h.run()
+        val chat = host(directive = null)
+        assertTrue(!chat.loop.requestContextRefresh())
+        chat.run()
+        assertTrue(events.getRecentEvents().none { it.type == "worker_context_refreshed" })
+    }
+
+    @Test
     fun historySummaryBecomesUserMessageAfterDirective() {
         val h = host()
         h.directiveMessageProvider = { d -> "=== YOUR CURRENT TASK ===\n${d.objective}" }

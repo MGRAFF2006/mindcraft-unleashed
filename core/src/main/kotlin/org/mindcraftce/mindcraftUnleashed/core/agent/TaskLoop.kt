@@ -25,6 +25,7 @@ import org.slf4j.LoggerFactory
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipException
 
 private val thinkTagRegex = Regex("<think>(.*?)</think>", RegexOption.DOT_MATCHES_ALL)
@@ -51,6 +52,17 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
 
     private val epoch = AtomicInteger()
     private val stopEpoch = AtomicInteger()
+    private data class Refresh(val directive: TaskDirective, val stopEpoch: Int)
+    private val refreshRequested = AtomicReference<Refresh?>()
+
+    // Queue a worker-only refresh at the next request boundary. Never interrupt an in-flight tool.
+    fun requestContextRefresh(): Boolean {
+        val whenRequested = stopEpoch.get()
+        val directive = agent.currentDirective ?: return false
+        if (stopRequested) return false
+        refreshRequested.set(Refresh(directive, whenRequested))
+        return whenRequested == stopEpoch.get() && agent.currentDirective === directive
+    }
 
     // aborts the turn and drops any in-flight reply
     fun reset() {
@@ -62,6 +74,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
     fun stop() {
         stopEpoch.incrementAndGet()
         stopRequested = true
+        refreshRequested.set(null)
         pendingSystemNotes.clear()
         agent.events.resolveIntervention(InterventionResult(InterventionAction.ABORT))
     }
@@ -91,7 +104,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
             val hadNotes = drainSystemNotes()
             if (message == null && !hadNotes) return
             if (stopRequested || stopEpoch.get() != turnStopEpoch) return
-            agent.history.foldIfNeeded()
+            if (agent.currentDirective == null) agent.history.foldIfNeeded()
             var commandsRun = 0
             var iterations = 0
             var selfContinues = 0
@@ -124,9 +137,23 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
                     turnHandoff = BudgetedLlmClient.PAUSED
                     break
                 }
-                agent.history.foldIfNeeded(midTurn = true)
+                if (agent.currentDirective == null) agent.history.foldIfNeeded(midTurn = true)
 
+                val refreshFor = refreshRequested.getAndSet(null)
                 val directive = agent.currentDirective
+                if (directive != null) {
+                    val requested = refreshFor != null && refreshFor.directive === directive &&
+                        refreshFor.stopEpoch == turnStopEpoch
+                    val refreshed = agent.history.refreshWorkerIfNeeded(requested) {
+                        agent.currentDirective === directive && !stopRequested && stopEpoch.get() == turnStopEpoch
+                    }
+                    if (refreshed) {
+                        agent.events.emit("worker_context_refreshed", mapOf(
+                            "reason" to if (requested) "requested" else "automatic"
+                        ))
+                    }
+                }
+                if (stopRequested || stopEpoch.get() != turnStopEpoch || agent.currentDirective !== directive) continue
                 turnDirective = directive
                 val selectedTaskLlmConfig = agent.taskLlmConfigFor(directive)
                 val selectedTaskLlm = agent.taskLlmFor(directive)
