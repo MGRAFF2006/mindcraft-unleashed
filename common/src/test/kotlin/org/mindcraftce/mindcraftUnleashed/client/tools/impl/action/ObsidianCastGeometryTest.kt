@@ -2,6 +2,7 @@ package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
 import net.minecraft.core.BlockPos
 import net.minecraft.core.Direction
+import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.Vec3
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -11,6 +12,24 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class ObsidianCastGeometryTest {
+
+    @Test
+    fun avoidSteppingOnOrThroughDiscardedStacksWhenAnotherDryStandWorks() {
+        val feet = BlockPos(277, -54, -612)
+        val near = feet.west(2)
+        val across = feet.west(5)
+        val clear = near.north(3)
+        val pile = AABB(274.3, -54.0, -610.9, 274.55, -53.75, -610.65)
+        fun choose(stands: List<BlockPos>, piles: List<AABB>, wet: BlockPos? = null) =
+            ObsidianCasting.chooseMiningStand(feet, stands, piles) { it == wet }
+
+        assertEquals(near, choose(listOf(near, clear), emptyList()))
+        assertEquals(clear, choose(listOf(near, clear), listOf(pile)))
+        assertEquals(near, choose(listOf(near, clear), listOf(pile), wet = clear))
+        assertEquals(near, choose(listOf(near), listOf(pile)))
+        val detour = feet.north(5).west(1)
+        assertEquals(detour, choose(listOf(across, detour), listOf(pile)))
+    }
 
     private val cast = BlockPos(100, 64, -20)
 

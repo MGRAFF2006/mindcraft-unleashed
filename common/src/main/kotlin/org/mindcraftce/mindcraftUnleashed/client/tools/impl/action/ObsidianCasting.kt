@@ -14,6 +14,7 @@ import net.minecraft.world.level.Level
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.FallingBlock
 import net.minecraft.world.level.block.LiquidBlockContainer
+import net.minecraft.world.phys.AABB
 import net.minecraft.world.phys.BlockHitResult
 import net.minecraft.world.phys.HitResult
 import net.minecraft.world.phys.Vec3
@@ -36,6 +37,7 @@ import org.mindcraftce.mindcraftUnleashed.client.skills.aimAt
 import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
 import org.mindcraftce.mindcraftUnleashed.client.skills.releaseMovementKeys
 import org.mindcraftce.mindcraftUnleashed.client.skills.yawToward
+import org.mindcraftce.mindcraftUnleashed.client.world.idString
 import kotlin.math.abs
 import kotlin.math.sqrt
 
@@ -1174,9 +1176,32 @@ object ObsidianCasting {
             if (!canStandReach(agent, world, s, target)) continue
             candidates.add(s)
         }
+        val piles = if (candidates.size > 1 && agent.inventoryOps.privateSurvivalHelper()) {
+            world.getEntitiesOfClass(ItemEntity::class.java, AABB(target).inflate(6.0))
+                .filter { !it.isRemoved && agent.pickups.recentDump(it.blockPosition(), idString(it.item.itemId)) }
+                .map { it.boundingBox }
+        } else emptyList()
+        return chooseMiningStand(playerPos, candidates, piles) { Hazards.isWater(world, it) }
+    }
+
+    // Vanilla picks up discarded stacks even on a trip that never targeted an item.
+    // Prefer a clear approach among reachable stands, keeping dry footing first.
+    internal fun chooseMiningStand(
+        playerPos: BlockPos,
+        candidates: List<BlockPos>,
+        piles: List<AABB>,
+        wet: (BlockPos) -> Boolean,
+    ): BlockPos? {
+        // Trace the standing player center with half the body size plus the pickup margin.
+        val pickupZones = piles.map { it.inflate(1.3, 1.4, 1.3) }
+        val from = Vec3.atBottomCenterOf(playerPos).add(0.0, 0.9, 0.0)
+        fun crossesPile(stand: BlockPos): Boolean {
+            if (pickupZones.isEmpty() || stand == playerPos) return false
+            val to = Vec3.atBottomCenterOf(stand).add(0.0, 0.9, 0.0)
+            return pickupZones.any { it.contains(to) || it.clip(from, to).isPresent }
+        }
         return candidates.minWithOrNull(
-            compareBy<BlockPos> { if (Hazards.isWater(world, it)) 1 else 0 }
-                .thenBy { it.distSqr(playerPos) }
+            compareBy<BlockPos> { wet(it) }.thenBy { crossesPile(it) }.thenBy { it.distSqr(playerPos) }
         )
     }
 
