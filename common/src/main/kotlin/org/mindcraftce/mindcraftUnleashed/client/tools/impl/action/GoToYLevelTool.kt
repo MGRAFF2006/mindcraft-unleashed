@@ -1,6 +1,10 @@
 package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
+import net.minecraft.core.BlockPos
 import net.minecraft.core.Direction
+import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.FallingBlock
+import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.Hazards
 import org.mindcraftce.mindcraftUnleashed.core.tools.intArg
@@ -39,21 +43,33 @@ object GoToYLevelTool : TypedTool {
         agent.navigation.recentYHazardAbort(y, startPos)?.let { abort ->
             val ago = ((System.currentTimeMillis() - abort.atMs) / 1000).coerceAtLeast(1)
             val at = "(${abort.hazardPos.x}, ${abort.hazardPos.y}, ${abort.hazardPos.z})"
-            val detour = onMainThread {
+            val hint = onMainThread {
                 val world = agent.client.level ?: return@onMainThread null
                 if (player !== agent.client.player || !player.isAlive) return@onMainThread null
+                fun clear(p: BlockPos) = agent.navigation.recentYHazardAbort(y, p) == null &&
+                    agent.navigation.recentBlockHazardAbort(p, startPos) == null &&
+                    agent.navigation.recentFailCount(p) == 0
+                fun move(p: BlockPos) = "goToBlock(x=${p.x},y=${p.y},z=${p.z})"
                 Hazards.detour(player.blockPosition(),
                     passable = { world.hasChunkAt(it) && world.isEmptyBlock(it) },
                     holds = { world.hasChunkAt(it) && world.getBlockState(it).isFaceSturdy(world, it, Direction.UP) },
-                    isHazard = { Hazards.isBurnHazard(world, it) },
-                    clear = {
-                        agent.navigation.recentYHazardAbort(y, it) == null &&
-                            agent.navigation.recentBlockHazardAbort(it, startPos) == null &&
-                            agent.navigation.recentFailCount(it) == 0
-                    })
-            }
-            val hint = if (detour == null) "No clear walking detour found. Change route or report taskBlocked."
-                else "If safe, try goToBlock(x=${detour.x},y=${detour.y},z=${detour.z}) once, then reassess."
+                    isHazard = { Hazards.isBurnHazard(world, it) }, clear = ::clear
+                )?.let { return@onMainThread "If safe, try ${move(it)} once, then reassess." }
+
+                if (!agent.activeSurvivalHelper() || !agent.config.behavior.fastMacros ||
+                    !agent.config.behavior.baritoneAllowBreak || player.blockPosition() != startPos) return@onMainThread null
+                // The worker can choose a separate horizontal dig. Never clear the abort or auto-retry.
+                tunnelExit(startPos, abort.hazardPos, ::clear) { feet ->
+                    BlockPos.betweenClosed(feet.offset(-1, -1, -1), feet.offset(1, 2, 1)).none {
+                        !world.hasChunkAt(it) || !world.getFluidState(it).isEmpty || Hazards.isBurnHazard(world, it) ||
+                            world.getBlockState(it).block is FallingBlock || world.getBlockEntity(it) != null
+                    } && world.getBlockState(feet.below()).isFaceSturdy(world, feet.below(), Direction.UP) &&
+                        listOf(feet, feet.above()).all { p ->
+                            val state = world.getBlockState(p)
+                            state.isAir || state.block in rock && !agent.blockInteraction.isOwnBlock(p)
+                        }
+                }?.let { "Possible tunnel through stone. If safe, try ${move(it)} once, then reassess." }
+            } ?: "No clear walking detour found. Change route or report taskBlocked."
             return ToolResult.failed(
                 "Refused goToYLevel($y): moving toward Y=${abort.targetY} from here was aborted ${ago}s ago " +
                     "(${abort.detail} at $at). Move at least ${HazardAbortGuard.DEFAULT_Y_CLEARANCE} blocks " +
@@ -69,6 +85,22 @@ object GoToYLevelTool : TypedTool {
             agent.navigation.recordYHazardAbort(y, startY, finalPos, nav.cause)
         }
         return outcome(nav.result, y, startY, finalPos.y, nav.cause)
+    }
+
+    private val rock by lazy { setOf(Blocks.STONE, Blocks.DEEPSLATE, Blocks.GRANITE, Blocks.TUFF,
+        Blocks.ANDESITE, Blocks.DIORITE) }
+
+    internal fun tunnelExit(
+        start: BlockPos, hazard: BlockPos, clear: (BlockPos) -> Boolean, diggable: (BlockPos) -> Boolean
+    ): BlockPos? {
+        val distance = HazardAbortGuard.DEFAULT_Y_CLEARANCE + 4
+        return Direction.Plane.HORIZONTAL.map { start.relative(it, distance) }
+            .sortedByDescending { it.distSqr(hazard) }.firstOrNull { end ->
+                if (!clear(end)) return@firstOrNull false
+                val dx = (end.x - start.x) / distance
+                val dz = (end.z - start.z) / distance
+                (1..distance).all { diggable(start.offset(it * dx, 0, it * dz)) }
+            }
     }
 
     // baritone goes idle when it can't path (looks like SUCCESS) so check the real Y
