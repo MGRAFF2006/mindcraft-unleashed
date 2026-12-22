@@ -1,6 +1,7 @@
 package org.mindcraftce.mindcraftUnleashed.client.skills
 
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
 import net.minecraft.client.Minecraft
 import net.minecraft.core.component.DataComponents
 import net.minecraft.resources.Identifier
@@ -12,6 +13,9 @@ import org.mindcraftce.mindcraftUnleashed.client.cleanup
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 
 class InventoryOps(private val client: Minecraft) {
+
+    // Enchanting temporarily removes armor, including between opening and closing menus.
+    internal val autoEquipLock = Mutex()
 
     private fun stacks() = client.player?.inventory?.nonEmptyStacks().orEmpty()
 

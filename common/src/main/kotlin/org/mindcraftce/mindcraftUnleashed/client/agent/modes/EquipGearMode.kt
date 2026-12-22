@@ -1,5 +1,6 @@
 package org.mindcraftce.mindcraftUnleashed.client.agent.modes
 
+import kotlinx.coroutines.sync.withLock
 import net.minecraft.resources.Identifier
 import net.minecraft.world.entity.EquipmentSlot
 import net.minecraft.world.level.Level
@@ -53,18 +54,20 @@ class EquipGearMode : Mode {
     override fun shouldTrigger(agent: Agent): Boolean {
         val player = agent.client.player ?: return false
         // open container screen owns the slot clicks
-        if (player.containerMenu !== player.inventoryMenu) return false
+        if (agent.inventoryOps.autoEquipLock.isLocked || player.containerMenu !== player.inventoryMenu) return false
         return armorUpgrades(agent).isNotEmpty() || desiredOffhand(agent) != null
     }
 
     override suspend fun execute(agent: Agent) {
-        val player = agent.client.player ?: return
-        if (player.containerMenu !== player.inventoryMenu) return
+        agent.inventoryOps.autoEquipLock.withLock {
+            val player = agent.client.player ?: return
+            if (player.containerMenu !== player.inventoryMenu) return
 
-        for ((slot, itemId) in armorUpgrades(agent)) {
-            agent.inventoryOps.equipToSlot(itemId, slot)
+            for ((slot, itemId) in armorUpgrades(agent)) {
+                agent.inventoryOps.equipToSlot(itemId, slot)
+            }
+            desiredOffhand(agent)?.let { agent.inventoryOps.equipToOffhand(it) }
         }
-        desiredOffhand(agent)?.let { agent.inventoryOps.equipToOffhand(it) }
     }
 
     private fun armorUpgrades(agent: Agent): List<Pair<EquipmentSlot, Identifier>> {

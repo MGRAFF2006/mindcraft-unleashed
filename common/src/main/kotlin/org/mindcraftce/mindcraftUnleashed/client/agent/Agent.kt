@@ -89,6 +89,7 @@ import org.mindcraftce.mindcraftUnleashed.core.agent.DriveEngine
 import org.mindcraftce.mindcraftUnleashed.core.agent.DriveSnapshot
 import org.mindcraftce.mindcraftUnleashed.core.agent.EndedDirective
 import org.mindcraftce.mindcraftUnleashed.core.agent.EpisodicMemory
+import org.mindcraftce.mindcraftUnleashed.core.agent.EnchantedGearGoal
 import org.mindcraftce.mindcraftUnleashed.core.agent.GoalManager
 import org.mindcraftce.mindcraftUnleashed.core.agent.GoalStatus
 import org.mindcraftce.mindcraftUnleashed.core.agent.GoalTarget
@@ -203,7 +204,7 @@ class Agent(
     val prompter = Prompter(this)
     override val history = History({ config.behavior.historyWindowSize }, events) { summaryLlm }
     val actionManager = ActionManager(this)
-    override val goalManager = GoalManager()
+    override val goalManager = GoalManager(botState::enchantedGear)
     val selfPrompter = SelfPrompter(this)
     val episodicMemory = EpisodicMemory()
     val driveEngine = DriveEngine()
@@ -321,7 +322,8 @@ class Agent(
         val equipment: String,
         val inventory: String,
         val nearby: String,
-        val worldSense: WorldAssessment? = null
+        val worldSense: WorldAssessment? = null,
+        val gearProgress: String? = null
     )
 
     @Volatile private var worldPulse: WorldPulseSnapshot? = null
@@ -392,7 +394,12 @@ class Agent(
             val stats = botState.getCompactStatsText()
             if (stats == "Not connected") null
             else WorldPulseSnapshot(stats, botState.getEquipmentText(), botState.getInventoryText(),
-                botState.getCompactNearbyText(canApproach = pickups::canApproach), assessWorldSenseOnMainThread())
+                botState.getCompactNearbyText(canApproach = pickups::canApproach), assessWorldSenseOnMainThread(),
+                goalManager.getActiveGoal()?.let { goal ->
+                    EnchantedGearGoal.parse(goal.description)?.let { requirement ->
+                        requirement.missing(botState.enchantedGear()) ?: "All nine enchanted pieces verified."
+                    }
+                })
         } catch (e: RuntimeException) {
             logger.warn("World pulse refresh failed: {}", e.toString())
             null
@@ -565,7 +572,7 @@ class Agent(
                 selfPrompter.dormant = true
                 brain.onEvent("SYSTEM",
                     "A goal persisted from a previous session exists: \"${persisted.description}\". " +
-                        "Decide once: resume it (directTask), modify it, or retire it (goalComplete). " +
+                        "Resume with directTask, or pauseGoal with the real blocker. Use goalComplete only for verified success. " +
                         "It stays dormant (no further reminders) until you issue a directive.")
             }
         }
@@ -1312,25 +1319,27 @@ class Agent(
         if (now - lastGoalCheckAt < GOAL_CHECK_INTERVAL_MS) return
         lastGoalCheckAt = now
         scope.launch {
-            val active = goalManager.getActiveGoal() ?: return@launch
-            val candidates = (active.subGoals.filter { it.status == GoalStatus.ACTIVE } + active)
-                .filter { GoalManager.parseTarget(it.description) == null }
-            if (candidates.isEmpty()) return@launch
-            val evidence = buildJsonObject {
-                put("stats", botState.getStatsText())
-                put("inventory", botState.getInventoryText())
-                putJsonArray("recent_action_results") {
-                    history.recentOutcomes(8).forEach { add(it.describe()) }
-                }
-                putJsonArray("goal_progress_log") { active.progressLog.takeLast(6).forEach { add(it) } }
-            }
+            val (active, candidates, evidence) = onMainThread {
+                val goal = goalManager.getActiveGoal() ?: return@onMainThread null
+                val checks = (goal.subGoals + goal).filter(goalManager::needsModelCheck)
+                if (checks.isEmpty()) return@onMainThread null
+                Triple(goal, checks, buildJsonObject {
+                    put("stats", botState.getStatsText())
+                    put("inventory", botState.getInventoryText())
+                    put("equipment", botState.getEquipmentText())
+                    putJsonArray("recent_action_results") {
+                        history.recentOutcomes(8).forEach { add(it.describe()) }
+                    }
+                    putJsonArray("goal_progress_log") { goal.progressLog.takeLast(6).forEach { add(it) } }
+                })
+            } ?: return@launch
             val achieved = decisions.goalsAchieved(candidates.associate { it.id to it.description }, evidence, decisionFrame())
             var anyCompleted = false
             for (goal in candidates) {
                 val p = achieved[goal.id]
-                if (!decisions.isYes(p) || goal.status != GoalStatus.ACTIVE) continue
+                if (!decisions.isYes(p)) continue
+                if (!onMainThread { goalManager.completeIfActive(active.id, goal.id) }) continue
                 goalManager.updateProgress(goal.id, "verified complete by decision model (p=${p?.fixed(2)})")
-                goalManager.completeGoal(goal.id)
                 anyCompleted = true
                 logger.info("Goal completed by decision model: ${goal.description}")
             }

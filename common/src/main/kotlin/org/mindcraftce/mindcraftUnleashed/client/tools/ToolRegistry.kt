@@ -72,6 +72,7 @@ object ToolRegistry {
         register(UseItemOnBlockTool)
         register(CraftTool)
         register(SmeltTool)
+        register(EnchantTool)
         register(EatTool)
         register(EquipTool)
         register(DropTool)

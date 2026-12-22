@@ -121,6 +121,11 @@ class BrainPrompter(private val agent: Agent, private val knowledge: KnowledgeLi
         }
         sb.appendLine()
         sb.appendLine(buildWorldPulse())
+        agent.worldPulseSnapshot()?.gearProgress?.let { progress ->
+            sb.appendLine("Gear check from live inventory: $progress")
+            sb.appendLine("For diamond gear, work up through wooden, stone and iron pickaxes. Use obtain for one missing tool at a time.")
+            sb.appendLine("Reserve the first three diamonds for a pickaxe. For table enchanting gather obsidian, a book, two more diamonds, lapis and XP. The worker can use the enchant specialist.")
+        }
         agent.worldPulseSnapshot()?.worldSense?.let { sense ->
             sb.appendLine()
             sb.appendLine(WorldSense.formatBrainSection(sense))

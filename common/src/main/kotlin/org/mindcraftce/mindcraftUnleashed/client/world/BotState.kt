@@ -5,6 +5,10 @@ import net.minecraft.core.BlockPos
 import net.minecraft.core.component.DataComponents
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.world.entity.EquipmentSlot
+import net.minecraft.world.level.GameType
+import org.mindcraftce.mindcraftUnleashed.client.agent.modes.EquipGearMode
+import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
+import org.mindcraftce.mindcraftUnleashed.core.agent.EnchantedGear
 import org.mindcraftce.mindcraftUnleashed.core.agent.InventoryItemSummary
 import org.mindcraftce.mindcraftUnleashed.core.fixed
 import org.mindcraftce.mindcraftUnleashed.client.skills.ItemNames
@@ -92,13 +96,33 @@ class BotState(private val client: Minecraft, private val worldReader: WorldRead
         return Triple(used, mainSlots, summaries)
     }
 
+    internal fun enchantedGear(): EnchantedGear? {
+        val player = client.player?.takeIf { it.isAlive } ?: return null
+        val worn = buildMap {
+            for ((slot, piece) in EquipGearMode.ARMOR_SUFFIX) {
+                val stack = player.getItemBySlot(slot)
+                if (!stack.isEmpty && stack.isEnchanted) put(piece, stack.itemId.toString())
+            }
+        }
+        val carried = buildSet {
+            for (slot in 0 until minOf(36, player.inventory.containerSize)) {
+                val stack = player.inventory.getItem(slot)
+                if (!stack.isEmpty && stack.isEnchanted) add(stack.itemId.toString())
+            }
+            val offhand = player.getItemBySlot(EquipmentSlot.OFFHAND)
+            if (!offhand.isEmpty && offhand.isEnchanted) add(offhand.itemId.toString())
+        }
+        return EnchantedGear(worn, carried, client.gameMode?.playerMode == GameType.SURVIVAL)
+    }
+
     fun getInventoryText(): String {
         if (client.player == null) return "Not connected"
         val gear = mutableListOf<String>()
         val counts = LinkedHashMap<String, Int>()
         for ((_, stack) in stacks()) {
             val id = BuiltInRegistries.ITEM.getKey(stack.item)
-            val name = idString(id) + (ItemNames.displayNameIfDifferent(id)?.let { " \"$it\"" } ?: "")
+            val name = idString(id) + (ItemNames.displayNameIfDifferent(id)?.let { " \"$it\"" } ?: "") +
+                (if (stack.isEnchanted) " [enchanted]" else "")
             if (stack.isDamageableItem) gear.add("$name (${stack.maxDamage - stack.damageValue}/${stack.maxDamage})")
             else counts.merge(name, stack.count, Int::plus)
         }
@@ -114,7 +138,8 @@ class BotState(private val client: Minecraft, private val worldReader: WorldRead
         return slots.mapNotNull { (label, slot) ->
             player.getItemBySlot(slot).takeUnless { it.isEmpty }?.let { s ->
                 val id = BuiltInRegistries.ITEM.getKey(s.item)
-                "$label: ${idString(id)}" + (ItemNames.displayNameIfDifferent(id)?.let { " \"$it\"" } ?: "")
+                "$label: ${idString(id)}" + (ItemNames.displayNameIfDifferent(id)?.let { " \"$it\"" } ?: "") +
+                    (if (s.isEnchanted) " [enchanted]" else "")
             }
         }.joinToString("\n").ifEmpty { "No equipment" }
     }

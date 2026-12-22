@@ -29,7 +29,7 @@ Operating protocol:
    - Task reported taskDone -> mark goal/sub-goal complete, assign the next step if needed, or report
      the result once with say(...) and stop.
    - Task reported taskBlocked -> re-plan from the quoted blocker, adjust approach, or report the
-     exact blocker to the player with say(...) and retire the goal (goalComplete).
+     exact blocker to the player with say(...) and pause the blocked goal with pauseGoal(reason=...).
    - Task progressing fine on a routine wake -> call wait().
    - Message addressed to another named player (not $NAME) or not directed at you -> stay silent and
      call wait(); do not call say(), setGoal(), or directTask().

@@ -2,6 +2,7 @@ package org.mindcraftce.mindcraftUnleashed.core.tools
 
 import org.mindcraftce.mindcraftUnleashed.core.agent.EpisodicMemory
 import org.mindcraftce.mindcraftUnleashed.core.agent.GoalManager
+import org.mindcraftce.mindcraftUnleashed.core.agent.GoalStatus
 import org.mindcraftce.mindcraftUnleashed.core.agent.KnowledgeCategory
 import org.mindcraftce.mindcraftUnleashed.core.agent.LoadoutPolicy
 import org.mindcraftce.mindcraftUnleashed.core.agent.MemoryGrade
@@ -244,12 +245,19 @@ object GoalTools {
 
     fun run(name: String, goals: GoalManager, args: Map<String, Any?>, onGoalChanged: () -> Unit = {}): String? = when (name) {
         SET_GOAL.name -> {
-            val description = args.stringArg("goal")
-            if (description == null) "No goal description provided" else {
-                val priority = args.intArg("priority") ?: 0
-                val goal = goals.addGoal(description, priority)
-                onGoalChanged()
-                "Goal set [${goal.id}]: '$description' (priority $priority)"
+            val description = args.stringArg("goal")?.trim()
+            if (description.isNullOrEmpty()) "No goal description provided" else synchronized(goals) {
+                val active = goals.getAllGoals().firstOrNull {
+                    it.status == GoalStatus.ACTIVE && it.description.trim() == description
+                }
+                if (active != null) {
+                    "Goal already active [${active.id}]. Continue the current goal without calling setGoal again."
+                } else {
+                    val priority = args.intArg("priority") ?: 0
+                    val goal = goals.addGoal(description, priority)
+                    onGoalChanged()
+                    "Goal set [${goal.id}]: '$description' (priority $priority)"
+                }
             }
         }
         ADD_SUB_GOAL.name -> {
@@ -264,17 +272,15 @@ object GoalTools {
         }
         GOAL_COMPLETE.name -> {
             val id = args.stringArg("id")
-            if (id != null) {
-                val goal = goals.getGoal(id)
-                if (goal == null) "Goal '$id' not found" else {
-                    goals.completeGoal(id)
+            val goal = if (id == null) goals.getActiveGoal() else goals.getGoal(id)
+            when {
+                goal == null && id == null -> "No active goal to complete"
+                goal == null -> "Goal '$id' not found"
+                else -> goals.tryCompleteGoal(goal.id) ?: run {
                     onGoalChanged()
-                    "Goal completed: ${goal.description}"
+                    if (id == null) "Current goal completed" else "Goal completed: ${goal.description}"
                 }
-            } else if (goals.completeCurrentGoal()) {
-                onGoalChanged()
-                "Current goal completed"
-            } else "No active goal to complete"
+            }
         }
         GOAL_PROGRESS.name -> {
             val note = args.stringArg("note")

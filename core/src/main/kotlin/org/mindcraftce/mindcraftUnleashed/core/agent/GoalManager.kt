@@ -24,6 +24,13 @@ data class Goal(
 )
 
 class GoalManager {
+    // External hosts without Minecraft inventory access retain manual goal completion.
+    private val enchantedGear: (() -> EnchantedGear?)?
+
+    constructor() { enchantedGear = null }
+
+    internal constructor(readGear: () -> EnchantedGear?) { enchantedGear = readGear }
+
     private val goals = mutableListOf<Goal>()
 
     @Volatile
@@ -60,8 +67,22 @@ class GoalManager {
         return null
     }
 
-    @Synchronized fun completeGoal(id: String): Boolean {
-        val goal = getGoal(id) ?: return false
+    fun completeGoal(id: String): Boolean = tryCompleteGoal(id) == null
+
+    // A parent also completes its unfinished descendants. Verify them before changing any status.
+    private fun missingEquipment(goal: Goal): String? {
+        if (enchantedGear == null) return null
+        if (goal.status == GoalStatus.ACTIVE || goal.status == GoalStatus.PAUSED) {
+            val requirement = EnchantedGearGoal.parse(goal.description)
+            if (requirement != null) requirement.missing(enchantedGear())?.let { return it }
+        }
+        return goal.subGoals.firstNotNullOfOrNull(::missingEquipment)
+    }
+
+    /** Returns the reason completion was refused, or null on success. */
+    @Synchronized internal fun tryCompleteGoal(id: String): String? {
+        val goal = getGoal(id) ?: return "Goal '$id' not found"
+        missingEquipment(goal)?.let { return "Error: Goal incomplete. $it" }
         goal.status = GoalStatus.COMPLETED
         goal.waitingOn = null
         fun completeDescendants(children: List<Goal>) {
@@ -74,7 +95,7 @@ class GoalManager {
             }
         }
         completeDescendants(goal.subGoals)
-        return true
+        return null
     }
 
     @Synchronized fun pauseGoal(id: String, waitingOn: String? = null, reason: String? = null): Boolean {
@@ -209,16 +230,30 @@ class GoalManager {
         goals.sortByDescending { it.priority }
     }
 
+    // Standalone targets use the automatic check. Ask about compound goals only when
+    // their equipment requirements are met, then recheck before applying the answer.
+    internal fun needsModelCheck(goal: Goal): Boolean {
+        if (goal.status != GoalStatus.ACTIVE || parseTarget(goal.description) != null) return false
+        val gear = EnchantedGearGoal.parse(goal.description) ?: return true
+        return enchantedGear == null || (!gear.standalone && gear.missing(enchantedGear()) == null)
+    }
+
+    // Decisions may return after the operator has paused or replaced the active goal.
+    @Synchronized internal fun completeIfActive(parentId: String, id: String): Boolean {
+        val active = getActiveGoal() ?: return false
+        if (active.id != parentId) return false
+        if (id != active.id && active.subGoals.none { it.id == id && it.status == GoalStatus.ACTIVE }) return false
+        return completeGoal(id)
+    }
+
     fun checkAutomaticGoals(isSatisfied: (GoalTarget) -> Boolean): List<String> {
         val snapshot = synchronized(this) { getActiveGoal()?.let(::deepCopyGoal) } ?: return emptyList()
         val completed = mutableListOf<String>()
-        for (sub in snapshot.subGoals) {
-            if (sub.status == GoalStatus.ACTIVE && parseTarget(sub.description)?.let(isSatisfied) == true && completeGoal(sub.id)) {
-                completed.add(sub.description)
-            }
-        }
-        if (snapshot.status == GoalStatus.ACTIVE && parseTarget(snapshot.description)?.let(isSatisfied) == true && completeGoal(snapshot.id)) {
-            completed.add(snapshot.description)
+        for (goal in snapshot.subGoals + snapshot) {
+            if (goal.status != GoalStatus.ACTIVE) continue
+            val gearOnly = enchantedGear != null && EnchantedGearGoal.parse(goal.description)?.standalone == true
+            if (!gearOnly && parseTarget(goal.description)?.let(isSatisfied) != true) continue
+            if (completeIfActive(snapshot.id, goal.id)) completed.add(goal.description)
         }
         return completed
     }
