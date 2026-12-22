@@ -59,14 +59,13 @@ function App() {
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const [stopping, setStopping] = useState(false)
-  const [goals, refreshGoals, goalError] = usePoll('goals')
   const [status, refresh, statusError] = usePoll('status')
   const [config, loadConfig] = usePoll('config', 30000)
   const [training, loadTraining] = usePoll('training', 30000)
   const { events, online, historyError, visionSeq } = useStream(refresh)
   const scope = status?.connected ? status.operatorScope : null
   const plans = usePlans(status?.name, scope)
-  const goal = goals?.find(g => g.status === 'ACTIVE')
+  const goal = status?.openGoals?.find(g => g.status === 'ACTIVE')
   const player = status?.name || 'the player'
   const disabled = !status?.connected || !!statusError || !online
   const pause = status?.paused
@@ -117,7 +116,6 @@ function App() {
     try {
       await request(path, {})
       await refresh()
-      if (path === 'stop') refreshGoals()
     } catch (e) { setError(e.message) }
     finally { markBusy(false) }
   }
@@ -127,7 +125,6 @@ function App() {
     const result = await request('operator', { message }, undefined, { 'X-Operator-Scope': scope })
     if (result.status !== 'accepted') throw new Error('Check the current goal before trying again.')
     refresh()
-    refreshGoals()
     if (!plans.accepted(message, review)) {
       setError('Goal accepted. Another tab edited this conversation, so the new goal is only shown in player status.')
     }
@@ -187,7 +184,7 @@ function App() {
       </>}
     </main>
     {view && <Inspector view={view} close={() => setView(null)} status={status} config={config} refresh={loadConfig}
-      goals={goals} goalError={goalError} disabled={disabled} events={events} visionSeq={visionSeq} training={training} setShare={setShare} openPack={() => setPack(true)}/>}
+      goalError={statusError} disabled={disabled} events={events} visionSeq={visionSeq} training={training} setShare={setShare} openPack={() => setPack(true)}/>}
     <SettingsModal open={settings} onClose={() => setSettings(false)} onSaved={loadConfig}/>
     {share && <ShareModal mode={share} onClose={() => setShare(null)} onChanged={loadTraining}/>}
     {pack && <PackDevModal onClose={() => setPack(false)} onChanged={() => {}}/>}

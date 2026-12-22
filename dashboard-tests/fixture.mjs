@@ -104,7 +104,7 @@ export async function serveDeck() {
       return json({ paused: status.paused });
     }
     switch (pathname) {
-      case '/api/status': return json(status);
+      case '/api/status': return json({ ...status, openGoals: deck.goals });
       case '/api/brain/history': return json(events.filter(e => e.id > Number(searchParams.get('since'))));
       case '/api/config': return json(config);
       case '/api/settings': return json(settings);

@@ -161,7 +161,7 @@ function RefreshWorker({ scope, disabled }) {
   </section>
 }
 
-export function Inspector({ view, close, status, config, refresh, goals, goalError, disabled, events, visionSeq, training, setShare, openPack }) {
+export function Inspector({ view, close, status, config, refresh, goalError, disabled, events, visionSeq, training, setShare, openPack }) {
   const [pack] = usePoll(view === 'Session' ? 'packdev' : null, 30000)
   const calls = events.filter(e => e.type === 'llm_response')
   const tokens = calls.reduce((sum,e) => sum + Number(e.data.prompt_tokens || 0) + Number(e.data.completion_tokens || 0), 0)
@@ -171,7 +171,7 @@ export function Inspector({ view, close, status, config, refresh, goals, goalErr
       {view === 'Player' && <>
         {status && <Player status={status}/>}
         {status?.connected && <Inventory key={status.operatorScope}/>}
-        <Tasks status={status || {}} goals={goals} error={goalError}/>
+        <Tasks status={status || {}} goals={status?.openGoals} error={goalError}/>
       </>}
       {view === 'World' && <WebMap status={status || {}} fallback={<World status={status || {}} visionSeq={visionSeq}/>}/>}
       {view === 'Behavior' && <Behavior config={config} refresh={refresh}/>}

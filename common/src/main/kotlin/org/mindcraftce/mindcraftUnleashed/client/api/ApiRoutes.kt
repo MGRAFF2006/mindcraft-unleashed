@@ -38,6 +38,8 @@ import org.mindcraftce.mindcraftUnleashed.client.training.Consent
 import org.mindcraftce.mindcraftUnleashed.client.training.ShareOptions
 import org.mindcraftce.mindcraftUnleashed.client.voice.VoiceProbe
 import org.mindcraftce.mindcraftUnleashed.core.WireJson
+import org.mindcraftce.mindcraftUnleashed.core.agent.Goal
+import org.mindcraftce.mindcraftUnleashed.core.agent.GoalStatus
 import org.mindcraftce.mindcraftUnleashed.core.agent.TaskDirective
 import org.mindcraftce.mindcraftUnleashed.core.api.BrainEvent
 import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
@@ -102,6 +104,25 @@ object ApiRoutes {
         ?.firstOrNull { it.startsWith("$name=") }?.substringAfter("=")
         ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
 
+    private fun goalsJson(goals: List<Goal>) = buildJsonArray {
+        for (goal in goals) addJsonObject {
+            put("id", goal.id)
+            put("description", goal.description)
+            put("priority", goal.priority)
+            put("status", goal.status.name)
+            goal.waitingOn?.let { put("waitingOn", it) }
+            putJsonArray("subGoals") {
+                for (sub in goal.subGoals) addJsonObject {
+                    put("id", sub.id)
+                    put("description", sub.description)
+                    put("status", sub.status.name)
+                    sub.waitingOn?.let { put("waitingOn", it) }
+                }
+            }
+            goal.progressLog.lastOrNull()?.let { put("lastProgress", it) }
+        }
+    }
+
     fun register(server: HttpServer, agent: Agent, authKey: String) = with(server) {
         val config = agent.config
 
@@ -136,7 +157,11 @@ object ApiRoutes {
                     }
                 }
                 put("action", agent.actionManager.currentAction ?: "idle")
-                put("goal", agent.selfPrompter.currentGoal ?: "")
+                val openGoals = agent.goalManager.getAllGoals().filter {
+                    it.status == GoalStatus.ACTIVE || it.status == GoalStatus.PAUSED
+                }
+                put("goal", openGoals.firstOrNull { it.status == GoalStatus.ACTIVE }?.description ?: "")
+                put("openGoals", goalsJson(openGoals))
                 put("objective", agent.currentDirective?.objective ?: "")
                 put("taskModel", agent.taskModelLabelFor(agent.currentDirective))
                 put("brain_enabled", config.behavior.brainEnabled)
@@ -295,24 +320,7 @@ object ApiRoutes {
         }
 
         route("/api/goals", authKey, "GET") { ex ->
-            sendJson(ex, 200, buildJsonArray {
-                for (goal in agent.goalManager.getAllGoals()) addJsonObject {
-                    put("id", goal.id)
-                    put("description", goal.description)
-                    put("priority", goal.priority)
-                    put("status", goal.status.name)
-                    goal.waitingOn?.let { put("waitingOn", it) }
-                    putJsonArray("subGoals") {
-                        for (sub in goal.subGoals) addJsonObject {
-                            put("id", sub.id)
-                            put("description", sub.description)
-                            put("status", sub.status.name)
-                            sub.waitingOn?.let { put("waitingOn", it) }
-                        }
-                    }
-                    goal.progressLog.lastOrNull()?.let { put("lastProgress", it) }
-                }
-            })
+            sendJson(ex, 200, goalsJson(agent.goalManager.getAllGoals()))
         }
 
         route("/api/stop", authKey) { ex ->

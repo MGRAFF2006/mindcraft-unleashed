@@ -515,3 +515,19 @@ test('a new build reloads the connected deck once after review and restores the 
   expect(deck.connections).toBe(before + 1);
   expect(deck.posts).toEqual([]);
 });
+
+test('switching servers replaces progress and goal warnings with the status snapshot', async ({ page, deck }) => {
+  deck.goals = [{ id:'a', status:'ACTIVE', description:'Mine stone', lastProgress:'Found a cave' }];
+  await page.reload();
+  const work = page.getByRole('region', { name:'Current work' });
+  await expect(work).toContainText('Found a cave');
+  await page.route('**/api/goals', route => route.abort());
+  deck.status.operatorScope = 'world-b';
+  deck.goals = [{ id:'b', status:'ACTIVE', description:'Build shelter' }];
+  await expect(work).toContainText('Build shelter', { timeout:8000 });
+  await expect(work).not.toContainText('Found a cave');
+  await textbox(page, 'Message').fill('Mine stone');
+  await button(page, 'Review goal').click();
+  await expect(page.getByRole('dialog')).toContainText('current goal will pause');
+  expect(deck.posts).toHaveLength(0);
+});
