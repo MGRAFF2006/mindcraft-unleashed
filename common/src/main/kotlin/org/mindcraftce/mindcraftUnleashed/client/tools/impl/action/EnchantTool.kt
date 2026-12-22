@@ -108,6 +108,7 @@ object EnchantTool : TypedTool {
         private val client = agent.client
         private val inventory = player.inventory
         private val name = gear.itemId.path
+        private var opening = false
         private var menu: EnchantmentMenu? = null
 
         private fun inInventory() = client.player === player && player.containerMenu === player.inventoryMenu &&
@@ -134,8 +135,10 @@ object EnchantTool : TypedTool {
                 }
                 if (!ready) return failed("Cannot prepare $name. Close other menus and free an inventory slot.",
                     ToolCodes.MISSING_ITEM)
+                opening = true
                 val table = agent.blockInteraction.interactAndAwait(pos) as? EnchantmentMenu
                     ?: return failed("Could not open the enchanting_table at ${pos.toShortString()}", ToolCodes.OPEN_FAILED)
+                opening = false
                 menu = table
                 enchant(table, tier)
             } finally {
@@ -204,7 +207,10 @@ object EnchantTool : TypedTool {
         // another piece with the same enchantments was already in the inventory.
         private suspend fun closeAndRestore(): Boolean {
             val (target, before) = onMainThread {
-                val table = menu?.takeIf { active(it) } ?: return@onMainThread gear to 0
+                // An interruption can arrive after the server opens the menu but before
+                // interactAndAwait returns its synchronized contents.
+                val opened = if (opening) player.containerMenu as? EnchantmentMenu else menu
+                val table = opened?.takeIf { active(it) } ?: return@onMainThread gear to 0
                 val stack = table.slots[GEAR_SLOT].item
                 val target = stack.takeIf { ItemStack.isSameItem(it, gear) }?.copy()
                 val count = if (target == null) 0 else inventory.nonEquipmentItems.count { ItemStack.matches(it, target) }
