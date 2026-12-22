@@ -204,7 +204,7 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
         val supplies = "Diamond gear assembled. ${remaining.size} unenchanted. Still need ${needs.joinToString(", ")}.$surface"
         if (!needTable) return RoutineStep.Blocked(supplies)
         return RoutineStep.ContinueWithWorker("$supplies Gather the missing supplies safely, then obtain the " +
-            "enchanting_table and enchant each remaining piece. Use total inventory targets for obtain. " +
+            "enchanting_table and enchant each remaining piece. For obtain use total targets (4 obsidian, 3 sugar_cane, 1 leather) only for missing ingredients. " +
             "Choose the order from current conditions. Report actual blockers with taskBlocked.")
     }
 }

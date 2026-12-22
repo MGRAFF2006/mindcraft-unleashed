@@ -247,6 +247,16 @@ class TaskLoopTest {
         assertTrue(h.history.getMessages().none { it.content.orEmpty().contains("Find cane.") })
     }
 
+    @Test fun retaskAfterHandoffCannotReadTheOldBriefingBeforeCompaction() {
+        val h = host()
+        events.subscribe {
+            if (it.type == "routine_worker_handoff") h.directive = TaskDirective("Return home")
+        }
+        h.script = { calls(done) }
+        h.startRoutine { RoutineStep.ContinueWithWorker("Find cane.") }
+        assertTrue(h.requests.single().none { it.content.orEmpty().contains("Find cane.") })
+    }
+
     @Test fun staleRoutineCannotHandOffToTheWorker() {
         val stopped = host()
         stopped.startRoutine {
