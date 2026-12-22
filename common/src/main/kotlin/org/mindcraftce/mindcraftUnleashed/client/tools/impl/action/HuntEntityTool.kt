@@ -55,6 +55,17 @@ object HuntEntityTool : TypedTool {
         else ToolResult.blocked(reason, reason, ToolCodes.NOT_FOUND)
     }
 
+    internal suspend fun surfaceHint(agent: Agent, entityType: String, progress: String? = null): ToolResult? =
+        onMainThread {
+            val world = agent.client.level ?: return@onMainThread null
+            val player = agent.client.player ?: return@onMainThread null
+            if (agent.client.singleplayerServer?.isPublished != false || world.dimension() != Level.OVERWORLD ||
+                agent.client.gameMode?.playerMode != GameType.SURVIVAL) return@onMainThread null
+            val feet = player.blockPosition()
+            val surfaceY = world.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, feet.x, feet.z)
+            undergroundStop(entityType, feet.y, surfaceY, progress)
+        }
+
     override suspend fun perform(agent: Agent, args: Map<String, Any?>): ToolResult {
         val entityType = args.stringArg("entityType")?.takeIf { it.isNotBlank() }
             ?: return ToolResult.failed("No entity type provided", ToolCodes.BAD_ARGS)
@@ -116,14 +127,7 @@ object HuntEntityTool : TypedTool {
             if (!agent.navigation.isAvailable)
                 return ToolResult.failed("No $entityType nearby and searching for more requires Baritone.", ToolCodes.NOT_FOUND)
 
-            onMainThread {
-                val world = agent.client.level ?: return@onMainThread null
-                if (agent.client.singleplayerServer?.isPublished != false || world.dimension() != Level.OVERWORLD ||
-                    agent.client.gameMode?.playerMode != GameType.SURVIVAL) return@onMainThread null
-                val feet = player.blockPosition()
-                val surfaceY = world.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, feet.x, feet.z)
-                undergroundStop(entityType, feet.y, surfaceY, if (killed > 0) killedText() else null)
-            }?.let { return it }
+            surfaceHint(agent, entityType, if (killed > 0) killedText() else null)?.let { return it }
 
             leg++
             val pos = player.blockPosition()

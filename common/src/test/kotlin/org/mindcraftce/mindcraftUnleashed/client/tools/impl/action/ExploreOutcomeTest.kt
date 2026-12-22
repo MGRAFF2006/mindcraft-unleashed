@@ -1,5 +1,6 @@
 package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
+import net.minecraft.core.BlockPos
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -10,6 +11,15 @@ import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
 class ExploreOutcomeTest {
     private fun outcome(result: PathResult, end: Pair<Int, Int>) =
         ExploreTool.outcome("north", "oak_log", result, 0 to -51, end, 0 to -251, 3, 256, "(${end.first}, -60, ${end.second})")
+
+    @Test
+    fun sightingDirtAboveDoesNotImplyTravelAwayFromLava() {
+        val start = BlockPos(-128, -5, -193)
+        val sighting = ExploreTool.sighting("dirt at (-139, 7, -185)", start, start.above())
+        assertTrue("You are at (-128, -4, -193)" in sighting)
+        assertTrue("displacement: 0 blocks" in sighting)
+        assertTrue("displacement: 13 blocks" in ExploreTool.sighting("cow", start, start.offset(5, 1, 12)))
+    }
 
     @Test
     fun legEndingNearStartIsBlockedRegardless() {
