@@ -512,10 +512,8 @@ class Crafting(
         // logs burn better as planks (1.5 vs 6 smelts) and the 2x2 grid is unavailable once the furnace opens
         FuelPolicy.choose(onMainThread { InventorySnapshot.furnaceInventory(player) }, batch, reserved)
             ?.takeIf { it.craftPlanksFromLogs > 0 }
-            ?.let {
-                val planks = craft(Identifier.parse(it.item), it.count)
-                if (planks.outputBlocked) return SmeltResult(false, 0, planks.message)
-            }
+            // Optional optimization. An existing furnace can already have fuel.
+            ?.let { craft(Identifier.parse(it.item), it.count) }
 
         val candidates = furnacesWorthReusing(findFurnaces(itemId, 16, 8))
 
