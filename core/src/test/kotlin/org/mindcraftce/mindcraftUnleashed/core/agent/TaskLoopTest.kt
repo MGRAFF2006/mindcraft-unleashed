@@ -221,6 +221,37 @@ class TaskLoopTest {
         assertEquals("done", endReason)
     }
 
+    @Test fun knownSuppliesContinueInTheSameWorkerTurnWithoutABlocker() {
+        val h = host()
+        val assignment = h.directive
+        var closed = false
+        h.script = { calls(done) }
+        h.startRoutine(close = { closed = true }) { RoutineStep.ContinueWithWorker("Gather 4 obsidian.") }
+        assertTrue(closed)
+        assertTrue(assignment === h.directive)
+        assertNull(h.blocker)
+        assertTrue(h.requests.single().any {
+            it.content.orEmpty().contains("Gather 4 obsidian.") && it.content.orEmpty().contains("Check the furnace.")
+        })
+        assertEquals(listOf("taskDone"), h.ran.map { it.first })
+        assertEquals("done", endReason)
+    }
+
+    @Test fun staleRoutineCannotHandOffToTheWorker() {
+        val stopped = host()
+        stopped.startRoutine {
+            stopped.loop.stop()
+            RoutineStep.ContinueWithWorker("Find cane.")
+        }
+        assertTrue(stopped.requests.isEmpty())
+        val changed = host()
+        changed.startRoutine {
+            changed.goalManager.addGoal("Return home", priority = 10)
+            RoutineStep.ContinueWithWorker("Find cane.")
+        }
+        assertTrue(changed.requests.isEmpty())
+    }
+
     @Test fun inventoryCheckDuringPickupKeepsTheLastAction() {
         val h = host()
         h.onTool = { _, _ ->

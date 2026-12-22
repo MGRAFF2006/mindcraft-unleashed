@@ -494,6 +494,12 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         if (step !is RoutineStep.Call) {
             retireRoutine(plan)
             when (step) {
+                is RoutineStep.ContinueWithWorker -> {
+                    // Same assignment, grants and budget. Re-enter the loop for pending stops or corrections.
+                    agent.history.addUserMessage("SYSTEM", plan.withAdvice(step.briefing))
+                    agent.events.emit("routine_worker_handoff")
+                    return RoutineOutcome.REASSESS
+                }
                 is RoutineStep.Done -> agent.signalTaskComplete(plan.withAdvice(step.summary))
                 is RoutineStep.Blocked -> agent.signalTaskBlocked(plan.withAdvice(step.reason))
             }
