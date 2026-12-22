@@ -34,6 +34,15 @@ class AcquisitionRunnerTest {
         RecipeResolver.plan(recipes, inventory, AcquisitionRegistry::isPlannerLeaf, target, count)
 
     @Test
+    fun distinguishAnAlreadyMetTargetFromAnAdditionalAmount() {
+        val more = ObtainTool.alreadyHeldMessage("obsidian", have = 3, count = 1)
+        assertTrue("No obsidian gathered" in more && "Already holding 3" in more)
+        assertTrue("""obtain(item="obsidian", count=4)""" in more)
+        val exact = ObtainTool.alreadyHeldMessage("diamond_pickaxe", have = 1, count = 1)
+        assertTrue("Already holding 1" in exact && "obtain(" !in exact)
+    }
+
+    @Test
     fun fullBagsOnlyStopGatheringWhenTheItemCannotStack() {
         assertNull(ObtainTool.pickupBlocker("leather", 0, -1))
         assertNull(ObtainTool.pickupBlocker("obsidian", -1, 0))
