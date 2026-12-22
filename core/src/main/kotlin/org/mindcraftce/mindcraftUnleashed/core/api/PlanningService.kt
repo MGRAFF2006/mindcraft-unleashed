@@ -37,6 +37,13 @@ internal class PlanningService(private val budget: BudgetGuard, private val crea
     private val active = AtomicReference<Active?>()
     private var cached: Pair<LlmConfig, LlmClient>? = null
 
+    @Volatile private var closed = false
+
+    fun close() {
+        closed = true
+        active.get()?.job?.cancel()
+    }
+
     fun cancelBrief() {
         active.get()?.takeIf { it.background }?.job?.cancel()
     }
@@ -114,6 +121,7 @@ internal class PlanningService(private val budget: BudgetGuard, private val crea
                     return@coroutineScope error(429, "Another planning request is running. Try again shortly.")
                 }
                 try {
+                    if (closed) return@coroutineScope error(409, "World disconnected.")
                     complete(config, messages)
                 } finally {
                     active.set(null)

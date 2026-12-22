@@ -30,6 +30,7 @@ import org.graalvm.polyglot.proxy.ProxyObject
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.cleanup
 import org.mindcraftce.mindcraftUnleashed.client.compat.currentScreen
+import org.mindcraftce.mindcraftUnleashed.client.platform.OperatorScreen
 import org.mindcraftce.mindcraftUnleashed.client.compat.showScreen
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.platform.Platform
@@ -197,18 +198,20 @@ object ScriptApi {
     class ScreenBinding(private val rt: Runtime) {
         private val client get() = rt.agent.client
 
-        @ScriptAccessible fun isOpen(): Boolean = client.currentScreen() != null
+        private fun scriptScreen() = client.currentScreen()?.takeUnless { it is OperatorScreen }
 
-        @ScriptAccessible fun title(): String? = client.currentScreen()?.title?.string
+        @ScriptAccessible fun isOpen(): Boolean = scriptScreen() != null
 
-        @ScriptAccessible fun kind(): String? = client.currentScreen()?.javaClass?.name
+        @ScriptAccessible fun title(): String? = scriptScreen()?.title?.string
+
+        @ScriptAccessible fun kind(): String? = scriptScreen()?.javaClass?.name
 
         @ScriptAccessible
         fun type(text: String): Boolean {
             rt.requireAction("screen.type")
             return inCaller(rt) {
                 onMainThread {
-                    val screen = client.currentScreen() ?: return@onMainThread false
+                    val screen = scriptScreen() ?: return@onMainThread false
                     text.codePoints().forEach { screen.charTyped(CharacterEvent(it)) }
                     true
                 }
@@ -223,12 +226,12 @@ object ScriptApi {
             val (key, mods) = ScreenKeys.parse(spec) ?: throw IllegalArgumentException("unknown key '$spec'")
             val chord = ScreenKeys.modifierKeys(mods) + key
             return inCaller(rt) {
-                if (onMainThread { client.currentScreen() } == null) return@inCaller false
+                if (onMainThread { scriptScreen() } == null) return@inCaller false
                 try {
-                    onMainThread { client.currentScreen()?.let { s -> chord.forEach { s.keyPressed(KeyEvent(it, 0, mods)) } } }
+                    onMainThread { scriptScreen()?.let { s -> chord.forEach { s.keyPressed(KeyEvent(it, 0, mods)) } } }
                     delay(ms.coerceIn(30, 5_000).toLong())
                 } finally {
-                    cleanup { onMainThread { client.currentScreen()?.let { s -> chord.reversed().forEach { s.keyReleased(KeyEvent(it, 0, mods)) } } } }
+                    cleanup { onMainThread { scriptScreen()?.let { s -> chord.reversed().forEach { s.keyReleased(KeyEvent(it, 0, mods)) } } } }
                 }
                 true
             }
@@ -239,13 +242,14 @@ object ScriptApi {
             rt.requireAction("screen.close")
             return inCaller(rt) {
                 onMainThread {
+                    if (client.currentScreen() is OperatorScreen) return@onMainThread false
                     val player = client.player
                     when {
                         player != null && player.containerMenu !== player.inventoryMenu -> {
                             player.closeContainer()
                             true
                         }
-                        client.currentScreen() != null -> {
+                        scriptScreen() != null -> {
                             client.showScreen(null)
                             true
                         }

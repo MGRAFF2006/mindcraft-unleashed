@@ -103,6 +103,19 @@ class PlanningServiceTest {
     }
 
     @Test
+    fun disconnectCancelsDiscussionAndRejectsLateRequests() = runBlocking {
+        val waiting = CompletableDeferred<Unit>()
+        respond = { waiting.await(); answer }
+        val conversation = async(start = CoroutineStart.UNDISPATCHED) { service.plan(config, request) }
+        service.close()
+        assertEquals(409, withTimeout(3_000) { conversation.await().status })
+        waiting.complete(Unit)
+        assertEquals(409, service.plan(config, request).status)
+        assertNull(service.brief(config, "Camp", "", ""))
+        assertEquals(1, seen.size)
+    }
+
+    @Test
     fun stoppingPlayerWorkCancelsOnlyTheCurrentBrief() = runBlocking {
         val waiting = CompletableDeferred<Unit>()
         respond = { waiting.await(); answer }

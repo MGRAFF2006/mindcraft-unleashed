@@ -11,6 +11,7 @@ import org.mindcraftce.mindcraftUnleashed.client.compat.currentScreen
 import org.mindcraftce.mindcraftUnleashed.client.config.MindcraftConfig
 import org.mindcraftce.mindcraftUnleashed.client.knowledge.research.ResearchWorld
 import org.mindcraftce.mindcraftUnleashed.client.persistence.ProfileLoader
+import org.mindcraftce.mindcraftUnleashed.core.agent.BudgetGuard
 import org.mindcraftce.mindcraftUnleashed.core.config.ConfigRefs
 import org.slf4j.LoggerFactory
 
@@ -18,6 +19,8 @@ object AutoConnect {
     private val logger = LoggerFactory.getLogger("MindcraftConnect")
     private var connected = false
     private var connectAttempted = false
+    // Spend limits follow the client session across world changes.
+    private var budget: BudgetGuard? = null
     private var tickDelay = 0
     private var config: MindcraftConfig? = null
     private var configRefs = ConfigRefs.NONE
@@ -70,7 +73,9 @@ object AutoConnect {
         val config = config ?: return
         logger.info("Connected to server")
         connected = true
-        val agent = Agent(config, ProfileLoader.load(client.gameDirectory.toPath(), config.profile), client, configRefs)
+        val gameDir = client.gameDirectory.toPath()
+        val meter = budget ?: Agent.createBudget(config, gameDir).also { budget = it }
+        val agent = Agent(config, ProfileLoader.load(gameDir, config.profile), client, configRefs, meter)
         agent.start()
         onConnected?.invoke(agent)
     }

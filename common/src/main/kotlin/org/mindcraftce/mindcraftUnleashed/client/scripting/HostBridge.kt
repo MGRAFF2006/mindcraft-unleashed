@@ -10,6 +10,7 @@ import net.minecraft.network.chat.Component
 import net.minecraft.resources.Identifier
 import org.graalvm.polyglot.Value
 import org.mindcraftce.mindcraftUnleashed.client.compat.currentScreen
+import org.mindcraftce.mindcraftUnleashed.client.platform.OperatorScreen
 import java.lang.reflect.AccessibleObject
 import java.lang.reflect.Array as ReflectArray
 import java.lang.reflect.Executable
@@ -32,7 +33,7 @@ class HostBinding(private val prefixes: List<String>, private val packId: String
     private fun client(): Minecraft? = runCatching { Minecraft.getInstance() }.getOrNull()
 
     @ScriptAccessible
-    fun screen(): Any? = client()?.currentScreen()?.let { Handle(it, this) }
+    fun screen(): Any? = client()?.currentScreen()?.takeUnless { it is OperatorScreen }?.let { Handle(it, this) }
 
     @ScriptAccessible
     fun menu(): Any? {

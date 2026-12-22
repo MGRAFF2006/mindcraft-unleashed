@@ -121,7 +121,8 @@ class Agent(
     val config: MindcraftConfig,
     val profile: BotProfile,
     val client: Minecraft,
-    configRefs: ConfigRefs = ConfigRefs.NONE
+    configRefs: ConfigRefs = ConfigRefs.NONE,
+    val budget: BudgetGuard = createBudget(config, client.gameDirectory.toPath())
 ) : TaskHost<Tool>, BrainHost<Tool> {
     private val logger = LoggerFactory.getLogger("MindcraftAgent")
     override val events = BrainEventBus
@@ -133,7 +134,6 @@ class Agent(
     val gameDir: Path = client.gameDirectory.toPath()
     val dataDir: Path = gameDir.resolve("mindcraft")
 
-    val budget = BudgetGuard({ config.llm.budget }, store = BudgetDayFile(dataDir.resolve("budget.json")), onChange = ::onBudgetChange)
     internal val planner = PlanningService(budget) { LlmProvider.create(it) }
     internal val operator = OperatorSession(this)
     override val llmPaused: Boolean get() = budget.paused
@@ -1464,26 +1464,6 @@ class Agent(
         return last.takeIf { judged }
     }
 
-    private fun onBudgetChange(change: BudgetGuard.Change) {
-        fun number(limit: String, v: Double) = if (limit == "tokensPerHour") v.toLong().toString() else v.toString()
-        fun amount(limit: String, v: Double) = if (limit == "tokensPerHour") "${v.toLong()} tokens" else UsageFormat.cost(v, 4)
-        when (change) {
-            is BudgetGuard.Change.Warning -> {
-                logger.warn("LLM budget: {} of {} {} used", amount(change.limit, change.used), change.limit, amount(change.limit, change.max))
-                BrainEventBus.emit("budget_warning", mapOf("limit" to change.limit, "used" to number(change.limit, change.used), "max" to number(change.limit, change.max)))
-            }
-            is BudgetGuard.Change.Paused -> {
-                logger.warn("LLM budget {} reached ({}), pausing Brain and Task", change.limit, amount(change.limit, change.max))
-                BrainEventBus.emit("budget_paused", mapOf("limit" to change.limit, "used" to number(change.limit, change.used), "max" to number(change.limit, change.max)))
-                // Planning shares the budget. Keep limit notifications local to the log and dashboard.
-            }
-            BudgetGuard.Change.Resumed -> {
-                logger.info("LLM budget: calls resume")
-                BrainEventBus.emit("budget_resumed")
-            }
-        }
-    }
-
     fun sendChat(message: String) {
         val cleaned = message.filter { it.code in 32..126 || (it.code in 160..254 && it.code != 167) }
             .let { if (it.length > 256) it.take(253) + "..." else it }
@@ -1502,6 +1482,7 @@ class Agent(
 
     fun shutdown() {
         disconnected = true
+        planner.close()
         storage.save()
         preemptTask()
         packDev.stop()
@@ -1519,6 +1500,33 @@ class Agent(
     }
 
     companion object {
+        internal fun createBudget(config: MindcraftConfig, gameDir: Path) = BudgetGuard(
+            { config.llm.budget },
+            store = BudgetDayFile(gameDir.resolve("mindcraft/budget.json")),
+            onChange = ::onBudgetChange
+        )
+
+        private fun onBudgetChange(change: BudgetGuard.Change) {
+            val logger = LoggerFactory.getLogger("MindcraftAgent")
+            fun number(limit: String, v: Double) = if (limit == "tokensPerHour") v.toLong().toString() else v.toString()
+            fun amount(limit: String, v: Double) = if (limit == "tokensPerHour") "${v.toLong()} tokens" else UsageFormat.cost(v, 4)
+            when (change) {
+                is BudgetGuard.Change.Warning -> {
+                    logger.warn("LLM budget: {} of {} {} used", amount(change.limit, change.used), change.limit, amount(change.limit, change.max))
+                    BrainEventBus.emit("budget_warning", mapOf("limit" to change.limit, "used" to number(change.limit, change.used), "max" to number(change.limit, change.max)))
+                }
+                is BudgetGuard.Change.Paused -> {
+                    logger.warn("LLM budget {} reached ({}), pausing Brain and Task", change.limit, amount(change.limit, change.max))
+                    BrainEventBus.emit("budget_paused", mapOf("limit" to change.limit, "used" to number(change.limit, change.used), "max" to number(change.limit, change.max)))
+                    // Planning shares the budget. Keep limit notifications local to the log and dashboard.
+                }
+                BudgetGuard.Change.Resumed -> {
+                    logger.info("LLM budget: calls resume")
+                    BrainEventBus.emit("budget_resumed")
+                }
+            }
+        }
+
         private const val GOAL_CHECK_INTERVAL_MS = 20_000L
         private const val PERIODIC_REFLECT_INTERVAL_MS = 12 * 60_000L
         private const val SOCIAL_FRONT_END_TIMEOUT_MS = 8_000L
