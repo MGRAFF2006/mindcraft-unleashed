@@ -79,10 +79,29 @@ object GoToYLevelTool : TypedTool {
         }
 
         if (y < startY - ARRIVAL_SLACK) MiningRequirements.preparePickaxe(agent)
-        val nav = agent.navigation.goToYLevelOutcome(y)
+        val climb = onMainThread {
+            if (!agent.activeSurvivalHelper() || !agent.config.behavior.fastMacros ||
+                player !== agent.client.player || player.blockPosition() != startPos) return@onMainThread null
+            val level = agent.client.level ?: return@onMainThread null
+            agent.navigation.hazardAborts.climbTarget(agent.currentDimension(), startPos, y, System.currentTimeMillis())
+                ?.takeIf { target ->
+                    agent.navigation.recentBlockHazardAbort(target, startPos) == null &&
+                        agent.navigation.recentFailCount(target) == 0 &&
+                        BlockPos.betweenClosed(target.offset(-1, -1, -1), target.offset(1, 2, 1)).none {
+                            !level.hasChunkAt(it) || level.getBlockEntity(it) != null ||
+                                agent.blockInteraction.isOwnBlock(it) || Hazards.isBurnHazard(level, it)
+                        }
+                }
+        }
+        val nav = if (climb != null) agent.navigation.goNearOutcome(climb, ARRIVAL_SLACK)
+            else agent.navigation.goToYLevelOutcome(y)
         val finalPos = (agent.client.player ?: player).blockPosition()
         if (nav.result == PathResult.CANCELLED && nav.cause?.kind == StopKind.HAZARD) {
             agent.navigation.recordYHazardAbort(y, startY, finalPos, nav.cause)
+            val hazard = nav.cause.pos
+            if (hazard != null && y > startY && "lava" in nav.cause.detail) {
+                agent.navigation.hazardAborts.rememberClimb(agent.currentDimension(), y, hazard, nav.cause.atMs)
+            }
         }
         return outcome(nav.result, y, startY, finalPos.y, nav.cause)
     }

@@ -868,6 +868,7 @@ class HazardAbortGuard(
     )
 
     private val yAborts = ArrayList<YAbort>()
+    private var lastClimb: Pair<String, YAbort>? = null
     private val blockAborts = ArrayList<BlockAbort>()
     private data class MineAbort(
         val targets: Set<String>, val dimension: String, val from: BlockPos, val cause: StopCause,
@@ -922,6 +923,24 @@ class HazardAbortGuard(
         yAborts.add(YAbort(targetY, dir, hazardPos, detail, nowMs))
     }
 
+    // A worker can take longer than the refusal cooldown to relocate. Keep just the last
+    // blocked ascent a little longer, to avoid taking the same staircase back to the lava.
+    @Synchronized
+    internal fun rememberClimb(dimension: String, targetY: Int, hazard: BlockPos, atMs: Long) {
+        lastClimb = dimension to YAbort(targetY, 1, hazard.immutable(), "lava", atMs)
+    }
+
+    @Synchronized
+    internal fun climbTarget(dimension: String, current: BlockPos, y: Int, now: Long): BlockPos? {
+        val (where, abort) = lastClimb ?: return null
+        if (where != dimension || now - abort.atMs !in 0..180_000L ||
+            y <= current.y || y <= abort.hazardPos.y || current.y > abort.hazardPos.y + 1 ||
+            abs(abort.hazardPos.y - current.y) > yClearanceBlocks) return null
+        val distance = horizontalDistSq(abort.hazardPos, current)
+        if (distance !in yClearanceBlocks.toLong() * yClearanceBlocks..48L * 48) return null
+        return BlockPos(current.x, y, current.z)
+    }
+
     @Synchronized
     fun recentYAbort(targetY: Int, current: BlockPos, nowMs: Long = System.currentTimeMillis()): YAbort? {
         prune(nowMs)
@@ -955,6 +974,7 @@ class HazardAbortGuard(
     @Synchronized
     fun clear() {
         yAborts.clear()
+        lastClimb = null
         blockAborts.clear()
         mineAborts.clear()
     }
