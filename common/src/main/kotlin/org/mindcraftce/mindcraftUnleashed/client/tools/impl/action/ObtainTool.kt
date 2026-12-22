@@ -241,27 +241,46 @@ object ObtainTool : TypedTool {
             food >= 18 && health < 14f -> "Shelter safely and allow health to regenerate."
             canEat -> "Eat available food when safe."
             else -> buildString {
-                if (full) append("Make room with drop(junk=true,count=6) when safe. ")
                 if (y < 0) append("Ascend in stages with goToYLevel if safe. ")
-                append("Find crops or hunt nearby livestock, eat and keep spare food.")
+                if (full) append("Stash supplies or move to safe open ground before drop(junk=true,count=6). ")
+                append("Find crops or livestock, or fish with a rod at open water. Then eat and keep spare food.")
             }
         }
-        return "Unsafe obsidian trip at food $food/20 and health ${health.toInt()}/20. $recovery " +
-            "Do not retry mine or obtain for obsidian until food >= 8 and health >= 14. Report taskBlocked if recovery is unsafe."
+        return "Unsafe lava or obsidian trip at food $food/20 and health ${health.toInt()}/20. $recovery " +
+            "Avoid lava and obsidian until food >= 8 and health >= 14. Report taskBlocked if recovery is unsafe."
+    }
+
+    // A worker can switch from obtaining obsidian to searching for the lava itself.
+    // Walking there needs the same health check, but no inventory slot for the target.
+    internal fun lavaDestination(id: Identifier): Boolean =
+        id.namespace == Identifier.DEFAULT_NAMESPACE && (id.path == "lava" || id.path == "obsidian")
+
+    internal suspend fun lavaTravelBlocker(agent: Agent, target: Identifier): ToolResult? {
+        if (!lavaDestination(target)) return null
+        val reason = onMainThread { helperTripBlocker(agent) } ?: return null
+        return ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
+    }
+
+    private fun privateSurvival(agent: Agent) = agent.client.singleplayerServer?.isPublished == false &&
+        agent.client.gameMode?.playerMode == GameType.SURVIVAL
+
+    // Single-stepping an approved tool leaves the dashboard paused. Safety still applies.
+    private fun helper(agent: Agent) =
+        agent.config.behavior.fastMacros && agent.config.behavior.agentMode == AgentMode.HELPER
+
+    // Main thread, immediately before starting a trip.
+    private fun helperTripBlocker(agent: Agent): String? {
+        if (!privateSurvival(agent) || !helper(agent)) return null
+        val player = agent.client.player ?: return "Not connected"
+        return lavaTripBlocker(player.foodData.foodLevel, player.health, player.blockPosition().y,
+            agent.inventoryOps.findFood() != null, player.inventory.freeSlot < 0)
     }
 
     internal suspend fun pickupBlocker(agent: Agent, id: Identifier, helperOnly: Boolean = false): String? = onMainThread {
         val player = agent.client.player ?: return@onMainThread "Not connected"
         val inventory = player.inventory
-        if (agent.client.singleplayerServer?.isPublished != false ||
-            agent.client.gameMode?.playerMode != GameType.SURVIVAL) return@onMainThread null
-        // Single-stepping an approved tool leaves the dashboard paused. Safety still applies.
-        val helper = agent.config.behavior.fastMacros && agent.config.behavior.agentMode == AgentMode.HELPER
-        if (helperOnly && !helper) return@onMainThread null
-        if (id.path == "obsidian" && helper) {
-            lavaTripBlocker(player.foodData.foodLevel, player.health, player.blockPosition().y,
-                agent.inventoryOps.findFood() != null, inventory.freeSlot < 0)?.let { return@onMainThread it }
-        }
+        if (!privateSurvival(agent) || (helperOnly && !helper(agent))) return@onMainThread null
+        if (id.path == "obsidian") helperTripBlocker(agent)?.let { return@onMainThread it }
         val item = BuiltInRegistries.ITEM.getValue(id).defaultInstance
         pickupBlocker(id.path, inventory.freeSlot, inventory.getSlotWithRemainingSpace(item))
     }
@@ -588,16 +607,25 @@ object ObtainTool : TypedTool {
     }
 
     private suspend fun fillBucket(agent: Agent, fluid: String, log: MutableList<String>, depth: Int): String? {
-        ensureBucket(agent, log, depth)?.let { return it }
         val kind = if (fluid == "lava") FluidKind.LAVA else FluidKind.WATER
+        var blocked: String? = null
+        val ready: suspend () -> Boolean = {
+            if (kind == FluidKind.LAVA) blocked = onMainThread { helperTripBlocker(agent) }
+            blocked == null
+        }
+        // Obtaining an empty bucket can itself start a descent for iron.
+        if (!ready()) return blocked
+        ensureBucket(agent, log, depth)?.let { return it }
         val filledId = Identifier.parse(kind.filledBucketId)
         val before = countOf(agent, filledId)
-        val pools = if (kind == FluidKind.LAVA) FluidLogistics.ensureLavaPool(agent, desiredSources = 1, log = log)
+        val pools = if (kind == FluidKind.LAVA) FluidLogistics.ensureLavaPool(agent, desiredSources = 1, log = log, ready = ready)
         else FluidLogistics.findPools(agent, FluidKind.WATER, radius = 128, desiredSources = 1)
+        blocked?.let { return it }
         if (pools.isEmpty()) {
             return "no reachable $fluid source within 128 blocks; explore to find $fluid, then call obtain again"
         }
-        val got = FluidLogistics.scoop(agent, kind, count = 1, desiredPoolSources = 1, knownPools = pools)
+        val got = FluidLogistics.scoop(agent, kind, count = 1, desiredPoolSources = 1, knownPools = pools, ready = ready)
+        blocked?.let { return it }
         val after = countOf(agent, filledId)
         log += "fill bucket with $fluid (+$got)"
         return if (after > before) null

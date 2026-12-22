@@ -82,6 +82,7 @@ object UseItemOnBlockTool : TypedTool {
         }
 
         val nav = if (isEmptyBucket && onMainThread { agent.client.level?.let { Hazards.isLava(it, pos) } == true }) {
+            ObtainTool.lavaTravelBlocker(agent, Identifier.parse("lava"))?.let { return it }
             val safeSpot = onMainThread { FluidLogistics.findScoopSpotFor(agent, pos, FluidKind.LAVA) }
             if (safeSpot != null) agent.navigation.preservingFluids { agent.navigation.goToOutcome(safeSpot.stand) }
             else agent.navigation.preservingFluids { agent.navigation.goNearOutcome(pos, 2) }
