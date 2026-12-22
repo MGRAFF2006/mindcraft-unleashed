@@ -79,7 +79,7 @@ class InventoryOps @JvmOverloads constructor(
         return selectInHotbar(slot)
     }
 
-    private fun directMeals() = helper() && client.singleplayerServer?.isPublished == false &&
+    internal fun privateSurvivalHelper() = helper() && client.singleplayerServer?.isPublished == false &&
         client.gameMode?.playerMode == GameType.SURVIVAL
 
     // A held use key can open the furnace again as soon as the last bite finishes.
@@ -90,14 +90,14 @@ class InventoryOps @JvmOverloads constructor(
 
     internal fun canStartMeal(): Boolean {
         val p = client.player ?: return false
-        return !directMeals() || (!autoEquipLock.isLocked && !p.isUsingItem && !client.options.keyUse.isDown &&
+        return !privateSurvivalHelper() || (!autoEquipLock.isLocked && !p.isUsingItem && !client.options.keyUse.isDown &&
             p.containerMenu === p.inventoryMenu && p.inventoryMenu.carried.isEmpty && client.currentScreen() == null)
     }
 
     private suspend fun directBite(abortIf: () -> Boolean): Boolean {
         val player = client.player ?: return false
         val context = currentCoroutineContext()
-        fun current() = context.isActive && player === client.player && player.isAlive && directMeals() &&
+        fun current() = context.isActive && player === client.player && player.isAlive && privateSurvivalHelper() &&
             !client.isPaused && client.currentScreen() == null && player.containerMenu === player.inventoryMenu &&
             player.inventoryMenu.carried.isEmpty && !abortIf()
         if (!autoEquipLock.tryLock()) return false
@@ -146,7 +146,7 @@ class InventoryOps @JvmOverloads constructor(
     }
 
     suspend fun eatOnce(abortIf: () -> Boolean = { false }): Boolean {
-        if (onMainThread { directMeals() }) return directBite(abortIf)
+        if (onMainThread { privateSurvivalHelper() }) return directBite(abortIf)
         val player = client.player ?: return false
         val slot = findFood() ?: return false
         val previous = onMainThread { player.inventory.selectedSlot }

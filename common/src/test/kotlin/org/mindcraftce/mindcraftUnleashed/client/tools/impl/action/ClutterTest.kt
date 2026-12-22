@@ -64,6 +64,34 @@ class ClutterTest {
     }
 
     @Test
+    fun consolidateTheSplitReserveBeforeDroppingOnlyTheSurplus() {
+        val hotbar = JunkStack(7, "cobblestone", 53)
+        val pack = JunkStack(26, "cobblestone", 41)
+        val bag = Bag(0, listOf(hotbar, pack, JunkStack(8, "chicken", 5), JunkStack(25, "obsidian", 3)))
+        assertTrue(bag.plan(6).isEmpty())
+        val move = requireNotNull(bag.reserveMerge())
+        assertEquals(pack, move.source)
+        assertEquals(hotbar, move.destination)
+        assertEquals(listOf(hotbar.copy(count = 64), pack.copy(count = 30)) + bag.stacks.drop(2), move.expected.stacks)
+        val sent = move.expected.plan(1)
+        assertEquals(listOf(pack.copy(count = 30)), sent)
+        val after = Bag(1, move.expected.stacks - sent.toSet())
+        assertTrue("cobblestone x30, 1 slots free" in bag.report(after, sent))
+    }
+
+    @Test
+    fun requireAnUnambiguousMergeAndKeepTheExistingDropBudget() {
+        fun split(id: String, count: Int) = Bag(0, listOf(JunkStack(7, id, count), JunkStack(26, id, count)))
+        assertEquals(null, split("diamond", 48).reserveMerge())
+        assertEquals(null, split(rock, 39).reserveMerge()) // only 14 surplus blocks
+        assertEquals(null, split(rock, 48).copy(free = 1).reserveMerge())
+        val bag = split(rock, 48)
+        assertEquals(null, bag.copy(stacks = bag.stacks + JunkStack(4, rock, 5)).reserveMerge())
+        assertEquals(null, bag.copy(stacks = bag.stacks.map { it.copy(slot = it.slot + 4) }).reserveMerge())
+        assertEquals(32, requireNotNull(bag.reserveMerge()).expected.plan(1).single().count)
+    }
+
+    @Test
     fun skipUnusablePartialAllowanceAndConsiderOtherRock() {
         val bag = Bag(1, listOf(JunkStack(1, rock, 48), JunkStack(2, rock, 48),
             JunkStack(3, "cobblestone", 64)))

@@ -10,6 +10,7 @@ import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
 import org.mindcraftce.mindcraftUnleashed.client.skills.PickupRoutes
 import org.mindcraftce.mindcraftUnleashed.client.awaitUntil
+import org.mindcraftce.mindcraftUnleashed.client.compat.currentScreen
 import org.mindcraftce.mindcraftUnleashed.client.cleanup
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
@@ -19,6 +20,8 @@ import org.mindcraftce.mindcraftUnleashed.core.agent.InventoryItemSummary
 import org.mindcraftce.mindcraftUnleashed.core.agent.LoadoutPolicy
 
 internal data class JunkStack(val slot: Int, val id: String, val count: Int)
+
+internal data class ReserveMerge(val source: JunkStack, val destination: JunkStack, val expected: Bag)
 
 internal data class Bag(val free: Int, val stacks: List<JunkStack>) {
     fun plan(target: Int): List<JunkStack> {
@@ -37,6 +40,30 @@ internal data class Bag(val free: Int, val stacks: List<JunkStack>) {
             }
         }
         return result
+    }
+
+    // With no empty slots, shift-clicking a backpack stack can only top up a matching
+    // hotbar stack. Only make the move if the remainder is already within the junk budget.
+    fun reserveMerge(): ReserveMerge? {
+        if (free != 0) return null
+        for (source in stacks) {
+            if (source.slot !in 9..35 || source.count !in 1..63) continue
+            val destination = stacks.singleOrNull {
+                it.slot in 0..8 && it.id == source.id && it.count in 1..63
+            } ?: continue
+            val remainder = source.count + destination.count - 64
+            if (remainder <= 0) continue
+            val expected = copy(stacks = stacks.map {
+                when (it.slot) {
+                    source.slot -> source.copy(count = remainder)
+                    destination.slot -> destination.copy(count = 64)
+                    else -> it
+                }
+            })
+            if (expected.plan(1).singleOrNull()?.slot == source.slot)
+                return ReserveMerge(source, destination, expected)
+        }
+        return null
     }
 
     private fun total(id: String) = stacks.filter { it.id == id }.sumOf { it.count }
@@ -113,8 +140,9 @@ internal suspend fun clearClutter(agent: Agent, target: Int): String {
 
     val before = onMainThread { if (ready()) player.bag() else null } ?: return interrupted
     if (before.free >= target) return "Already have ${before.free} free slots."
-    val plan = before.plan(target)
-    if (plan.isEmpty()) return "Error: no safe whole stacks to drop. Stash supplies in a chest."
+    val direct = before.plan(target)
+    val merge = if (direct.isEmpty() && onMainThread { agent.activeSurvivalHelper() }) before.reserveMerge() else null
+    if (direct.isEmpty() && merge == null) return "Error: no safe whole stacks to drop. Stash supplies in a chest."
 
     // Toss down an open lane, preferably behind us. A wall bounces the pile back into pickup range.
     fun lane(origin: BlockPos, dir: Direction) = (1..3).all {
@@ -154,11 +182,26 @@ internal suspend fun clearClutter(agent: Agent, target: Int): String {
         } ?: return interrupted
         // Give normal movement packets a chance to send the new look before the inventory clicks.
         awaitUntil(750, 50) { onMainThread { !connected() || player.tickCount >= turned + 2 } }
+        fun canToss(expected: Bag) = ready() && aim.unchanged() && player.tickCount >= turned + 2 &&
+            player.blockPosition() == aim.origin && agent.activeSurvivalHelper() == aim.helper &&
+            choose(aim.origin, aim.ahead, aim.helper) == aim.dir && player.bag() == expected
+        if (merge != null) {
+            val moved = onMainThread {
+                context.ensureActive()
+                if (!aim.helper || !canToss(before) || client.currentScreen() != null ||
+                    player.inventory.getItem(merge.source.slot).maxStackSize != 64 ||
+                    player.inventory.getItem(merge.destination.slot).maxStackSize != 64) return@onMainThread null
+                client.gameMode!!.handleContainerInput(player.inventoryMenu.containerId,
+                    playerHandlerSlot(merge.source.slot), 0, ContainerInput.QUICK_MOVE, player)
+                player.tickCount
+            } ?: return interrupted
+            if (!awaitUntil(750, 50) { onMainThread { !connected() || player.tickCount >= moved + 2 } })
+                return interrupted
+        }
         onMainThread {
-            if (!ready() || !aim.unchanged() || player.tickCount < turned + 2 ||
-                player.blockPosition() != aim.origin || agent.activeSurvivalHelper() != aim.helper ||
-                choose(aim.origin, aim.ahead, aim.helper) != aim.dir || player.bag() != before)
+            if (!canToss(merge?.expected ?: before) || (merge != null && client.currentScreen() != null))
                 return@onMainThread null
+            val plan = if (merge == null) direct else player.bag().plan(1)
             for (stack in plan) {
                 context.ensureActive()
                 if (!ready() || stack !in player.bag().stacks) break
