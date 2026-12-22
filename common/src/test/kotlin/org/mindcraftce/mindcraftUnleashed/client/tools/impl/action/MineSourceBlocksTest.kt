@@ -12,6 +12,19 @@ class MineSourceBlocksTest {
     private fun resolve(vararg names: String) = MineTool.sourceBlocks(names.toList()) { it in blocks }
 
     @Test
+    fun diamondTripsCheckRoomForGemsAndSilkTouchOre() {
+        assertTrue(MineTool.diamondTargets(listOf("diamond_ore")))
+        assertTrue(MineTool.diamondTargets(listOf("minecraft:deepslate_diamond_ore", "diamond_ore")))
+        assertTrue(!MineTool.diamondTargets(listOf("other:diamond_ore")))
+        assertTrue(!MineTool.diamondTargets(listOf("diamond_ore", "coal_ore")))
+        assertNull(MineTool.diamondAdvice(loose = false, roomForOre = true, singleTable = false))
+        val full = requireNotNull(MineTool.diamondAdvice(loose = false, roomForOre = false, singleTable = false))
+        assertTrue("Free a slot" in full && "collect(" !in full && "placeBlock" !in full)
+        val loose = requireNotNull(MineTool.diamondAdvice(loose = true, roomForOre = true, singleTable = true))
+        assertTrue("collect(radius=8)" in loose && "placeBlock(block=crafting_table)" in loose)
+    }
+
+    @Test
     fun rejectFluidsBeforeSendingMiningTargetsToBaritone() {
         assertEquals("lava", MineTool.fluidTarget(resolve("lava")))
         assertEquals(":lava", MineTool.fluidTarget(resolve(":lava")))

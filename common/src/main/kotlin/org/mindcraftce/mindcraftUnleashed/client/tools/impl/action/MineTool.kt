@@ -5,7 +5,10 @@ import org.mindcraftce.mindcraftUnleashed.client.world.invalidBlock
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.core.BlockPos
 import net.minecraft.resources.Identifier
+import net.minecraft.world.entity.item.ItemEntity
+import net.minecraft.world.item.Items
 import net.minecraft.world.level.block.LiquidBlock
+import org.mindcraftce.mindcraftUnleashed.client.skills.PickupRoutes
 import org.mindcraftce.mindcraftUnleashed.client.skills.CreativeSupply
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
@@ -64,6 +67,37 @@ object MineTool : TypedTool {
         return ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
     }
 
+    internal fun diamondTargets(blocks: List<String>): Boolean = blocks.isNotEmpty() && blocks.all { name ->
+        val id = Identifier.tryParse(name)
+        id?.namespace == "minecraft" && (id.path == "diamond_ore" || id.path == "deepslate_diamond_ore")
+    }
+
+    internal fun diamondAdvice(loose: Boolean, roomForOre: Boolean, singleTable: Boolean): String? {
+        // With Silk Touch an ore stack can accept a block even when gems would not fit.
+        if (!loose && roomForOre) return null
+        val reason = if (loose) "Loose diamonds nearby cannot fit. Free a slot and collect(radius=8) before mining again."
+            else "Inventory full. Free a slot before mining diamonds."
+        val advice = if (singleTable) " If safe, use placeBlock(block=crafting_table) beside you."
+            else " Stash spare blocks or use drop(junk=true) on safe open ground."
+        return reason + advice
+    }
+
+    private suspend fun diamondRoom(agent: Agent, blocks: List<String>): String? = onMainThread {
+        if (!agent.activeSurvivalHelper()) return@onMainThread null
+        val player = agent.client.player ?: return@onMainThread null
+        val world = agent.client.level ?: return@onMainThread null
+        if (PickupRoutes.hasRoom(player, Items.DIAMOND.defaultInstance)) return@onMainThread null
+        val loose = world.getEntitiesOfClass(ItemEntity::class.java, player.boundingBox.inflate(DROP_RADIUS)).any {
+            it.isAlive && it.item.item == Items.DIAMOND && it.distanceToSqr(player) <= DROP_RADIUS * DROP_RADIUS
+        }
+        val roomForOre = blocks.any {
+            val ore = BuiltInRegistries.ITEM.getValue(Identifier.parse(it))
+            PickupRoutes.hasRoom(player, ore.defaultInstance)
+        }
+        val table = (0..35).map { player.inventory.getItem(it) }.singleOrNull { it.item == Items.CRAFTING_TABLE }
+        diamondAdvice(loose, roomForOre, table != null && table.count == 1 && table.componentsPatch.isEmpty)
+    }
+
     // item drop name -> source blocks when it's not a block (or is its own source, like cobblestone)
     internal fun sourceBlocks(names: List<String>, isBlock: (String) -> Boolean): List<String> =
         names.flatMap { name ->
@@ -99,6 +133,10 @@ object MineTool : TypedTool {
             return ToolResult.failed("Mining cancelled: you don't have the tool to get drops from " +
                 blocked.joinToString(", ") { "$it (needs ${checks.getValue(it).requiredTool})" } +
                 ". Get or craft the right tool first.", ToolCodes.MISSING_TOOL)
+        }
+        val diamonds = diamondTargets(blockNames)
+        if (diamonds) diamondRoom(agent, blockNames)?.let { reason ->
+            return ToolResult.blocked(reason, reason, ToolCodes.NO_PROGRESS)
         }
         val dimension = agent.currentDimension()
         val guard = agent.navigation.hazardAborts
@@ -139,6 +177,12 @@ object MineTool : TypedTool {
             failure = { agent.navigation.failureResult(it, label, nav.cause) },
             hazard = nav.cause?.takeIf { it.kind == StopKind.HAZARD }?.detail,
         )
+        // Tunneling can fill the last slot. The route watcher labels its idle timeout a hazard.
+        if (diamonds && got == 0 && base.blocker?.startsWith("No new ground") == true) {
+            diamondRoom(agent, blockNames)?.let { hint ->
+                return base.copy(text = "$hint ${base.text}", blocker = "$hint ${base.blocker}")
+            }
+        }
         val bridge = if (got == 0 && result in setOf(PathResult.SUCCESS, PathResult.FAILED))
             onMainThread { LavaBridge.plan(agent, blockNames) } else null
         val softHints = blockNames.mapNotNull { checks.getValue(it).softHint }.distinct()
