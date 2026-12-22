@@ -611,6 +611,50 @@ test('BlueMap follows on the local map without resetting the camera and leaves o
   await expect(button(page, 'JourneyMap')).toHaveAttribute('aria-pressed', 'true');
 });
 
+test('a hole at the followed tile temporarily uses covered JourneyMap terrain and keeps the camera', async ({ page, deck }) => {
+  await page.route('http://127.0.0.1:8100/**', route => route.fulfill({ contentType:'text/html', body:`<script>
+    const controls = {
+      data: {}, followPlayerMarker(marker) { this.data.followingPlayer = marker.data },
+      stopFollowingPlayerMarker() { this.data.followingPlayer = null },
+    };
+    const marker = {data:{playerUuid:'player-a'}};
+    window.center = {x:6, z:-5, loaded:false};
+    const map = { data:{id:'woods'}, hiresTileManager:{
+      centerTile:{x:6, y:-5}, viewDistanceX:3, viewDistanceZ:3,
+      tiles:new Map([[0,{x:6,z:-4,loaded:true}],[1,window.center]])
+    }, lowresTileManager:[{tiles:new Map([[0,{loaded:true}]])}] };
+    window.bluemap = {
+      appState:{controls:{state:'perspective'}, menu:{isOpen:false}},
+      mapViewer:{ map, controlsManager:{controls, rotation:0.6}, data:{uniforms:{sunlightStrength:{value:1}}} },
+      playerMarkerManager:{ getPlayerMarker() { return marker } },
+    };
+    ${readFileSync(new URL('../dashboard/mindcraft.js', import.meta.url), 'utf8')}
+  </script>` }));
+  deck.status.blueMap = { id:'woods', player:'player-a' };
+  const calls = await mapTiles(page, deck);
+  await expect(page.getByText(/Showing JourneyMap/)).toBeVisible({timeout:8000});
+  expect(calls[0].scope).toBe('world-a');
+  const frame = page.frames().find(frame => frame.url().startsWith('http://127.0.0.1:8100/'));
+  await expect(button(page, 'JourneyMap')).toHaveAttribute('aria-pressed', 'true');
+  await frame.evaluate(() => { window.center.loaded = true });
+  await expect(button(page, 'Following')).toBeVisible();
+  expect(frame.isDetached()).toBe(false);
+  // The same JourneyMap region has transparent pixels beyond x=400.
+  deck.status.position.x = 462;
+  deck.emit('resumed', {});
+  await frame.evaluate(() => { window.center.loaded = false });
+  await expect(page.getByText(/rendering terrain near/)).toBeVisible({timeout:8000});
+  await expect(button(page, 'BlueMap')).toHaveAttribute('aria-pressed', 'true');
+  deck.status.position.x = 220;
+  deck.emit('resumed', {});
+  await expect(page.getByText(/Showing JourneyMap/)).toBeVisible();
+  await button(page, 'BlueMap').click();
+  await expect(button(page, 'Following')).toBeVisible();
+  await expect(page.getByText(/rendering terrain near/)).toBeVisible();
+  await button(page, 'Following').click();
+  await expect(page.getByText(/rendering terrain near/)).toHaveCount(0);
+});
+
 test('an empty local BlueMap frame falls back to JourneyMap and can be retried', async ({ page, deck }) => {
   await page.clock.install();
   await page.route('http://127.0.0.1:8100/**', route => route.fulfill({ contentType:'text/html', body:'No map' }));

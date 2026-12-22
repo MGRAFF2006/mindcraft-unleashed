@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Box, ArrowUp, Crosshair, LocateFixed, Map, Minus, Plus, MapPinned } from 'lucide-react'
 import { apiFetch } from './api.js'
 import { BlueMap, localMap } from './BlueMap.jsx'
@@ -37,7 +37,7 @@ function Tile({ tile, dimension, scope, refresh, report }) {
         if (controller.signal.aborted) return
         if (decoded.width !== REGION || decoded.height !== REGION) throw new Error('Invalid map tile')
         setImage(url)
-        report(id, true)
+        report(id, decoded)
         url = null
       } catch {
         if (!controller.signal.aborted) {
@@ -72,7 +72,19 @@ function visibleRegions(center, zoom, width, height) {
   return visible
 }
 
-function JourneyMap({ status, onUnavailable }) {
+// A JourneyMap region can be partially explored. Check the actual player
+// pixel before covering the 3D view, even when the PNG loaded successfully.
+function coversPlayer(image, x, z) {
+  if (!image) return false
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 1
+  const context = canvas.getContext('2d')
+  if (!context) return false
+  context.drawImage(image, x - region(x) * REGION, z - region(z) * REGION, 1, 1, 0, 0, 1, 1)
+  return context.getImageData(0, 0, 1, 1).data[3] > 0
+}
+
+function JourneyMap({ status, onUnavailable, preview, onCovered, onExplore, hidden }) {
   const { position, dimension, operatorScope } = status
   const [focus, setFocus] = useState(null)
   const [zoom, setZoom] = useState(4)
@@ -85,6 +97,15 @@ function JourneyMap({ status, onUnavailable }) {
   const tiles = visibleRegions(center, zoom, size.width, size.height)
   const ready = tiles.some(tile => loaded[tile.id])
   const empty = tiles.length > 0 && tiles.every(tile => loaded[tile.id] === false)
+  const x = Math.floor(position.x)
+  const z = Math.floor(position.z)
+  const image = loaded[region(x) + ',' + region(z)]
+  const atPlayer = useMemo(() => preview && coversPlayer(image, x, z), [preview, image, x, z])
+  useLayoutEffect(() => {
+    if (preview) onCovered(atPlayer)
+    return () => { if (preview) onCovered(false) }
+  }, [preview, atPlayer, onCovered])
+
   const report = useCallback((id, success) => setLoaded(previous => {
     const next = { ...previous }
     if (success == null) delete next[id]
@@ -100,10 +121,11 @@ function JourneyMap({ status, onUnavailable }) {
   }, [])
 
   useEffect(() => {
-    if (empty && !focus) onUnavailable()
-  }, [empty, focus, onUnavailable])
+    if (empty && !focus && !preview) onUnavailable()
+  }, [empty, focus, preview, onUnavailable])
 
   function adjustZoom(factor) {
+    if (preview) onExplore()
     setZoom(value => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value * factor)))
   }
 
@@ -116,9 +138,10 @@ function JourneyMap({ status, onUnavailable }) {
     }
     el.addEventListener('wheel', wheel, { passive: false })
     return () => el.removeEventListener('wheel', wheel)
-  }, [])
+  }, [preview, onExplore])
 
   function pan(dx, dz) {
+    if (preview) onExplore()
     setFocus({ x: center.x + dx / zoom, z: center.z + dz / zoom })
   }
 
@@ -137,13 +160,14 @@ function JourneyMap({ status, onUnavailable }) {
   }
 
   const scale = 64 / zoom
-  return <section className="journey" aria-label="JourneyMap">
+  return <section className="journey" aria-label="JourneyMap" aria-hidden={hidden}>
     <div className="journey-frame">
       <div className="journey-viewport" ref={viewport} tabIndex={0} role="region"
         aria-label="World map. Drag or use arrow keys to pan, plus and minus to zoom, Home to follow."
         onKeyDown={keydown}
         onPointerDown={event => {
           if (event.button !== 0 || !event.isPrimary) return
+          if (preview) onExplore()
           event.currentTarget.setPointerCapture(event.pointerId)
           drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, center }
         }}
@@ -169,7 +193,10 @@ function JourneyMap({ status, onUnavailable }) {
         <button aria-label="Zoom out" disabled={zoom === MIN_ZOOM} onClick={() => adjustZoom(0.5)}><Minus size={18}/></button>
       </div>
       <button className="journey-follow" aria-pressed={!focus} aria-label="Follow player"
-        onClick={() => setFocus(focus ? null : { x: position.x, z: position.z })}>
+        onClick={() => {
+          if (preview) onExplore()
+          setFocus(focus ? null : { x: position.x, z: position.z })
+        }}>
         <LocateFixed size={16}/>{focus ? 'Follow player' : 'Following'}
       </button>
     </div>
@@ -198,6 +225,9 @@ function WorldViews({ status }) {
   const [choice, setChoice] = useState(null)
   const [blueFailed, setBlueFailed] = useState(false)
   const [tilesFailed, setTilesFailed] = useState(false)
+  const [pending, setPending] = useState(false)
+  const [covered, setCovered] = useState(false)
+  const explore = useCallback(() => setChoice('map'), [])
   const noBlue = useCallback(() => setBlueFailed(true), [])
   const noTiles = useCallback(() => setTilesFailed(true), [])
   const blue = local || url
@@ -205,7 +235,9 @@ function WorldViews({ status }) {
   const canBlue = blue && !blueFailed
   const canJourney = journey && !tilesFailed
   const showBlue = canBlue && (choice !== 'map' || !canJourney)
-  const showJourney = canJourney && !showBlue
+  const preview = !!(showBlue && local && pending && !choice && canJourney)
+  const temporary = preview && covered
+  const showJourney = canJourney && (!showBlue || temporary)
 
   function choose(view) {
     setChoice(view)
@@ -215,21 +247,26 @@ function WorldViews({ status }) {
 
   return <>
     <div className="world-tabs" role="group" aria-label="World view">
-      <button disabled={!blue} aria-pressed={!!showBlue} onClick={() => choose('blue')}><Box size={16}/>BlueMap</button>
+      <button disabled={!blue} aria-pressed={!!showBlue && !temporary} onClick={() => choose('blue')}><Box size={16}/>BlueMap</button>
       <button disabled={!journey} aria-pressed={!!showJourney} onClick={() => choose('map')}><Map size={16}/>JourneyMap</button>
       {status.multiplayer && <ServerMap storageKey={key} url={url} onChange={next => { setUrl(next); choose(null) }}/>}
     </div>
     {showJourney && blueFailed && <div role="status" className="journey-notice">BlueMap did not render terrain. Select BlueMap to retry.</div>}
     {showBlue && tilesFailed && choice === 'map' && <div role="status" className="journey-notice">No map tiles available here yet. Select JourneyMap to retry.</div>}
-    {showBlue ? <BlueMap key={local?.id || url} status={status} local={local} url={url} onUnavailable={noBlue}/> :
-      showJourney ? <JourneyMap status={status} onUnavailable={noTiles}/> :
-      blue || journey ? <MapNotice title="Waiting for terrain">
+    {showBlue && pending && <div role="status" className="journey-notice">
+      {temporary ? 'Showing JourneyMap while BlueMap renders this area.' : 'BlueMap is rendering terrain near the player.'}
+    </div>}
+    {showBlue && <BlueMap key={local?.id || url} status={status} local={local} url={url}
+      onUnavailable={noBlue} onPending={setPending} hidden={temporary}/>}
+    {(showJourney || preview) && <JourneyMap status={status} onUnavailable={noTiles}
+      preview={preview} onCovered={setCovered} onExplore={explore} hidden={!showJourney}/>}
+    {!showBlue && !showJourney && (blue || journey ? <MapNotice title="Waiting for terrain">
         {journey ? 'No map tiles available here yet.' : 'BlueMap did not render terrain.'} Select a map above to retry.
       </MapNotice> :
       <MapNotice title="No map available">
         {status.multiplayer ? 'Link a BlueMap site with the settings button above, or use JourneyMap where the server allows it.' :
           'Enable BlueMap or JourneyMap for this world to see the terrain.'}
-      </MapNotice>}
+      </MapNotice>)}
   </>
 }
 

@@ -40,7 +40,9 @@ The local 3D view uses [BlueMap](https://bluemap.bluecolored.de/wiki/getting-sta
 
 1. Install the matching BlueMap mod. Follow its resource setup instructions. Before opening a world, configure the built-in server in `config/bluemap/webserver.conf` with `ip: "127.0.0.1"`, `port: 8100` and `enabled: true`. The map has no login. Keep it on loopback.
 2. Copy [mindcraft.js](../../dashboard/mindcraft.js) into `bluemap/web/` and add `"mindcraft.js"` to the `scripts` list in `config/bluemap/webapp.conf`. Keep live player markers enabled. One render thread in `core.conf` limits the initial render load on laptops.
-3. Restart the game and join the save. Open the deck over HTTP on localhost or 127.0.0.1. The deck asks BlueMap for the current level's map ID. Drag to explore and choose **Follow player** to return. Switch between 2D and 3D, change the lighting, or open the BlueMap menu from the top right. Use the arrow above the zoom buttons to face north. These controls need the current copy of `mindcraft.js`. Standalone BlueMap keeps its own controls. If no terrain tile loads within 15 seconds, the deck falls back. Select **BlueMap** to retry once the initial render has caught up.
+3. Restart the game and join the save. Open the deck over HTTP on localhost or 127.0.0.1. The deck asks BlueMap for the current level's map ID. Drag to explore and choose **Follow player** to return. Switch between 2D and 3D, change the lighting, or open the BlueMap menu from the top right. Use the arrow above the zoom buttons to face north. These controls need the current copy of `mindcraft.js`. Standalone BlueMap keeps its own controls. If the viewer does not respond within 15 seconds, the deck falls back. Select **BlueMap** to retry.
+
+While following in perspective view, the player can outrun BlueMap’s renderer. If the tile under the player is missing and JourneyMap has mapped that spot, the deck temporarily shows JourneyMap. It returns to the same 3D camera when the tile arrives. Pan or zoom on JourneyMap to stay there, or select **BlueMap** to keep watching the render.
 
 ### Multiplayer
 
