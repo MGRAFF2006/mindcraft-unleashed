@@ -28,6 +28,13 @@
   gap: 12px;
   min-height: 330px;
 }
+/* Keep the local viewer connected to BlueMap's live tile updates. */
+.journey[aria-hidden=true] {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
 .journey-frame {
   position: relative;
   flex: 1;

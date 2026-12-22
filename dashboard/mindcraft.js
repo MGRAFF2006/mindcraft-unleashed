@@ -1,6 +1,6 @@
 // BlueMap 5.30 webapp script. Install in bluemap/web and list in webapp.conf.
-// A loaded iframe can still be an error page or an empty world. Confirm terrain
-// once, then keep reporting controls even while zooming or browsing other maps.
+// A loaded iframe can still be an error page. Confirm terrain or a pending
+// player tile, then keep reporting controls during navigation and live renders.
 if (window.parent !== window) {
   // The isolated server viewer supplies its dashboard origin. The local webapp
   // accepts only a loopback parent and alone supports player follow.
@@ -12,6 +12,18 @@ if (window.parent !== window) {
     for (const manager of [map.hiresTileManager, ...(map.lowresTileManager || [])]) {
       if (!manager) continue
       for (const tile of manager.tiles.values()) if (tile.loaded) return true
+    }
+    return false
+  }
+
+  // Loaded low-res tiles can cover a whole region but still be blank at the
+  // player. Only test the detailed center tile while actually following.
+  function waitingForTerrain(map) {
+    const manager = map.hiresTileManager
+    if (!manager?.centerTile || !manager.viewDistanceX || !manager.viewDistanceZ) return false
+    const { x, y: z } = manager.centerTile
+    for (const tile of manager.tiles.values()) {
+      if (tile.x === x && tile.z === z) return !tile.loaded
     }
     return false
   }
@@ -106,10 +118,12 @@ if (window.parent !== window) {
       if (target !== marker.data) controls.followPlayerMarker(marker)
       follow = false
     }
-    if (!ready && here) ready = hasTerrain(map)
+    const following = !!marker && controls?.data?.followingPlayer === marker.data
+    const pending = following && !camera?.menu && camera?.mode === 'perspective' && waitingForTerrain(map)
+    if (!ready && here) ready = pending || hasTerrain(map)
     if (ready) window.parent.postMessage({
       camera,
-      type: 'mindcraft:ready', id, following: !!marker && controls?.data?.followingPlayer === marker.data,
+      type: 'mindcraft:ready', id, following, pending,
     }, event.origin)
   })
 }

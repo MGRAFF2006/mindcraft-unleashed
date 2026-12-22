@@ -37,7 +37,7 @@ function CameraTools({ camera, adjust }) {
   </>
 }
 
-export function BlueMap({ status, local, url, onUnavailable }) {
+export function BlueMap({ status, local, url, onUnavailable, onPending, hidden }) {
   const { position, name, dimension } = status
   const frame = useRef(null)
   // Rewriting the hash on every poll would snap the camera back during a pan.
@@ -45,6 +45,17 @@ export function BlueMap({ status, local, url, onUnavailable }) {
   const [ready, setReady] = useState(false)
   const [cameraState, setCameraState] = useState(null)
   const [following, setFollowing] = useState(false)
+  const [pending, setPending] = useState(false)
+  // Ignore normal tile loads on the move and brief gaps between render batches.
+  useEffect(() => {
+    if (!pending) {
+      onPending(false)
+      return
+    }
+    const timer = setTimeout(() => onPending(true), 2200)
+    return () => clearTimeout(timer)
+  }, [pending, onPending])
+  useEffect(() => () => onPending(false), [onPending])
   const { id, player } = local || {}
   // undefined while checking the published site, null for a native iframe.
   const [viewer, setViewer] = useState(undefined)
@@ -70,6 +81,7 @@ export function BlueMap({ status, local, url, onUnavailable }) {
       if (local) {
         if (event.origin !== origin || event.data?.type !== 'mindcraft:ready' || event.data.id !== id) return
         setFollowing(event.data.following === true)
+        setPending(event.data.pending === true)
       } else {
         if (event.origin !== 'null' || event.data?.type !== 'mindcraft:camera' ||
             !Number.isFinite(event.data.camera?.rotation)) return
@@ -93,7 +105,7 @@ export function BlueMap({ status, local, url, onUnavailable }) {
     <LocateFixed size={16}/>{following ? 'Following' : 'Follow player'}
   </button>
 
-  return <section className="journey" aria-label="BlueMap">
+  return <section className="journey" aria-label="BlueMap" aria-hidden={hidden}>
     <div className="journey-frame">
       {(local || viewer !== undefined) && <iframe key={viewer || src} ref={frame} className="bluemap-frame" title="BlueMap 3D"
         src={viewer || src} referrerPolicy="no-referrer"
