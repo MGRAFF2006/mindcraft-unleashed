@@ -711,8 +711,10 @@ object ObsidianCasting {
         have: () -> Int,
     ): String? {
         val world = agent.client.level ?: return "Not connected"
+        val ready: suspend () -> Boolean = { tripBlocker(agent) == null }
         var pools = if (agent.inventoryOps.countItem(LAVA_BUCKET) > 0) emptyList()
-        else FluidLogistics.ensureLavaPool(agent, desiredSources = minOf(n - have(), 10), log = log)
+        else FluidLogistics.ensureLavaPool(agent, desiredSources = minOf(n - have(), 10), log = log, ready = ready)
+        tripBlocker(agent)?.let { return it }
 
         if (pools.isEmpty() && agent.inventoryOps.countItem(LAVA_BUCKET) == 0) {
             return "no reachable lava source within 128 blocks; explore or dig down to find lava, then call obtain again"
@@ -771,6 +773,7 @@ object ObsidianCasting {
                         site = null
                         continue
                     }
+                    tripBlocker(agent)?.let { return it }
                     if (!pourMoldWater(agent, world, cast, facing)) {
                         lastBlocker = "couldn't pour water into the mold"
                         site = null
@@ -780,16 +783,20 @@ object ObsidianCasting {
                 }
 
                 if (agent.inventoryOps.countItem(LAVA_BUCKET) == 0) {
-                    val wantBatch = minOf(n - have(), 4)
-                    val got = FluidLogistics.scoop(agent, FluidKind.LAVA, count = wantBatch, desiredPoolSources = n - have(), knownPools = pools.ifEmpty { null })
-                    if (got == 0) {
-                        pools = FluidLogistics.ensureLavaPool(agent, desiredSources = n - have(), log = log)
-                        if (pools.isEmpty() || FluidLogistics.scoop(agent, FluidKind.LAVA, count = wantBatch, desiredPoolSources = n - have(), knownPools = pools) == 0) {
-                            return "casting obsidian needs a lava_bucket and scooping lava failed"
+                    suspend fun fetchLava() = FluidLogistics.scoop(agent, FluidKind.LAVA,
+                        count = minOf(n - have(), 4), desiredPoolSources = n - have(),
+                        knownPools = pools.ifEmpty { null }, ready = ready)
+                    tripBlocker(agent)?.let { return it }
+                    if (fetchLava() == 0) {
+                        tripBlocker(agent)?.let { return it }
+                        pools = FluidLogistics.ensureLavaPool(agent, n - have(), log, ready)
+                        if (pools.isEmpty() || fetchLava() == 0) {
+                            return tripBlocker(agent) ?: "casting obsidian needs a lava_bucket and scooping lava failed"
                         }
                     }
                 }
 
+                tripBlocker(agent)?.let { return it }
                 if (!moveToMoldStand(agent, world, stand, approach)) {
                     lastBlocker = "couldn't reach the mold standing block"
                     site = null

@@ -455,6 +455,7 @@ object FluidLogistics {
         count: Int = 1,
         desiredPoolSources: Int = count,
         knownPools: List<FluidPool>? = null,
+        ready: suspend () -> Boolean = { true },
     ): Int {
         val filledId = Identifier.parse(kind.filledBucketId)
         val (sizes, free) = onMainThread { emptyBucketStackSizes(agent) }
@@ -474,6 +475,7 @@ object FluidLogistics {
                 val chosenSpots = pickDiverseSpots(pool.spots, MAX_SPOTS_PER_POOL)
                 for (spot in chosenSpots) {
                     if (filled >= targetCount) break
+                    if (!ready()) return@preservingFluids filled
                     val nav = agent.navigation.goToOutcome(spot.stand, 60_000)
                     if (nav.result == PathResult.CANCELLED && nav.cause?.kind == StopKind.HAZARD) {
                         agent.modeRunner.awaitSafetyIdle()
@@ -488,6 +490,7 @@ object FluidLogistics {
                         if (!close) continue
                     }
 
+                    if (!ready()) return@preservingFluids filled
                     agent.building.centerOn(spot.stand)
                     filled += scoopFromCurrentStand(agent, targetState, filledId, isLava, spot.source, targetCount - filled)
                 }
@@ -568,7 +571,10 @@ object FluidLogistics {
         return null
     }
 
-    suspend fun ensureLavaPool(agent: Agent, desiredSources: Int, log: MutableList<String>): List<FluidPool> {
+    suspend fun ensureLavaPool(
+        agent: Agent, desiredSources: Int, log: MutableList<String>, ready: suspend () -> Boolean = { true }
+    ): List<FluidPool> {
+        if (!ready()) return emptyList()
         val world = agent.client.level ?: return emptyList()
         val startPos = onMainThread { agent.client.player?.blockPosition() } ?: return emptyList()
         val initial = findPools(agent, FluidKind.LAVA, radius = 128, desiredSources = desiredSources)
@@ -583,6 +589,7 @@ object FluidLogistics {
         if (MiningRequirements.check(agent, "deepslate").requiredTool != null) {
             val dirs = listOf(160 to 0, 0 to 160)
             for ((dx, dz) in dirs) {
+                if (!ready()) return emptyList()
                 val here = onMainThread { agent.client.player?.blockPosition() } ?: break
                 agent.navigation.exploreUntilFoundOutcome(here.x + dx, here.z + dz, 60_000) {
                     hasNearbySourceFast(agent, Blocks.LAVA.defaultBlockState(), 32)
@@ -598,13 +605,14 @@ object FluidLogistics {
         ) {
             val waterNear = findPools(agent, FluidKind.WATER, radius = 48, desiredSources = 1)
             if (waterNear.isNotEmpty()) {
-                val got = scoop(agent, FluidKind.WATER, count = 1, knownPools = waterNear)
+                val got = scoop(agent, FluidKind.WATER, count = 1, knownPools = waterNear, ready = ready)
                 if (got > 0) log += "filled safety water_bucket before descending for lava"
             }
         }
 
         var lateralShifts = 0
         repeat(8) {
+            if (!ready()) return emptyList()
             val cur = onMainThread { agent.client.player?.blockPosition() } ?: return emptyList()
             val local = findPools(agent, FluidKind.LAVA, radius = 64, desiredSources = desiredSources, yRange = (cur.y - 24)..(cur.y + 24))
             if (local.isNotEmpty()) return local
@@ -626,9 +634,11 @@ object FluidLogistics {
                 val opp = findPools(agent, FluidKind.LAVA, radius = 32, desiredSources = desiredSources, yRange = (after.y - 12)..(after.y + 12))
                 if (opp.isNotEmpty()) return opp
                 if (++lateralShifts > 3) return@repeat
+                if (!ready()) return emptyList()
                 shiftAwayFrom(agent, after, nav.cause.pos ?: after, lateralShifts)
             } else if (nav.result != PathResult.SUCCESS && abs(after.y - cur.y) < 4) {
                 if (++lateralShifts > 3) return@repeat
+                if (!ready()) return emptyList()
                 shiftAwayFrom(agent, after, after, lateralShifts)
             }
         }
@@ -637,6 +647,7 @@ object FluidLogistics {
         if (atDepth.isNotEmpty()) return atDepth
 
         for ((dx, dz) in listOf(96 to 0, 0 to 96)) {
+            if (!ready()) return emptyList()
             val here = onMainThread { agent.client.player?.blockPosition() } ?: break
             agent.navigation.exploreUntilFoundOutcome(here.x + dx, here.z + dz, 45_000) {
                 hasNearbySourceFast(agent, Blocks.LAVA.defaultBlockState(), 40)
