@@ -85,17 +85,69 @@ class SurvivalRouteTest {
         assertEquals("iron_pickaxe", (iron.next(State(mapOf("iron_ingot" to 3, "stick" to 2), 80, "oak_log")) as Call).args["item"])
     }
 
+    private val armor = setOf("diamond_boots", "diamond_helmet", "diamond_chestplate", "diamond_leggings")
+    private val tools = setOf("diamond_pickaxe", "diamond_sword", "diamond_axe", "diamond_shovel", "diamond_hoe")
+    private val gear = (armor + tools).associateWith { 1 }
+    private val equipped = State(gear, -41, worn = armor, level = 12)
+
     @Test fun gearIsWornBeforeEnchantingAndTheTableIsRequired() {
-        val armor = setOf("diamond_boots", "diamond_helmet", "diamond_chestplate", "diamond_leggings")
-        val tools = setOf("diamond_pickaxe", "diamond_sword", "diamond_axe", "diamond_shovel", "diamond_hoe")
-        val s = State((armor + tools + "lapis_lazuli").associateWith { 1 }, -59, level = 5)
+        val s = State(gear + ("lapis_lazuli" to 1), 65, level = 5)
         val route = SurvivalRoute.parse(request)!!
         assertEquals("equip", (route.next(s) as Call).name)
-        val equipped = s.copy(worn = armor)
-        assertTrue(route.next(equipped) is RoutineStep.Blocked)
-        val ready = equipped.copy(tableNearby = true, enchanted = armor + tools - "diamond_axe")
+        val worn = s.copy(worn = armor)
+        assertTrue(route.next(worn) is RoutineStep.Blocked)
+        val ready = worn.copy(nearbyTable = "1, 65, 2", enchanted = armor + tools - "diamond_axe")
         val call = SurvivalRoute.parse(request)!!.next(ready) as Call
         assertEquals("enchant", call.name)
         assertEquals("diamond_axe", call.args["item"])
+    }
+
+    @Test fun gatherOnlyMissingEnchantingSuppliesBeforeLeavingTheMine() {
+        val route = SurvivalRoute.parse(request)!!
+        fun next(diamonds: Int, lapis: Int) = route.next(equipped.copy(
+            inventory = gear + mapOf("diamond" to diamonds, "lapis_lazuli" to lapis, "obsidian" to 1, "sugar_cane" to 2)
+        ))
+        assertEquals(Call("mine", mapOf("block" to "deepslate_diamond_ore", "count" to 1)), next(1, 0))
+        assertEquals(Call("mine", mapOf("block" to "deepslate_lapis_ore", "count" to 3)), next(2, 0))
+        assertEquals(Call("mine", mapOf("block" to "deepslate_lapis_ore", "count" to 2)), next(2, 7))
+        val handoff = (next(2, 12) as RoutineStep.Blocked).reason
+        for (detail in listOf("3 obsidian", "1 leather", "1 sugar_cane", "surface"))
+            assertTrue(detail in handoff, handoff)
+    }
+
+    @Test fun rememberAPlacedTableWhenMiningTakesUsOutOfRange() {
+        val route = SurvivalRoute.parse(request)!!
+        val s = equipped.copy(nearbyTable = "2, -41, 5", enchanted = gear.keys - "diamond_hoe")
+        val lapis = route.next(s) as Call
+        assertEquals("deepslate_lapis_ore", lapis.args["block"])
+        assertEquals(1, lapis.args["count"])
+        val handoff = route.next(s.copy(nearbyTable = null, inventory = gear + ("lapis_lazuli" to 6)))
+        assertTrue("2, -41, 5" in (handoff as RoutineStep.Blocked).reason)
+    }
+
+    @Test fun noLapisCreditForSilkTouchOreAndNoFurtherMiningForFinishedGear() {
+        val route = SurvivalRoute.parse(request)!!
+        val s = equipped.copy(inventory = gear + ("enchanting_table" to 1))
+        assertEquals("deepslate_lapis_ore", (route.next(s) as Call).args["block"])
+        assertTrue(route.next(s.copy(inventory = s.inventory + ("deepslate_lapis_ore" to 1))) is RoutineStep.Blocked)
+        assertTrue(SurvivalRoute.parse(request)!!.next(equipped.copy(enchanted = gear.keys)) is RoutineStep.Done)
+    }
+
+    @Test fun compressedMaterialsAreHandedOffInsteadOfMiningDuplicates() {
+        val s = equipped.copy(inventory = gear + mapOf("diamond_block" to 1, "lapis_block" to 1))
+        val handoff = SurvivalRoute.parse(request)!!.next(s) as RoutineStep.Blocked
+        assertTrue("diamond_block" in handoff.reason && "lapis_block" in handoff.reason)
+    }
+
+    @Test fun craftTableWithBookOrItsIngredientsThenUseIt() {
+        for (book in listOf(mapOf("book" to 1), mapOf("leather" to 1, "paper" to 3),
+            mapOf("leather" to 1, "sugar_cane" to 3))) {
+            val route = SurvivalRoute.parse(request)!!
+            val ready = gear + mapOf("diamond" to 2, "obsidian" to 4, "lapis_lazuli" to 9) + book
+            assertEquals(Call("obtain", mapOf("item" to "enchanting_table", "count" to 1)),
+                route.next(equipped.copy(inventory = ready)))
+            val crafted = gear + mapOf("enchanting_table" to 1, "lapis_lazuli" to 9)
+            assertEquals("enchant", (route.next(equipped.copy(inventory = crafted)) as Call).name)
+        }
     }
 }

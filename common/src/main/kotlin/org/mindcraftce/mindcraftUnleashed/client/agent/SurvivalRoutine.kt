@@ -9,6 +9,7 @@ import net.minecraft.world.level.GameType
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
 import org.mindcraftce.mindcraftUnleashed.client.skills.nonEmptyStacks
+import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.StationPlacementGuard
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.brain.PlanStepTool
 import org.mindcraftce.mindcraftUnleashed.core.agent.RoutineStep
 import org.mindcraftce.mindcraftUnleashed.core.agent.TaskDirective
@@ -86,8 +87,9 @@ internal class SurvivalRoutine private constructor(
                     BuiltInRegistries.BLOCK.getKey(level.getBlockState(it).block).toString()
                         .takeIf { id -> id.startsWith("minecraft:") && id.endsWith("_log") }?.substringAfter(':')
                 } else null
-            val table = "lapis_lazuli" in counts &&
-                agent.worldReader.findNearestBlock(Identifier.parse("enchanting_table"), 8) != null
+            val table = if (route.fullSet) agent.worldReader.findNearestBlock(
+                Identifier.parse("enchanting_table"), StationPlacementGuard.RANGE
+            )?.toShortString() else null
             val state = SurvivalRoute.State(counts, player.blockPosition().y, log, worn, enchanted, table, player.experienceLevel)
             val next = route.next(state)
             if (next is RoutineStep.Call) {

@@ -52,7 +52,7 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
     data class State(
         val inventory: Map<String, Int>, val y: Int, val log: String? = null,
         val worn: Set<String> = emptySet(), val enchanted: Set<String> = emptySet(),
-        val tableNearby: Boolean = false, val level: Int = 0
+        val nearbyTable: String? = null, val level: Int = 0
     ) {
         fun count(id: String) = inventory[id] ?: 0
         fun has(id: String) = count(id) > 0
@@ -60,12 +60,14 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
 
     private var previous: Call? = null
     private var previousState: State? = null
+    private var lastTable: String? = null
 
     fun next(state: State): RoutineStep {
         val prior = previous
         val before = previousState
         if (prior != null && before != null && !advanced(prior, before, state))
             return RoutineStep.Blocked("No verified progress from ${prior.name} ${prior.args}. Check the route and inventory.")
+        state.nearbyTable?.let { lastTable = it }
         val step = choose(state)
         previous = step as? Call
         previousState = state
@@ -82,6 +84,7 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
                     "stone" -> "cobblestone"
                     "iron_ore,deepslate_iron_ore" -> "raw_iron"
                     "deepslate_diamond_ore" -> "diamond"
+                    "deepslate_lapis_ore" -> "lapis_lazuli"
                     else -> drop
                 }
                 now.count(id) > before.count(id)
@@ -92,9 +95,10 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
         }
     }
 
+    private fun obtain(id: String, count: Int = 1) = Call("obtain", mapOf("item" to id, "count" to count))
+    private fun mine(block: String, n: Int) = Call("mine", mapOf("block" to block, "count" to n))
+
     private fun choose(s: State): RoutineStep {
-        fun obtain(id: String, count: Int = 1) = Call("obtain", mapOf("item" to id, "count" to count))
-        fun mine(block: String, n: Int) = Call("mine", mapOf("block" to block, "count" to n))
         fun depth(y: Int) = Call("goToYLevel", mapOf("y" to y))
         if (s.count(target) >= quantity) return RoutineStep.Done("Verified $quantity $target in inventory.")
         val stone = s.has("stone_pickaxe") || s.has("iron_pickaxe") || s.has("diamond_pickaxe") || s.has("netherite_pickaxe")
@@ -141,10 +145,49 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
             return mine("deepslate_diamond_ore", minOf(3, needDiamonds - s.count("diamond")))
         }
         for (id in armor.keys) if (id !in s.worn) return Call("equip", mapOf("item" to id))
-        val next = (recipes.keys + "diamond_pickaxe").firstOrNull { it !in s.enchanted }
-            ?: return RoutineStep.Done("Verified enchanted diamond armor and tools.")
-        if ((s.tableNearby || s.has("enchanting_table")) && s.has("lapis_lazuli") && s.level > 0)
-            return Call("enchant", mapOf("item" to next))
-        return RoutineStep.Blocked("Diamond equipment assembled. Need a nearby enchanting table, lapis and XP for $next.")
+        return enchantGear(s)
+    }
+
+    private fun enchantGear(s: State): RoutineStep {
+        val remaining = (recipes.keys + "diamond_pickaxe") - s.enchanted
+        if (remaining.isEmpty()) return RoutineStep.Done("Verified enchanted diamond armor and tools.")
+        val tableReady = s.nearbyTable != null || s.has("enchanting_table")
+        if (tableReady && s.has("lapis_lazuli") && s.level > 0)
+            return Call("enchant", mapOf("item" to remaining.first()))
+
+        // Do not send obtain on a speculative lava or livestock trip through the recipe chain.
+        val needs = mutableListOf<String>()
+        val needBook = !s.has("book")
+        val needLeather = needBook && !s.has("leather")
+        val needCane = needBook && s.count("paper") < 3 && s.count("sugar_cane") < 3
+        val needTable = !tableReady && lastTable == null
+        if (needTable) {
+            val diamonds = 2 - s.count("diamond")
+            if (diamonds > 0) {
+                if (s.has("diamond_block")) needs += "diamonds from the held diamond_block"
+                else if (s.y <= -40) return mine("deepslate_diamond_ore", diamonds)
+                else needs += "$diamonds diamond"
+            }
+            val obsidian = 4 - s.count("obsidian")
+            if (obsidian > 0) needs += "$obsidian obsidian"
+            if (needLeather) needs += "1 leather"
+            if (needCane) needs += "${3 - s.count("sugar_cane")} sugar_cane"
+            if (needs.isEmpty()) return obtain("enchanting_table")
+        } else if (!tableReady) {
+            needs += "the enchanting_table last seen at $lastTable"
+        }
+
+        // One lapis ore can cover several pieces. Check actual drops before starting another batch.
+        val lapis = remaining.size - s.count("lapis_lazuli")
+        if (lapis > 0) {
+            if (s.has("lapis_block")) needs += "lapis_lazuli from the held lapis_block"
+            else if (s.y < 0) return mine("deepslate_lapis_ore", minOf(3, lapis))
+            else needs += "at least $lapis more lapis_lazuli"
+        }
+        if (s.level == 0) needs += "XP"
+        val surface = if (s.y < 0 && needTable && (needLeather || needCane))
+            " Reach the surface safely before searching for livestock or sugar cane." else ""
+        return RoutineStep.Blocked("Diamond gear assembled. ${remaining.size} unenchanted. " +
+            "Still need ${needs.joinToString(", ")}.$surface")
     }
 }
