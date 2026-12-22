@@ -33,7 +33,7 @@ class FurnaceOps(private val client: Minecraft) {
             // Quick move sends a whole stack (and routes logs to the input slot).
             // Load just the chosen fuel so reserved sticks and planks stay available.
             if (!hadFuel) {
-                val fuel = FuelPolicy.choose(InventorySnapshot.takeByPath(player), count, reservedFuel, convertLogs = false)
+                val fuel = FuelPolicy.choose(onMainThread { InventorySnapshot.furnaceInventory(player) }, count, reservedFuel, convertLogs = false)
                 if (fuel != null) {
                     val loaded = menu.deposit(handler, Identifier.parse(fuel.item), fuel.count, listOf(FUEL))
                     if (loaded == 0 && onMainThread { !handler.isLit }) {

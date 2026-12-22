@@ -1,10 +1,20 @@
 package org.mindcraftce.mindcraftUnleashed.client.skills
 
+import net.minecraft.resources.Identifier
 import kotlin.math.ceil
 
 // picks furnace fuel, converting logs to planks (6 smelts vs 1.5 raw)
 // skips lava buckets so fluid/obsidian chains keep them
 object FuelPolicy {
+
+    // A furnace can access the hotbar and backpack only. Vanilla fuel rules are keyed by path.
+    internal fun available(stacks: List<Triple<Int, Identifier, Int>>): Map<String, Int> {
+        val totals = mutableMapOf<String, Int>()
+        for ((slot, id, count) in stacks) {
+            if (slot in 0 until 36 && id.namespace == "minecraft") totals.merge(id.path, count, Int::plus)
+        }
+        return totals
+    }
 
     data class Choice(
         val item: String,

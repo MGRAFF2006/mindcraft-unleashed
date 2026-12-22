@@ -413,7 +413,7 @@ class Crafting(
         val player = client.player ?: return SmeltResult(false, 0, "Not connected")
 
         // logs burn better as planks (1.5 vs 6 smelts) and the 2x2 grid is unavailable once the furnace opens
-        FuelPolicy.choose(InventorySnapshot.takeByPath(player), count, reservedFuel)
+        FuelPolicy.choose(onMainThread { InventorySnapshot.furnaceInventory(player) }, count, reservedFuel)
             ?.takeIf { it.craftPlanksFromLogs > 0 }
             ?.let { craft(Identifier.parse(it.item), it.count) }
 

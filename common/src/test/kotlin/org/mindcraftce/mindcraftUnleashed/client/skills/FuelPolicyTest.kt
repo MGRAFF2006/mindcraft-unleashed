@@ -1,11 +1,23 @@
 package org.mindcraftce.mindcraftUnleashed.client.skills
 
+import net.minecraft.resources.Identifier
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class FuelPolicyTest {
+
+    @Test
+    fun offhandAndModdedCoalDoNotHideUsablePlanks() {
+        val available = FuelPolicy.available(listOf(
+            Triple(40, Identifier.parse("coal"), 1), Triple(2, Identifier.parse("example:coal"), 4),
+            Triple(0, Identifier.parse("oak_planks"), 1), Triple(35, Identifier.parse("oak_planks"), 1)
+        ))
+        assertEquals(mapOf("oak_planks" to 2), available)
+        assertEquals("oak_planks", FuelPolicy.choose(available, 3)!!.item)
+        assertEquals("oak_planks", FuelPolicy.choose(available, 3, convertLogs = false)!!.item)
+    }
 
     @Test
     fun testPrefersCoalOverPlanks() {
