@@ -540,14 +540,17 @@ test('BlueMap follows on the local map without resetting the camera and leaves o
     return route.fulfill({ contentType:'text/html', body:`<script>
       const controls = {
         data: {},
-        followPlayerMarker(marker) { this.data.followingPlayer = marker },
+        followPlayerMarker(marker) { this.data.followingPlayer = marker.data },
         stopFollowingPlayerMarker() { this.data.followingPlayer = null },
       };
       const map = { data:{id:'woods'}, hiresTileManager:{tiles:new Map()},
         lowresTileManager:[{tiles:new Map([[0,{loaded:true}]])}] };
       window.bluemap = {
         mapViewer:{ map, controlsManager:{controls} },
-        playerMarkerManager:{ getPlayerMarker:playerUuid => ({playerUuid}) },
+        playerMarkerManager:{
+          marker:{data:{playerUuid:'player-a'}},
+          getPlayerMarker(playerUuid) { return this.marker?.data.playerUuid === playerUuid ? this.marker : null },
+        },
         async switchMap(id) { map.data.id = id },
       };
       ${readFileSync(new URL('../dashboard/mindcraft.js', import.meta.url), 'utf8')}
@@ -568,6 +571,11 @@ test('BlueMap follows on the local map without resetting the camera and leaves o
   await button(page, 'Following').click();
   await button(page, 'Follow player').click();
   await expect(button(page, 'Following')).toBeVisible();
+  await frame.evaluate(() => { window.bluemap.playerMarkerManager.marker = null });
+  await expect(button(page, 'Follow player')).toBeVisible();
+  await frame.evaluate(() => { window.bluemap.playerMarkerManager.marker = {data:{playerUuid:'player-a', x:90}} });
+  await expect(button(page, 'Following')).toBeVisible();
+  expect(await frame.evaluate(() => window.bluemap.mapViewer.controlsManager.controls.data.followingPlayer.x)).toBe(90);
   await frame.evaluate(() => window.bluemap.switchMap('elsewhere'));
   await button(page, 'Follow player').click();
   await expect(button(page, 'Following')).toBeVisible();

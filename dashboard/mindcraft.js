@@ -36,16 +36,18 @@ if (window.parent !== window) {
       follow = false
       controls?.stopFollowingPlayerMarker?.()
     }
-    if (here && follow && controls?.followPlayerMarker) {
-      const marker = app.playerMarkerManager?.getPlayerMarker(player)
-      if (marker) {
-        controls.followPlayerMarker(marker)
-        follow = false
-      }
+    // BlueMap replaces a marker when a hidden player reappears. Its controls
+    // retain the old data object until the player pans or explicitly stops.
+    const target = controls?.data?.followingPlayer
+    const tracking = follow || target?.playerUuid === player
+    const marker = here && tracking && app.playerMarkerManager?.getPlayerMarker(player)
+    if (marker && controls?.followPlayerMarker) {
+      if (target !== marker.data) controls.followPlayerMarker(marker)
+      follow = false
     }
     if (!ready && here) ready = hasTerrain(map)
     if (ready) window.parent.postMessage({
-      type: 'mindcraft:ready', id, following: here && controls?.data?.followingPlayer?.playerUuid === player,
+      type: 'mindcraft:ready', id, following: !!marker && controls?.data?.followingPlayer === marker.data,
     }, event.origin)
   })
 }
