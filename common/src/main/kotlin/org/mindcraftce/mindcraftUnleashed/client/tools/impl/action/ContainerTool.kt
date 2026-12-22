@@ -69,7 +69,11 @@ object ContainerTool : TypedTool {
     override suspend fun perform(agent: Agent, args: Map<String, Any?>): ToolResult {
         val action = args.stringArg("action")?.lowercase()
         if (action == "close") return close(agent)
-        val (x, y, z) = args.coordsArg() ?: return ToolResult.failed("Invalid coordinates (need integer x, y, z)", ToolCodes.BAD_ARGS)
+        val (x, y, z) = args.coordsArg() ?: return ToolResult.failed(
+            "Include action and integer x, y, z of the container inside args. " +
+                """To store an item add "action":"deposit" alongside item and count.""",
+            ToolCodes.BAD_ARGS
+        )
         val pos = BlockPos(x, y, z)
         val keepOpen = args.boolArg("keepOpen")
         val count = args.intArg("count") ?: 64
@@ -132,7 +136,12 @@ object ContainerTool : TypedTool {
                     else ToolResult.failed("Slot $slot did not ${condition.name.lowercase()} within ${timeoutS}s. ${summary(agent, menu)}", ToolCodes.TIMEOUT)
                 }
             }
-            else -> ToolResult.failed("Unknown action: use open, deposit, withdraw, stash, packUp, move, button, wait or close", ToolCodes.BAD_ARGS)
+            else -> ToolResult.failed(
+                """Set "action" inside args. Add "action":"deposit" to store an item or "action":"withdraw" to take one. """ +
+                    """To inspect first useTool(name="container", args='{"action":"open","x":$x,"y":$y,"z":$z}'). """ +
+                    "Other actions: stash, packUp, move, button, wait, close.",
+                ToolCodes.BAD_ARGS
+            )
         }
     }
 
