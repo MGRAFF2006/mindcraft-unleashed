@@ -329,6 +329,7 @@ class Agent(
 
     @Volatile private var worldPulse: WorldPulseSnapshot? = null
     private var pulseTickCounter = 0
+    private var checkpointTicks = 0
 
     internal fun worldPulseSnapshot(): WorldPulseSnapshot? = worldPulse
 
@@ -634,6 +635,13 @@ class Agent(
         if (++pulseTickCounter >= 10) {
             pulseTickCounter = 0
             refreshWorldPulseOnMainThread()
+        }
+
+        // Helper mode has no periodic narrative reflection to save its observations.
+        if (++checkpointTicks >= 1_200) {
+            checkpointTicks = 0
+            if (config.server.persistAgentState && activeSurvivalHelper(requireDirective = false) &&
+                !memoryBank.survival.isEmpty) scope.launch(Dispatchers.IO) { storage.checkpoint() }
         }
 
         if (++goalCheckTickCounter >= 20) {

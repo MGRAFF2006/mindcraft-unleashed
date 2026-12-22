@@ -1,6 +1,7 @@
 package org.mindcraftce.mindcraftUnleashed.client.persistence
 
 import org.mindcraftce.mindcraftUnleashed.core.FileJson
+import org.mindcraftce.mindcraftUnleashed.core.runtime.AgentFiles
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
@@ -41,7 +42,12 @@ class BotStorage(private val agent: Agent) {
         }
     }
 
-    fun save() {
+    // A queued checkpoint must never replace a newer disconnect snapshot.
+    @Synchronized internal fun checkpoint() {
+        if (!agent.disconnected) save()
+    }
+
+    @Synchronized fun save() {
         if (stateFile == null) return
         try {
             val state = BotStateData(
@@ -57,8 +63,7 @@ class BotStorage(private val agent: Agent) {
                 playstyle = agent.playstyle.snapshot(),
                 lastSaved = Instant.now().toString()
             )
-            stateFile.parent.createDirectories()
-            stateFile.writeText(FileJson.encodeToString(BotStateData.serializer(), state))
+            AgentFiles(stateFile.parent).write(stateFile.name, BotStateData.serializer(), state)
             logger.info("Bot state saved to $stateFile")
         } catch (e: Exception) {
             logger.error("Failed to save bot state", e)
