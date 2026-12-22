@@ -1,6 +1,7 @@
 package org.mindcraftce.mindcraftUnleashed.client.skills
 
 import net.minecraft.core.BlockPos
+import net.minecraft.resources.Identifier
 import net.minecraft.world.phys.Vec3
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -10,6 +11,19 @@ import org.junit.jupiter.api.Test
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.FishTool
 
 class FishingBiteTest {
+    @Test
+    fun warnsAboutAutoEatingOnlyForEdibleFishGainsWhenHungryOrRecovering() {
+        fun hint(item: String, gain: Int = 1, food: Int = 13, health: Float = 5.29f) =
+            FishTool.mealHint(mapOf(Identifier.parse(item) to gain), food, health, 20f)
+
+        assertTrue("Auto-eat" in hint("cod", health = 20f))
+        assertTrue("Food 15/20" in hint("salmon", food = 15))
+        assertEquals("", hint("cod", food = 20))
+        assertEquals("", hint("salmon", food = 15, health = 20f))
+        assertEquals("", hint("cod", gain = -1))
+        for (item in listOf("ink_sac", "pufferfish", "mod:cod")) assertEquals("", hint(item))
+    }
+
     private fun FishingBite.feed(fromMs: Long, vararg samples: Pair<Boolean, Double>): List<Boolean> =
         samples.mapIndexed { i, (wet, dy) -> sample(fromMs + i * 25L, wet, dy) }
 

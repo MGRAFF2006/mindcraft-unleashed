@@ -9,10 +9,12 @@ import net.minecraft.world.entity.player.Inventory
 import net.minecraft.world.item.Items
 import net.minecraft.world.phys.Vec3
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
 import org.mindcraftce.mindcraftUnleashed.client.awaitUntil
 import org.mindcraftce.mindcraftUnleashed.client.cleanup
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.FishingBite
+import org.mindcraftce.mindcraftUnleashed.client.skills.FoodPolicy
 import org.mindcraftce.mindcraftUnleashed.client.skills.InventorySnapshot
 import org.mindcraftce.mindcraftUnleashed.client.skills.nonEmptyStacks
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
@@ -114,14 +116,28 @@ object FishTool : TypedTool {
             cleanup { reelIn(agent) }
         }
 
-        val gains = InventorySnapshot.formatGains(InventorySnapshot.diff(before, InventorySnapshot.take(player)))
-        val summary = "Fished at ${target.text()}: caught $caught in $casts cast${if (casts == 1) "" else "s"} ($gains)."
+        val (gains, hint) = onMainThread {
+            val delta = InventorySnapshot.diff(before, InventorySnapshot.take(player))
+            val hint = if (agent.activeSurvivalHelper() && agent.config.behavior.autoEat)
+                mealHint(delta, player.foodData.foodLevel, player.health, player.maxHealth) else ""
+            InventorySnapshot.formatGains(delta) to hint
+        }
+        // obtain forwards only the first line. Auto-eat can consume the catch during inference.
+        val summary = "Fished at ${target.text()}: caught $caught in $casts cast${if (casts == 1) "" else "s"} ($gains).$hint"
         return when {
             stop == null && (caught >= catches || enough()) -> ToolResult.ok(summary)
             stop == null -> ToolResult.partial("$summary Stopped after ${SESSION_MS / 60_000} minutes.", ToolCodes.INCOMPLETE)
             caught > 0 -> ToolResult.partial("$summary Stopped: ${stop.text}.", stop.code)
             else -> stop.mapText { "$summary Stopped: $it." }
         }
+    }
+
+    internal fun mealHint(delta: Map<Identifier, Int>, food: Int, health: Float, maxHealth: Float): String {
+        if (!FoodPolicy.shouldEat(food, health, maxHealth, hostileClose = false)) return ""
+        if (delta.none { (id, count) ->
+                count > 0 && id.namespace == Identifier.DEFAULT_NAMESPACE && (id.path == "cod" || id.path == "salmon")
+            }) return ""
+        return " Food $food/20. Auto-eat may use the catch immediately. Check food and remaining fish before smelting."
     }
 
     private val MISS_OFFSETS = listOf(0.0, 1.5, -1.0)
