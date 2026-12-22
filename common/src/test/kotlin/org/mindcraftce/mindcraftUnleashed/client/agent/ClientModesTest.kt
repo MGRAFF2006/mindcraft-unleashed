@@ -64,6 +64,17 @@ class ClientModesTest {
     }
 
     @Test
+    fun stopDuringBedCheckPreventsBothPreemptionAndSleep() = runBlocking {
+        var current = true
+        val result = QuickActionTool.dispatch(
+            "sleep", "{}", { fakeTool(it) }, { error("must not preempt replacement work") },
+            sleepWouldDisruptWork = { current = false; false },
+            stillCurrent = { current }
+        ) { _, _ -> error("must not start sleeping after Stop") }
+        assertTrue("[status=cancelled" in result, result)
+    }
+
+    @Test
     fun quickActionAllowsOnlyListedActions() = runBlocking {
         val lookup = (QuickActionTool.QUICK_ACTIONS + setOf("mine", "craft", "runScript", "followPlayer")).associateWith { name ->
             when (name) {

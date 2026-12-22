@@ -53,13 +53,18 @@ object DirectTaskTool : Tool, ToolSpec by BrainToolContracts.DIRECT_TASK {
 object QuickActionTool : Tool, ToolSpec by BrainToolContracts.QUICK_ACTION {
     val QUICK_ACTIONS: Set<String> = BrainToolContracts.QUICK_ACTION_NAMES.toSet()
 
-    override suspend fun execute(agent: Agent, args: Map<String, Any?>): String =
-        dispatch(
+    override suspend fun execute(agent: Agent, args: Map<String, Any?>): String {
+        val generation = agent.brain.currentGeneration()
+        val directive = agent.currentDirective
+        return dispatch(
             rawAction = args.stringArg("action"),
             rawArgs = args.stringArg("args"),
             lookup = ToolRegistry::get,
             sleepWouldDisruptWork = {
-                onMainThread { agent.activeSurvivalHelper() && !SleepTool.hasBed(agent) }
+                directive != null && onMainThread { agent.activeSurvivalHelper() && !SleepTool.hasBed(agent) }
+            },
+            stillCurrent = {
+                !agent.disconnected && agent.brain.currentGeneration() == generation && agent.currentDirective === directive
             },
             preempt = {
                 agent.noteActivity()
@@ -69,6 +74,7 @@ object QuickActionTool : Tool, ToolSpec by BrainToolContracts.QUICK_ACTION {
             },
             runner = { tool, parsed -> agent.runTool(tool, parsed) }
         )
+    }
 
     internal suspend fun dispatch(
         rawAction: String?,
@@ -76,6 +82,7 @@ object QuickActionTool : Tool, ToolSpec by BrainToolContracts.QUICK_ACTION {
         lookup: (String) -> Tool?,
         preempt: () -> Unit,
         sleepWouldDisruptWork: suspend () -> Boolean = { false },
+        stillCurrent: () -> Boolean = { true },
         runner: suspend (Tool, Map<String, Any?>) -> ToolResult
     ): String {
         val action = rawAction?.let(ToolGrants::normalizeToolName)?.takeIf { it.isNotBlank() }
@@ -108,8 +115,11 @@ object QuickActionTool : Tool, ToolSpec by BrainToolContracts.QUICK_ACTION {
                 "(expected args: {$expected})."
         }
 
-        if (action == "sleep" && sleepWouldDisruptWork()) {
-            return "Refused: no bed carried or within 32 blocks. Current task kept. Let it continue if safe."
+        if (action == "sleep") {
+            val noBed = sleepWouldDisruptWork()
+            // Stop or a replacement directive may have arrived during the main-thread bed scan.
+            if (!stillCurrent()) return formatResult(ToolResult.cancelled("Task changed while checking for a bed."))
+            if (noBed) return "Refused: no bed carried or within 32 blocks. Current task kept. Let it continue if safe."
         }
         preempt()
         val result = runner(targetTool, parsedArgs)
