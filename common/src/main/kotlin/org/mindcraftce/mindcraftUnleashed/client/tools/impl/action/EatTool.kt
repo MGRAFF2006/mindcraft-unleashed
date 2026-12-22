@@ -18,6 +18,10 @@ object EatTool : TypedTool {
 
     override suspend fun perform(agent: Agent, args: Map<String, Any?>): ToolResult {
         val player = agent.client.player ?: return ToolResult.failed("Not connected", ToolCodes.NOT_CONNECTED)
+        if (!onMainThread { agent.inventoryOps.canStartMeal() }) {
+            val reason = "Hands or menu busy. Wait for the current interaction to finish and recheck hunger before retrying."
+            return ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
+        }
         val before = onMainThread {
             val slot = agent.inventoryOps.findFood() ?: return@onMainThread null
             val item = player.inventory.getItem(slot).itemId
