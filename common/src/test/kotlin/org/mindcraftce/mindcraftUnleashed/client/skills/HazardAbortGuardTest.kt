@@ -1,11 +1,40 @@
 package org.mindcraftce.mindcraftUnleashed.client.skills
 
 import net.minecraft.core.BlockPos
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 
 class HazardAbortGuardTest {
+
+    @Test
+    fun miningRecoveryFollowsTheActualStallAndExpiresAfterMovementOrWorldChange() {
+        val guard = HazardAbortGuard()
+        val start = BlockPos(4, 68, 11)
+        val names = listOf("minecraft:mangrove_log", "oak_log")
+        val cause = StopCause(StopKind.HAZARD, "No new ground", start, atMs = 1_000L)
+        guard.recordMineAbort(names, "overworld", start, cause)
+        assertFalse(guard.tryInPlaceOnce(cause, start.east()))
+        assertTrue(guard.tryInPlaceOnce(cause, start))
+        assertFalse(guard.tryInPlaceOnce(cause, start))
+        val same = listOf("oak_log", "mangrove_log")
+        assertNotNull(guard.recentMineAbort(same, "overworld", start.above(), 30_000L))
+        assertNull(guard.recentMineAbort(same, "overworld", start.east(3), 30_000L))
+        assertNull(guard.recentMineAbort(same, "nether", start, 30_000L))
+        assertNull(guard.recentMineAbort(listOf("oak_log"), "overworld", start, 30_000L))
+        assertNull(guard.recentMineAbort(same, "overworld", start, 62_000L))
+        guard.recordMineAbort(names, "overworld", start, cause.copy(kind = StopKind.STOPPED))
+        assertNull(guard.recentMineAbort(same, "overworld", start, 2_000L))
+        guard.recordMineAbort(names, "overworld", start, cause.copy(pos = null))
+        assertNull(guard.recentMineAbort(same, "overworld", start, 2_000L))
+        val lava = cause.copy(pos = start.east())
+        guard.recordMineAbort(names, "overworld", start, lava)
+        assertFalse(guard.tryInPlaceOnce(lava, start))
+        guard.clear()
+        assertNull(guard.recentMineAbort(same, "overworld", start, 2_000L))
+    }
 
     @Test
     fun refusesRepeatedDescentNearRecentLavaAbort() {

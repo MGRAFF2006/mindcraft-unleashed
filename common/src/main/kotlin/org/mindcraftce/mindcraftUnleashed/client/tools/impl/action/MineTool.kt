@@ -67,6 +67,15 @@ object MineTool : TypedTool {
                 blocked.joinToString(", ") { "$it (needs ${checks.getValue(it).requiredTool})" } +
                 ". Get or craft the right tool first.", ToolCodes.MISSING_TOOL)
         }
+        val dimension = agent.currentDimension()
+        val guard = agent.navigation.hazardAborts
+        guard.recentMineAbort(blockNames, dimension, player.blockPosition())?.let { abort ->
+            if (guard.tryInPlaceOnce(abort, player.blockPosition())) {
+                ReachableLog.harvest(agent, blockNames, count)?.let { return it }
+            }
+            val reason = "Mining ${blockNames.joinToString("/")} already stalled here. ${abort.detail}"
+            return ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
+        }
         // baritone picks targets itself, so if the bot's own blocks of this type are around break picked ones instead
         if (!breakPlaced && targetsNear(agent, blockNames, count).any { agent.blockInteraction.isOwnBlock(it) })
             return mineTargeted(agent, blockNames, count, breakPlaced = false, creative = false)
@@ -91,6 +100,9 @@ object MineTool : TypedTool {
             failure = { agent.navigation.failureResult(it, label, nav.cause) },
             hazard = nav.cause?.takeIf { it.kind == StopKind.HAZARD }?.detail,
         )
+        if (nav.cause != null && base.blocker != null) {
+            guard.recordMineAbort(blockNames, dimension, player.blockPosition(), nav.cause)
+        }
         val softHints = blockNames.mapNotNull { checks.getValue(it).softHint }.distinct()
         return base.mapText { text ->
             val withSoft = if (softHints.isNotEmpty()) "$text. ${softHints.joinToString("; ")}" else text
