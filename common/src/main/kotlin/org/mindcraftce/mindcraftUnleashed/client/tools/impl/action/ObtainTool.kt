@@ -247,16 +247,18 @@ object ObtainTool : TypedTool {
             }
         }
         return "Unsafe obsidian trip at food $food/20 and health ${health.toInt()}/20. $recovery " +
-            "Verify food >= 8 and health >= 14 before retrying. Report taskBlocked if recovery is unsafe."
+            "Do not retry mine or obtain for obsidian until food >= 8 and health >= 14. Report taskBlocked if recovery is unsafe."
     }
 
-    internal suspend fun pickupBlocker(agent: Agent, id: Identifier): String? = onMainThread {
+    internal suspend fun pickupBlocker(agent: Agent, id: Identifier, helperOnly: Boolean = false): String? = onMainThread {
         val player = agent.client.player ?: return@onMainThread "Not connected"
         val inventory = player.inventory
         if (agent.client.singleplayerServer?.isPublished != false ||
             agent.client.gameMode?.playerMode != GameType.SURVIVAL) return@onMainThread null
         // Single-stepping an approved tool leaves the dashboard paused. Safety still applies.
-        if (id.path == "obsidian" && agent.config.behavior.fastMacros && agent.config.behavior.agentMode == AgentMode.HELPER) {
+        val helper = agent.config.behavior.fastMacros && agent.config.behavior.agentMode == AgentMode.HELPER
+        if (helperOnly && !helper) return@onMainThread null
+        if (id.path == "obsidian" && helper) {
             lavaTripBlocker(player.foodData.foodLevel, player.health, player.blockPosition().y,
                 agent.inventoryOps.findFood() != null, inventory.freeSlot < 0)?.let { return@onMainThread it }
         }

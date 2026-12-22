@@ -55,6 +55,15 @@ object MineTool : TypedTool {
             id?.namespace == Identifier.DEFAULT_NAMESPACE && (id.path == "lava" || id.path == "water")
         }
 
+    // A worker can fall back to direct mining after obtain refuses a lava trip.
+    internal suspend fun obsidianBlocker(blocks: List<String>, check: suspend (Identifier) -> String?): ToolResult? {
+        val obsidian = blocks.firstNotNullOfOrNull { name ->
+            Identifier.tryParse(name)?.takeIf { it.namespace == Identifier.DEFAULT_NAMESPACE && it.path == "obsidian" }
+        } ?: return null
+        val reason = check(obsidian) ?: return null
+        return ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
+    }
+
     // item drop name -> source blocks when it's not a block (or is its own source, like cobblestone)
     internal fun sourceBlocks(names: List<String>, isBlock: (String) -> Boolean): List<String> =
         names.flatMap { name ->
@@ -74,6 +83,9 @@ object MineTool : TypedTool {
                 return ToolResult.failed(reason, ToolCodes.BAD_ARGS)
             }
         }
+        obsidianBlocker(blockNames) { id ->
+            ObtainTool.pickupBlocker(agent, id, helperOnly = true)
+        }?.let { return it }
         val checks = blockNames.associateWith { MiningRequirements.check(agent, it) }
         val blocked = blockNames.filter { checks.getValue(it).requiredTool != null }
         if (blocked.size == 1 && blockNames.size == 1)
