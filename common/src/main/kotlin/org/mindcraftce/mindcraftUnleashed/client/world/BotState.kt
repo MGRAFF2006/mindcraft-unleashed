@@ -1,13 +1,14 @@
 package org.mindcraftce.mindcraftUnleashed.client.world
 
 import net.minecraft.client.Minecraft
+import net.minecraft.core.BlockPos
 import net.minecraft.core.component.DataComponents
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.world.entity.EquipmentSlot
 import org.mindcraftce.mindcraftUnleashed.core.agent.InventoryItemSummary
 import org.mindcraftce.mindcraftUnleashed.core.fixed
 import org.mindcraftce.mindcraftUnleashed.client.skills.ItemNames
-import org.mindcraftce.mindcraftUnleashed.core.agent.WorldSense
+import kotlin.math.ceil
 
 class BotState(private val client: Minecraft, private val worldReader: WorldReader) {
 
@@ -151,8 +152,8 @@ class BotState(private val client: Minecraft, private val worldReader: WorldRead
         return "Nearby entities:\n${lines.joinToString("\n")}"
     }
 
-    fun getCompactNearbyText(radius: Double = 32.0): String =
-        formatCompactNearby(worldReader.getNearbyEntities(radius))
+    fun getCompactNearbyText(radius: Double = 32.0, canApproach: (BlockPos) -> Boolean): String =
+        formatCompactNearby(worldReader.getNearbyEntities(radius), canApproach)
 
     fun getActionText(currentAction: String?): String = "Currently: ${currentAction ?: "idle"}"
 
@@ -161,12 +162,18 @@ class BotState(private val client: Minecraft, private val worldReader: WorldRead
 
         internal fun formatCompactNearbyBlocks(summary: Map<String, Int>, radius: Int = 16, maxTypes: Int = 10): String {
             if (summary.isEmpty()) return "Blocks (${radius}m): none"
-            val entries = summary.entries.take(maxTypes).joinToString(", ") { "${it.key} x${it.value}" }
+            // Surface scarce logs even when terrain fills all the top slots.
+            val logs = summary.keys.filter { it.endsWith("_log") }.take(minOf(3, maxTypes))
+            val shown = (logs + summary.keys).distinct().take(maxTypes)
+            val entries = shown.joinToString(", ") { "$it x${summary.getValue(it)}" }
             val more = if (summary.size > maxTypes) " (+${summary.size - maxTypes} more)" else ""
             return "Blocks (${radius}m): $entries$more"
         }
 
-        internal fun formatCompactNearby(entities: List<EntityInfo>): String {
+        internal fun formatCompactNearby(
+            entities: List<EntityInfo>,
+            canApproach: (BlockPos) -> Boolean = { true }
+        ): String {
             if (entities.isEmpty()) return "Nearby: none"
             val lines = mutableListOf<String>()
             val players = entities.filter { it.type == "player" }
@@ -185,7 +192,25 @@ class BotState(private val client: Minecraft, private val worldReader: WorldRead
                     if (list.size == 1) "$type (${nearest}m)" else "$type x${list.size} (${nearest}m)"
                 }
             }
-            val others = entities.filter { it.type != "player" && !it.hostile }
+            // Entity counts include unreachable stacks. Only suggest radii that actually
+            // include a candidate, and never treat the entity's custom name as an item ID.
+            val drops = entities.filter { it.drop != null }
+            if (drops.isNotEmpty()) {
+                val candidates = drops.sortedBy { it.distance }.asSequence()
+                    .filter { canApproach(BlockPos.containing(it.pos)) }
+                    .distinctBy { it.drop?.itemId }
+                    .take(4).toList()
+                if (candidates.isEmpty()) {
+                    lines += "Drops: all ${drops.size} stacks blocked or recently missed. Skip collect."
+                } else {
+                    lines += "Pickup candidates (path unverified): " + candidates.joinToString(", ") { e ->
+                        val stack = e.drop!!
+                        val radius = ceil(e.distance).toInt().coerceAtLeast(1)
+                        "${stack.itemId} x${stack.count} at y=${BlockPos.containing(e.pos).y} (collect radius >= $radius)"
+                    }
+                }
+            }
+            val others = entities.filter { it.type != "player" && !it.hostile && it.drop == null }
                 .groupBy { it.type }
                 .entries
                 .sortedBy { (_, list) -> list.minOf { it.distance } }

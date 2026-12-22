@@ -8,6 +8,7 @@ import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.Identifier
 import net.minecraft.resources.ResourceKey
 import net.minecraft.world.entity.Entity
+import net.minecraft.world.entity.item.ItemEntity
 import net.minecraft.world.entity.LivingEntity
 import net.minecraft.world.entity.MobCategory
 import net.minecraft.world.level.biome.Biome
@@ -23,13 +24,15 @@ fun idString(id: Identifier): String =
     if (id.namespace == Identifier.DEFAULT_NAMESPACE) id.path else id.toString()
 
 data class BlockInfo(val pos: BlockPos, val id: Identifier, val name: String)
+data class DroppedStack(val itemId: String, val count: Int)
 data class EntityInfo(
     val name: String,
     val type: String,
     val pos: Vec3,
     val health: Float?,
     val distance: Double,
-    val hostile: Boolean = false
+    val hostile: Boolean = false,
+    val drop: DroppedStack? = null
 )
 
 // walks hollow cube shells nearest first, skipping interior offsets
@@ -104,7 +107,10 @@ class WorldReader(private val client: Minecraft) {
                     pos = entity.position(),
                     health = (entity as? LivingEntity)?.health,
                     distance = sqrt(entity.distanceToSqr(playerPos)),
-                    hostile = entity.type.category == MobCategory.MONSTER
+                    hostile = entity.type.category == MobCategory.MONSTER,
+                    drop = (entity as? ItemEntity)?.item?.let { stack ->
+                        DroppedStack(idString(BuiltInRegistries.ITEM.getKey(stack.item)), stack.count)
+                    }
                 )
             }
             .sortedBy { it.distance }
