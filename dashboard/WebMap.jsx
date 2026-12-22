@@ -188,22 +188,27 @@ function WorldViews({ status, fallback }) {
   const local = localMap(status)
   const [url, setUrl] = useState(() => status.multiplayer ? readServerMap(key) : null)
   const [choice, setChoice] = useState(null)
-  const [error, setError] = useState('')
+  const [blueFailed, setBlueFailed] = useState(false)
+  const [tilesFailed, setTilesFailed] = useState(false)
+  const noBlue = useCallback(() => setBlueFailed(true), [])
+  const noTiles = useCallback(() => setTilesFailed(true), [])
   const blue = local || url
   const journey = status.journeyMap
-  const mode = choice === 'nearby' ? 'nearby' : blue && choice !== 'map' ? 'blue' : journey ? 'map' : 'nearby'
-  const noBlue = useCallback(() => {
-    setChoice('map')
-    setError('BlueMap did not render terrain. Select BlueMap to retry.')
-  }, [])
-  const noTiles = useCallback(() => {
-    setChoice('nearby')
-    setError('No map tiles available here yet. Select JourneyMap to retry.')
-  }, [])
+  // A slow first render is not a user preference. Let BlueMap take over when
+  // the integrated server finishes loading, unless another view was chosen.
+  let mode = 'nearby'
+  if (choice !== 'nearby') {
+    if (blue && !blueFailed && choice !== 'map') mode = 'blue'
+    else if (journey && !tilesFailed) mode = 'map'
+  }
+  let error = ''
+  if (mode === 'nearby' && tilesFailed) error = 'No map tiles available here yet. Select JourneyMap to retry.'
+  else if (blueFailed) error = 'BlueMap did not render terrain. Select BlueMap to retry.'
 
   function choose(view) {
     setChoice(view)
-    setError('')
+    setBlueFailed(false)
+    setTilesFailed(false)
   }
 
   if (!blue && !journey && !status.multiplayer) return fallback

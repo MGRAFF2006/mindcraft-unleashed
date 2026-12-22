@@ -638,3 +638,22 @@ test('server BlueMap links are opt-in, scoped, removable and receive no private 
   await expect(map).toHaveCount(0);
   await expect(button(page, 'SNAP')).toBeVisible();
 });
+
+test('late local map availability supersedes missing tiles but respects an explicit nearby selection', async ({ page, deck }) => {
+  await page.route('http://127.0.0.1:8100/**', route => route.fulfill({ contentType:'text/html', body:'Rendering' }));
+  deck.noTiles = true;
+  await mapTiles(page, deck);
+  await expect(page.getByText(/No map tiles available/)).toBeVisible();
+  deck.status.blueMap = { id:'woods', player:'player-a' };
+  deck.emit('resumed', {});
+  await expect(button(page, 'BlueMap')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText(/No map tiles available/)).toHaveCount(0);
+  await button(page, 'Nearby & POV').click();
+  delete deck.status.blueMap;
+  deck.emit('resumed', {});
+  await expect(button(page, 'BlueMap')).toHaveCount(0);
+  deck.status.blueMap = { id:'woods', player:'player-a' };
+  deck.emit('resumed', {});
+  await expect(button(page, 'BlueMap')).toHaveAttribute('aria-pressed', 'false');
+  await expect(button(page, 'SNAP')).toBeVisible();
+});
