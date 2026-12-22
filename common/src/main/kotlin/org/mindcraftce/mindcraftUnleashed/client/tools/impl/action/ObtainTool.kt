@@ -551,7 +551,7 @@ object ObtainTool : TypedTool {
                 return "need a fishing_rod to fish for ${id.path} and obtaining one failed: ${sub.blocker ?: sub.firstLine()}"
         }
         val goal = countOf(agent, id) + n
-        val r = FishTool.fish(agent, catches = (n * 2 + 1).coerceAtMost(10)) { countOf(agent, id) >= goal }
+        val r = FishTool.fish(agent, catches = (n * 2 + 1).coerceAtMost(10), wanted = id) { countOf(agent, id) >= goal }
         log += "fish for ${id.path}: ${r.firstLine()}"
         // partial haul gets another pass, no water / no bites / hooked mob is a blocker
         return if (r.succeeded) null else r.firstLine()

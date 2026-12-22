@@ -43,6 +43,19 @@ class AcquisitionRunnerTest {
     }
 
     @Test
+    fun doNotImmediatelyRetryFishingWhenAMealBlocksTheSecondCast() = runBlocking {
+        val cod = Identifier.parse("cod")
+        val blocker = runAcquisition(cod, 2, ::held, { plan(cod, it) }, { item, _, _ ->
+            inventory[item] = held(item) + 1
+            val timeout = requireNotNull(FishTool.awaitMeal(timeoutMs = 0) { true })
+            val result = FishTool.stopped("Caught a cod.", 1, timeout)
+            if (result.succeeded) null else result.firstLine()
+        }, { error("cod is not crafted") })
+        assertEquals(1, held(cod))
+        assertTrue("auto-eat" in blocker.orEmpty())
+    }
+
+    @Test
     fun fullBagsOnlyStopGatheringWhenTheItemCannotStack() {
         assertNull(ObtainTool.pickupBlocker("leather", 0, -1))
         assertNull(ObtainTool.pickupBlocker("obsidian", -1, 0))

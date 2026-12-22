@@ -25,6 +25,7 @@ internal object ModeArbitration {
 
 class ModeRunner(private val agent: Agent) {
     private val modes = mutableListOf<Mode>()
+    private val autoEat = AutoEatMode()
     private var tickCounter = 0
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
     private val activeJobs = ConcurrentHashMap<String, Job>()
@@ -36,13 +37,17 @@ class ModeRunner(private val agent: Agent) {
         modes.add(WaterSafetyMode())
         modes.add(DangerAvoidanceMode())
         modes.add(SelfDefenseMode())
-        modes.add(AutoEatMode())
+        modes.add(autoEat)
         modes.add(NightSafetyMode())
         modes.add(TorchPlaceMode())
         modes.add(AutoCollectMode())
         // last: gearing up yields to every safety mode (one mode fires per check)
         modes.add(EquipGearMode())
     }
+
+    // Called on the client thread between casts, before the next mode tick can claim the hand.
+    internal fun mealPending(): Boolean = activeJobs[autoEat.name]?.isActive == true ||
+        (autoEat.isEnabled(agent.config.behavior) && autoEat.shouldTrigger(agent))
 
     fun tick() {
         val player = agent.client.player
