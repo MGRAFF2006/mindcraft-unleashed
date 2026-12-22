@@ -60,10 +60,11 @@ class OperatorSessionTest {
     @Test
     fun onlyFullyBriefedLocalWorkersSkipTheExtraPlanner() {
         val task = TaskDirective("Gather table supplies", "Get 4 obsidian and 3 sugar cane", "Check the shore first")
-        assertTrue(MilestonePlanning.alreadyBriefed(task, true))
-        assertFalse(MilestonePlanning.alreadyBriefed(task, false))
-        assertFalse(MilestonePlanning.alreadyBriefed(task.copy(briefing = " "), true))
-        assertFalse(MilestonePlanning.alreadyBriefed(task.copy(directive = ""), true))
+        assertTrue(MilestonePlanning.alreadyBriefed(task, true, false))
+        assertFalse(MilestonePlanning.alreadyBriefed(task, true, true))
+        assertFalse(MilestonePlanning.alreadyBriefed(task, false, false))
+        assertFalse(MilestonePlanning.alreadyBriefed(task.copy(briefing = " "), true, false))
+        assertFalse(MilestonePlanning.alreadyBriefed(task.copy(directive = ""), true, false))
     }
 
     @Test

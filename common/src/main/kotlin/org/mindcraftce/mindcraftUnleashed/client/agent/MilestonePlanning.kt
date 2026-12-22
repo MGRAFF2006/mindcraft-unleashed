@@ -15,8 +15,8 @@ internal object MilestonePlanning {
         health > 8f && !recovering && !urgent.containsMatchIn(objective) && !simple.matches(objective.trim())
 
     // A concrete briefing plus an approach already gives the local worker its next step.
-    internal fun alreadyBriefed(task: TaskDirective, compactWorker: Boolean): Boolean =
-        compactWorker && task.briefing.isNotBlank() && task.directive.isNotBlank()
+    internal fun alreadyBriefed(task: TaskDirective, compactWorker: Boolean, modelSelection: Boolean): Boolean =
+        !modelSelection && compactWorker && task.briefing.isNotBlank() && task.directive.isNotBlank()
 
     internal fun withAdvice(task: TaskDirective, advice: String?): TaskDirective {
         if (advice.isNullOrBlank()) return task
@@ -35,7 +35,7 @@ internal object MilestonePlanning {
             !agent.isProcessing && !agent.actionBusy &&
             needsPlan(task.objective, agent.client.player?.health ?: 0f, agent.recoveryInFlight) &&
             !(agent.config.behavior.fastMacros && agent.client.singleplayerServer?.isPublished == false &&
-                alreadyBriefed(task, CoreTools.useCompactSchema(agent.taskLlmConfigFor(task))))
+                alreadyBriefed(task, CoreTools.useCompactSchema(agent.taskLlmConfig), agent.config.modelSelection.enabled))
         val advice = if (plan) {
             BrainEventBus.emit("milestone_planning")
             val constraints = listOf(task.directive, task.briefing).filter(String::isNotBlank).joinToString("\n")
