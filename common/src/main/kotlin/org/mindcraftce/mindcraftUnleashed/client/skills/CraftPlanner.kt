@@ -32,7 +32,11 @@ class CraftPlanner(private val client: Minecraft) {
     private val index: Map<Identifier, Recipe> by lazy { RecipeIndex.index() + bookIndex().orEmpty() }
 
     val acquisition: AcquisitionContext by lazy {
-        AcquisitionContext(RecipeView.of(index, RecipeIndex.data()), { BuiltInRegistries.BLOCK.containsKey(it) })
+        AcquisitionContext(
+            RecipeView.of(index, RecipeIndex.data()),
+            { BuiltInRegistries.BLOCK.containsKey(it) },
+            inventory = ::currentCounts
+        )
     }
 
     fun plan(target: Identifier, count: Int): Plan =

@@ -310,13 +310,13 @@ object ObtainTool : TypedTool {
         if (haveInput < n) {
             acquireLeaf(agent, planner, input, n - haveInput, log, depth, pendingSteps)?.let { return it }
         }
-        val available = countOf(agent, input)
-        if (available <= 0) return "no $inputName to smelt into ${id.path}"
-        val r = agent.crafting.smelt(
-            input, minOf(n, available),
-            reservedFuel = planner.ingredientReservations(pendingSteps)
-        )
-        log += "smelt $inputName x${minOf(n, available)}: ${r.message.firstLine()}"
+        val batch = minOf(n, countOf(agent, input))
+        if (batch <= 0) return "no $inputName to smelt into ${id.path}"
+        val reserved = planner.ingredientReservations(pendingSteps).toMutableMap()
+        // The logs going into the furnace must survive conversion of spare logs to fuel.
+        reserved.merge(input.path, batch, Int::plus)
+        val r = agent.crafting.smelt(input, batch, reservedFuel = reserved)
+        log += "smelt $inputName x$batch: ${r.message.firstLine()}"
         return if (r.success) null else r.message.firstLine()
     }
 

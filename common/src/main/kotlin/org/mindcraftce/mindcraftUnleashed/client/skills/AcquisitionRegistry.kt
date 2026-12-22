@@ -192,7 +192,7 @@ object AcquisitionRegistry {
     fun resolve(item: Identifier, ctx: AcquisitionContext, skip: (AcquisitionStrategy) -> Boolean = { false }): Resolution {
         fun from(p: AcquisitionProvider) = p.strategyFor(item, ctx)?.takeUnless(skip)?.let { Resolution(it, p.owner) }
         for (p in providers) if (p.namespace == item.namespace) from(p)?.let { return it }
-        if (item.namespace == Identifier.DEFAULT_NAMESPACE) builtIn(item.path)?.let { return Resolution(it, "built-in") }
+        if (item.namespace == Identifier.DEFAULT_NAMESPACE) builtIn(item, ctx)?.let { return Resolution(it, "built-in") }
         for (p in providers) if (p.namespace != item.namespace) from(p)?.let { return it }
 
         val craft = ctx.recipes.craft(item)
@@ -232,9 +232,13 @@ object AcquisitionRegistry {
         blockExists: (Identifier) -> Boolean
     ): AcquisitionStrategy = strategyFor(item, AcquisitionContext(RecipeView.of(hasRecipe), blockExists))
 
-    fun isPlannerLeaf(item: Identifier): Boolean = item.namespace == Identifier.DEFAULT_NAMESPACE && builtIn(item.path) != null
+    fun isPlannerLeaf(item: Identifier): Boolean = item.namespace == Identifier.DEFAULT_NAMESPACE && builtIn(item) != null
 
-    private fun builtIn(name: String): AcquisitionStrategy? {
+    private fun builtIn(item: Identifier, ctx: AcquisitionContext? = null): AcquisitionStrategy? {
+        val name = item.path
+        if (name == "charcoal" && ctx != null) {
+            charcoalInput(item, ctx)?.let { return AcquisitionStrategy.Smelt(idString(it)) }
+        }
         INTERACT[name]?.let { return AcquisitionStrategy.Interact(it) }
         SMELT_INPUT[name]?.let { return AcquisitionStrategy.Smelt(it) }
         MINE_SOURCES[name]?.let { return AcquisitionStrategy.Mine(it.blocks, it.preferredY, it.requiredTier, it.dimension) }
@@ -242,6 +246,19 @@ object AcquisitionRegistry {
         HUNT_SOURCES[name]?.let { return it }
         FISH_SOURCES[name]?.let { return it }
         return null
+    }
+
+    // Charcoal accepts a wide log tag, unlike the small input sets allowed by smeltInput.
+    private fun charcoalInput(item: Identifier, ctx: AcquisitionContext): Identifier? {
+        val inventory = ctx.inventory()
+        val inputs = ctx.recipes.cooking(item).filter { it.type == "minecraft:smelting" }.flatMap { it.input }
+        val candidates = inputs.ifEmpty { inventory.keys.filter { it.namespace == Identifier.DEFAULT_NAMESPACE } }
+            .filter { it.path.endsWith("_log") || it.path.endsWith("_wood") }
+        val held = candidates.filter { (inventory[it] ?: 0) > 0 }
+        val fallback = Identifier.parse(SMELT_INPUT.getValue(item.path))
+        return held.maxByOrNull { inventory.getValue(it) }
+            ?: fallback.takeIf { it in candidates }
+            ?: candidates.firstOrNull()
     }
 
     // reversible storage crafts (block/nugget <-> ingot) so furnace/machine sources win
@@ -291,6 +308,7 @@ class AcquisitionContext(
     val recipes: RecipeView,
     val blockExists: (Identifier) -> Boolean,
     val machine: (String) -> MachineDef? = Machines::get,
+    val inventory: () -> Map<Identifier, Int> = { emptyMap() },
 )
 
 interface AcquisitionProvider {
