@@ -8,6 +8,7 @@ import net.minecraft.client.Minecraft
 import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
 import org.mindcraftce.mindcraftUnleashed.client.tools.Tool
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
+import org.mindcraftce.mindcraftUnleashed.core.tools.boolArg
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
 import org.slf4j.LoggerFactory
 
@@ -86,7 +87,11 @@ class ActionManager(private val agent: Agent) {
         return executeLock.withLock {
             val idleTimeout = tool.timeoutFor(agent, args).takeIf { it > 0 } ?: agent.config.behavior.actionTimeoutMs
             // on agent.scope so a stuck cleanup can be abandoned
-            val job = agent.scope.async(start = CoroutineStart.LAZY) { tool.perform(agent, args) }
+            val job = agent.scope.async(start = CoroutineStart.LAZY) {
+                if (!args.boolArg("plan")) TravelKit.prepare(agent, tool.name)
+                ensureActive()
+                tool.perform(agent, args)
+            }
             if (!gate.register(ticket, job)) return@withLock interrupted()
             currentActionName = tool.name
             startedAtMs = System.currentTimeMillis()
