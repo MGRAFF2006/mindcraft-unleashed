@@ -1,6 +1,7 @@
 package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
 import net.minecraft.core.BlockPos
+import net.minecraft.core.Direction
 import net.minecraft.resources.Identifier
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -17,6 +18,30 @@ class ClutterTest {
         JunkStack(13, rock, 56), JunkStack(17, rock, 64),
         JunkStack(18, "diamond", 4), JunkStack(24, "cobblestone", 64)
     ))
+
+    @Test
+    fun neverTossIntoTheOnlyWayOutEvenIfTheLaneIsLongEnough() {
+        val feet = BlockPos(195, -14, -555)
+        val tunnel = (1..5).map { feet.east(it) }.toSet()
+        val cells = tunnel + feet.west() + feet.west().north()
+        fun choose(supported: Set<BlockPos>) = tossDirection(feet, Direction.WEST,
+            { it in cells || it.below() in cells }, supported::contains)
+        assertEquals(null, choose(tunnel))
+        assertEquals(null, choose(tunnel + feet.west()))
+        assertEquals(Direction.EAST, choose(cells))
+    }
+
+    @Test
+    fun preferASidePocketOverTheReturnTunnel() {
+        val feet = BlockPos.ZERO
+        val tunnel = (-5..5).map { feet.east(it) }.toSet()
+        val pocket = (1..3).map { feet.north(it) }.toSet()
+        fun choose(cells: Set<BlockPos>) = tossDirection(feet, Direction.EAST,
+            { it in cells || it.below() in cells }, cells::contains)
+        assertEquals(Direction.WEST, choose(tunnel))
+        assertEquals(Direction.NORTH, choose(tunnel + pocket))
+        assertEquals(Direction.WEST, choose(tunnel + pocket - feet.north(2)))
+    }
 
     @Test
     fun onlySpendEnoughWholeStacksToReachTheRequestedSpace() {

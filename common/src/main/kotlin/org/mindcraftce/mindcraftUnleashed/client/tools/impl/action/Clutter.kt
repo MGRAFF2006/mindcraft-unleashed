@@ -7,6 +7,8 @@ import net.minecraft.core.BlockPos
 import net.minecraft.core.Direction
 import net.minecraft.world.inventory.ContainerInput
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
+import org.mindcraftce.mindcraftUnleashed.client.skills.PickupRoutes
 import org.mindcraftce.mindcraftUnleashed.client.awaitUntil
 import org.mindcraftce.mindcraftUnleashed.client.cleanup
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
@@ -63,6 +65,29 @@ private fun LocalPlayer.bag(): Bag {
     return Bag(free, stacks)
 }
 
+// A pickup filter cannot prevent vanilla collecting the pile on the walk back out.
+// Leave a separate, supported two-step exit and prefer a side pocket over a through route.
+internal fun tossDirection(
+    origin: BlockPos,
+    ahead: Direction,
+    air: (BlockPos) -> Boolean,
+    walkable: (BlockPos) -> Boolean
+): Direction? {
+    val directions = listOf(ahead.opposite, ahead.clockWise, ahead.counterClockWise, ahead)
+    fun clear(p: BlockPos) = air(p) && air(p.above())
+    fun open(p: BlockPos) = clear(p) && walkable(p)
+    val exits = directions.filter { dir ->
+        val step = origin.relative(dir)
+        open(step) && directions.any { it != dir.opposite && open(step.relative(it)) }
+    }
+    return directions.filter { dir ->
+        exits.any { it != dir } && (1..3).all { clear(origin.relative(dir, it)) }
+    }.minByOrNull { dir ->
+        val end = origin.relative(dir, 3)
+        directions.count { it != dir.opposite && open(end.relative(it)) }
+    }
+}
+
 internal suspend fun clearClutter(agent: Agent, target: Int): String {
     val client = agent.client
     val interrupted = "Error: cleanup interrupted. Check inventory before retrying."
@@ -83,7 +108,15 @@ internal suspend fun clearClutter(agent: Agent, target: Int): String {
         val feet = origin.relative(dir, it)
         world.isEmptyBlock(feet) && world.isEmptyBlock(feet.above())
     }
-    data class Aim(val origin: BlockPos, val dir: Direction, val yaw: Float, val pitch: Float) {
+    fun choose(origin: BlockPos, ahead: Direction, helper: Boolean): Direction? {
+        if (helper) return tossDirection(origin, ahead, world::isEmptyBlock) {
+            PickupRoutes.hasStandingRoom(world, it) && world.getFluidState(it.below()).isEmpty
+        }
+        return listOf(ahead.opposite, ahead.clockWise, ahead.counterClockWise, ahead)
+            .firstOrNull { lane(origin, it) }
+    }
+    data class Aim(val origin: BlockPos, val ahead: Direction, val dir: Direction, val helper: Boolean,
+                   val yaw: Float, val pitch: Float) {
         val facing = yawToward(dir.stepX.toDouble(), dir.stepZ.toDouble())
         fun unchanged() = player.yRot == facing && player.xRot == 0f
     }
@@ -92,10 +125,10 @@ internal suspend fun clearClutter(agent: Agent, target: Int): String {
         val origin = player.blockPosition()
         if (agent.pickups.recentDump(origin)) return@onMainThread null
         val ahead = player.direction
-        val dir = listOf(ahead.opposite, ahead.clockWise, ahead.counterClockWise, ahead)
-            .firstOrNull { lane(origin, it) } ?: return@onMainThread null
-        Aim(origin, dir, player.yRot, player.xRot)
-    } ?: return "Error: need a new safe spot with three clear blocks to toss clutter. Stash or relocate."
+        val helper = agent.activeSurvivalHelper()
+        val dir = choose(origin, ahead, helper) ?: return@onMainThread null
+        Aim(origin, ahead, dir, helper, player.yRot, player.xRot)
+    } ?: return "Error: stash or relocate to a fresh spot with three clear blocks to toss and a separate exit."
 
     val sent = mutableListOf<JunkStack>()
     val tick = try {
@@ -110,7 +143,8 @@ internal suspend fun clearClutter(agent: Agent, target: Int): String {
         awaitUntil(750, 50) { onMainThread { !connected() || player.tickCount >= turned + 2 } }
         onMainThread {
             if (!ready() || !aim.unchanged() || player.tickCount < turned + 2 ||
-                player.blockPosition() != aim.origin || !lane(aim.origin, aim.dir) || player.bag() != before)
+                player.blockPosition() != aim.origin || agent.activeSurvivalHelper() != aim.helper ||
+                choose(aim.origin, aim.ahead, aim.helper) != aim.dir || player.bag() != before)
                 return@onMainThread null
             for (stack in plan) {
                 context.ensureActive()
