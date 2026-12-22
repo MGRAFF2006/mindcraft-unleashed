@@ -19,6 +19,15 @@ object SleepTool : Tool {
     override val parameters = emptyList<ToolParameter>()
     override val isAction = true
 
+    private fun nearbyBed(agent: Agent) =
+        agent.worldReader.findNearestBlockWhere(32) { it.`is`(BlockTags.BEDS) }
+
+    private fun carriedBed(agent: Agent) =
+        agent.client.player?.inventory?.nonEmptyStacks()?.firstOrNull { it.value.`is`(ItemTags.BEDS) }?.value
+
+    // A quick action cancels the worker before execute runs. Check availability without moving.
+    internal fun hasBed(agent: Agent): Boolean = carriedBed(agent) != null || nearbyBed(agent) != null
+
     override suspend fun execute(agent: Agent, args: Map<String, Any?>): String {
         val player = agent.client.player ?: return "Not connected"
 
@@ -28,7 +37,7 @@ object SleepTool : Tool {
             return "Can only sleep at night or during a thunderstorm (current time: ${agent.worldReader.getTimeOfDayName()})"
         }
 
-        val hadExistingBed = agent.worldReader.findNearestBlockWhere(32) { it.`is`(BlockTags.BEDS) }
+        val hadExistingBed = nearbyBed(agent)
         val placedCarried = hadExistingBed == null
         val bedPos = hadExistingBed
             ?: placeCarriedBed(agent)
@@ -60,7 +69,7 @@ object SleepTool : Tool {
     private suspend fun placeCarriedBed(agent: Agent): BlockPos? {
         val player = agent.client.player ?: return null
         val world = agent.client.level ?: return null
-        val bed = player.inventory.nonEmptyStacks().firstOrNull { it.value.`is`(ItemTags.BEDS) }?.value ?: return null
+        val bed = carriedBed(agent) ?: return null
         fun free(p: BlockPos) = world.getBlockState(p).isAir && world.getBlockState(p.below()).isFaceSturdy(world, p.below(), Direction.UP)
         val base = player.blockPosition()
         for (dir in Direction.Plane.HORIZONTAL) {
