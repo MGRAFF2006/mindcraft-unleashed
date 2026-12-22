@@ -59,7 +59,7 @@ object GoToBlockTool : TypedTool {
                 agent.client.player?.blockPosition()?.let { agent.navigation.recordBlockHazardAbort(target, it, nav.cause) }
             }
             return if (nav.result == PathResult.SUCCESS) ToolResult.ok("Next to the $machine at ($x, $y, $z) (walked up to it rather than into it, which would break it)")
-            else agent.navigation.failureResult(nav.result, "the $machine at ($x, $y, $z)", nav.cause)
+            else agent.navigation.failureResult(nav.result, "the $machine at ($x, $y, $z)", nav.cause).withCurrentHint(agent)
         }
 
         val start = agent.client.player?.blockPosition()
@@ -81,7 +81,7 @@ object GoToBlockTool : TypedTool {
             PathResult.TIMEOUT -> ToolResult.failed("Timed out navigating to ($x, $y, $z), distance remaining: $dist", ToolCodes.TIMEOUT)
             PathResult.FAILED -> agent.navigation.failureResult(result, "($x, $y, $z)")
             PathResult.CANCELLED -> if (nav.cause?.kind == StopKind.HAZARD)
-                agent.navigation.failureResult(result, "($x, $y, $z)", nav.cause)
+                agent.navigation.failureResult(result, "($x, $y, $z)", nav.cause).withCurrentHint(agent)
                 else ToolResult.ofPath(result, "Navigation cancelled")
             PathResult.TOO_FAR -> ToolResult.ofPath(result, "Navigation cancelled")
             PathResult.NO_BARITONE -> if (dist <= 3) ToolResult.ok("Arrived at ($x, $y, $z)")

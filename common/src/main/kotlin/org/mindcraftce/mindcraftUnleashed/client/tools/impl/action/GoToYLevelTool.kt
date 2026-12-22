@@ -103,7 +103,7 @@ object GoToYLevelTool : TypedTool {
                 agent.navigation.hazardAborts.rememberClimb(agent.currentDimension(), y, hazard, nav.cause.atMs)
             }
         }
-        return outcome(nav.result, y, startY, finalPos.y, nav.cause)
+        return outcome(nav.result, y, startY, finalPos.y, nav.cause).withCurrentHint(agent)
     }
 
     private val rock by lazy { setOf(Blocks.STONE, Blocks.DEEPSLATE, Blocks.GRANITE, Blocks.TUFF,
