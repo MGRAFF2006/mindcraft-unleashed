@@ -11,6 +11,10 @@ import net.minecraft.core.Direction
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.Identifier
 import net.minecraft.world.InteractionHand
+import net.minecraft.world.entity.LivingEntity
+import net.minecraft.world.entity.MobCategory
+import net.minecraft.world.inventory.ContainerInput
+import net.minecraft.world.item.ItemStack
 import net.minecraft.world.level.ClipContext
 import net.minecraft.world.level.Level
 import net.minecraft.world.phys.Vec3
@@ -21,6 +25,7 @@ import org.mindcraftce.mindcraftUnleashed.client.compat.currentScreen
 import org.mindcraftce.mindcraftUnleashed.client.compat.swingMainHand
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.Hazards
+import org.mindcraftce.mindcraftUnleashed.client.skills.Threats
 import org.mindcraftce.mindcraftUnleashed.client.skills.aimAt
 import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
 import org.mindcraftce.mindcraftUnleashed.client.skills.nonEmptyStacks
@@ -65,12 +70,16 @@ internal object LavaBridge {
 
     private fun safe(agent: Agent, origin: BlockPos): Boolean {
         val p = agent.client.player ?: return false
+        val world = agent.client.level ?: return false
         return agent.activeSurvivalHelper() && agent.config.behavior.fastMacros && agent.config.behavior.baritoneAllowPlace &&
             agent.client.level?.dimension() == Level.OVERWORLD && p.blockPosition() == origin && p.onGround() &&
             !p.isInWater && !p.isInLava && !p.isOnFire && p.health >= 14 && p.foodData.foodLevel >= 8 &&
             agent.client.currentScreen() == null && !p.isUsingItem && !p.isPassenger &&
             p.containerMenu === p.inventoryMenu && p.inventoryMenu.carried.isEmpty && p.inventory.freeSlot >= 0 &&
-            !agent.modeRunner.isRunning && !agent.navigation.isPathing && ShelterTool.nearestHostile(agent) == null
+            !agent.modeRunner.isRunning && !agent.navigation.isPathing &&
+            world.getEntitiesOfClass(LivingEntity::class.java, p.boundingBox.inflate(Threats.RANGED_RADIUS)) {
+                it !== p && it.isAlive && (it.type.category == MobCategory.MONSTER || it.distanceToSqr(p) <= 16.0)
+            }.isEmpty()
     }
 
     private fun clear(world: Level, feet: BlockPos) =
@@ -137,10 +146,24 @@ internal object LavaBridge {
             gap.intact(done, { matches(world, it) }, { Hazards.isLava(world, it) })
 
         for ((i, floor) in gap.floors.withIndex()) {
-            if (!onMainThread { current(i) } || !agent.inventoryOps.equip(id)) return stopped(i)
             val aimed = onMainThread {
-                val hit = face(agent, floor, dir) ?: return@onMainThread false
                 if (!current(i)) return@onMainThread false
+                val hit = face(agent, floor, dir) ?: return@onMainThread false
+                val mode = agent.client.gameMode ?: return@onMainThread false
+                val inv = player.inventory
+                val source = (0..35).firstOrNull { inv.getItem(it).itemId == id } ?: return@onMainThread false
+                // Keep the guard and input in one main-thread callback. Never close another menu.
+                val slot = if (source < 9) source else agent.inventoryOps.tempHotbarSlot(inv.selectedSlot)
+                if (source >= 9) {
+                    val stack = inv.getItem(source).copy()
+                    val prior = inv.getItem(slot).copy()
+                    if (!current(i)) return@onMainThread false
+                    mode.handleContainerInput(player.inventoryMenu.containerId, source, slot, ContainerInput.SWAP, player)
+                    if (!ItemStack.matches(stack, inv.getItem(slot)) || !ItemStack.matches(prior, inv.getItem(source)))
+                        return@onMainThread false
+                }
+                if (!current(i)) return@onMainThread false
+                inv.selectedSlot = slot
                 player.aimAt(hit.location)
                 true
             }
