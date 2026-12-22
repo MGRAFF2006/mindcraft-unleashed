@@ -44,15 +44,19 @@ object HuntEntityTool : TypedTool {
 
     // Search legs aim at X/Z alone and can tunnel for hundreds of blocks below the herd.
     internal fun undergroundStop(entityType: String, y: Int, surfaceY: Int, progress: String?): ToolResult? {
-        if (surfaceY - y <= SEARCH_RADIUS || entityType.lowercase().removePrefix("minecraft:") !in surfaceAnimals)
-            return null
-        val reason = "No $entityType in range at Y=$y. The surface above you is near Y=$surfaceY. " +
+        return undergroundStop(listOf(entityType), y, surfaceY, progress)
+    }
+
+    internal fun undergroundStop(types: List<String>, y: Int, surfaceY: Int, progress: String?): ToolResult? {
+        if (surfaceY - y <= SEARCH_RADIUS || types.isEmpty() ||
+            types.any { it.lowercase().removePrefix("minecraft:") !in surfaceAnimals }) return null
+        val reason = "No ${types.joinToString("/")} in range at Y=$y. The surface above you is near Y=$surfaceY. " +
             "If safe, ascend in stages with goToYLevel and check for open ground before hunting again."
         return if (progress != null) ToolResult.partial("$progress $reason", ToolCodes.INCOMPLETE)
         else ToolResult.blocked(reason, reason, ToolCodes.NOT_FOUND)
     }
 
-    internal suspend fun surfaceHint(agent: Agent, entityType: String, progress: String? = null): ToolResult? =
+    internal suspend fun surfaceHint(agent: Agent, types: List<String>, progress: String? = null): ToolResult? =
         onMainThread {
             val world = agent.client.level ?: return@onMainThread null
             val player = agent.client.player ?: return@onMainThread null
@@ -60,7 +64,7 @@ object HuntEntityTool : TypedTool {
                 agent.client.gameMode?.playerMode != GameType.SURVIVAL) return@onMainThread null
             val feet = player.blockPosition()
             val surfaceY = world.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, feet.x, feet.z)
-            undergroundStop(entityType, feet.y, surfaceY, progress)
+            undergroundStop(types, feet.y, surfaceY, progress)
         }
 
     override suspend fun perform(agent: Agent, args: Map<String, Any?>): ToolResult {
@@ -124,7 +128,7 @@ object HuntEntityTool : TypedTool {
             if (!agent.navigation.isAvailable)
                 return ToolResult.failed("No $entityType nearby and searching for more requires Baritone.", ToolCodes.NOT_FOUND)
 
-            surfaceHint(agent, entityType, if (killed > 0) killedText() else null)?.let { return it }
+            surfaceHint(agent, listOf(entityType), if (killed > 0) killedText() else null)?.let { return it }
 
             leg++
             val pos = player.blockPosition()

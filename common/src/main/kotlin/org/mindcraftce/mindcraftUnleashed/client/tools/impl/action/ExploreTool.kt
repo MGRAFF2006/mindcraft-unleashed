@@ -1,5 +1,6 @@
 package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
+import org.mindcraftce.mindcraftUnleashed.core.tools.listArg
 import org.mindcraftce.mindcraftUnleashed.core.tools.stringArg
 import net.minecraft.resources.Identifier
 import net.minecraft.core.BlockPos
@@ -21,7 +22,7 @@ object ExploreTool : TypedTool {
         ToolParameter("direction", "string", "Direction to explore",
             required = false, enum = listOf("north", "south", "east", "west", "random")),
         ToolParameter("findBlock", "string", "If set, stop as soon as this block is found nearby while walking, like 'diamond_ore'", required = false),
-        ToolParameter("findEntity", "string", "If set, stop as soon as this entity comes into view while walking, like 'villager', 'cow'", required = false)
+        ToolParameter("findEntity", "string", "Stop at any matching entity, e.g. 'cow,pig,sheep'", required = false)
     )
     override val isAction = true
     override val timeoutMs = 130_000L
@@ -38,14 +39,19 @@ object ExploreTool : TypedTool {
         val direction = args.stringArg("direction")?.lowercase()
             ?.takeIf { it in setOf("north", "south", "east", "west", "random") } ?: "random"
         val findBlock = args.stringArg("findBlock")?.takeIf { it.isNotBlank() }
-        val findEntity = args.stringArg("findEntity")?.takeIf { it.isNotBlank() }
+        val targets = args.listArg("findEntity").orEmpty()
+        if (targets.isEmpty() && args["findEntity"] != null && args.stringArg("findEntity")?.isBlank() != true)
+            return ToolResult.failed("Provide an entity name or comma-separated names.", ToolCodes.BAD_ARGS)
+        fun sightingAt(radius: Double) = entitySighting(targets) { name ->
+            agent.worldReader.findNearestEntity(name, radius)?.blockPosition()
+        }
 
         findBlock?.let { invalidBlock(it) }?.let { return ToolResult.failed(it, ToolCodes.BAD_ARGS) }
-        if (findBlock == null && findEntity != null &&
-            onMainThread { agent.worldReader.findNearestEntity(findEntity, SCAN_ENTITY_RADIUS) == null }) {
-            HuntEntityTool.surfaceHint(agent, findEntity)?.let { return it }
-        }
         val pos = player.blockPosition()
+        if (targets.isNotEmpty()) {
+            onMainThread { sightingAt(SCAN_ENTITY_RADIUS) }?.let { return ToolResult.ok(sighting(it, pos, pos)) }
+            if (findBlock == null) HuntEntityTool.surfaceHint(agent, targets)?.let { return it }
+        }
         val offset = 200
         val (targetX, targetZ) = when (direction) {
             "north" -> pos.x to (pos.z - offset)
@@ -57,9 +63,9 @@ object ExploreTool : TypedTool {
 
         val startMs = System.currentTimeMillis()
         val blockId = findBlock?.let { Identifier.parse(it) }
-        val nav = if (findBlock == null && findEntity == null) agent.navigation.exploreOutcome(targetX, targetZ)
+        val nav = if (findBlock == null && targets.isEmpty()) agent.navigation.exploreOutcome(targetX, targetZ)
         else agent.navigation.exploreUntilFoundOutcome(targetX, targetZ) {
-            (findEntity != null && agent.worldReader.findNearestEntity(findEntity, SCAN_ENTITY_RADIUS) != null) ||
+            sightingAt(SCAN_ENTITY_RADIUS) != null ||
                 (blockId != null && agent.worldReader.findNearestBlock(blockId, SCAN_BLOCK_RADIUS) != null)
         }
         val result = nav.result
@@ -71,19 +77,22 @@ object ExploreTool : TypedTool {
         // ask again after the walk for the exact pos (the scan flag doesn't come back)
         val end = (agent.client.player ?: player).blockPosition()
         val found = onMainThread {
-            val entity = findEntity?.let { agent.worldReader.findNearestEntity(it, SCAN_ENTITY_RADIUS + 16) }
+            val entity = sightingAt(SCAN_ENTITY_RADIUS + 16)
             when {
-                entity != null -> "$findEntity at (${entity.blockPosition().toShortString()})"
+                entity != null -> entity
                 blockId != null -> agent.worldReader.findNearestBlock(blockId, SCAN_BLOCK_RADIUS + 16)
                     ?.let { "$findBlock at (${it.toShortString()})" }
                 else -> null
             }
         }
         if (found != null) return ToolResult.ok(sighting(found, pos, end))
-        return outcome(direction, listOfNotNull(findBlock, findEntity).joinToString("/").ifEmpty { null }, result,
+        return outcome(direction, (listOfNotNull(findBlock) + targets).joinToString("/").ifEmpty { null }, result,
             pos.x to pos.z, end.x to end.z, targetX to targetZ, (System.currentTimeMillis() - startMs) / 1000,
             agent.navigation.maxTravelBlocks, "(${end.x}, ${end.y}, ${end.z})")
     }
+
+    internal fun entitySighting(names: List<String>, locate: (String) -> BlockPos?): String? =
+        names.firstNotNullOfOrNull { name -> locate(name)?.let { "$name at (${it.toShortString()})" } }
 
     internal fun sighting(found: String, start: BlockPos, end: BlockPos): String {
         val moved = Math.hypot((end.x - start.x).toDouble(), (end.z - start.z).toDouble()).toInt()
