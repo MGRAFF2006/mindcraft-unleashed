@@ -42,12 +42,6 @@ object MineTool : TypedTool {
         val isBlock = { name: String -> runCatching { BuiltInRegistries.BLOCK.containsKey(Identifier.parse(name)) }.getOrDefault(false) }
         val blocks = sourceBlocks(asked, isBlock)
         blocks.firstNotNullOfOrNull { invalidBlock(it) }?.let { return ToolResult.failed(it, ToolCodes.BAD_ARGS) }
-        fluidTarget(blocks)?.let { fluid ->
-            if (onMainThread { agent.activeSurvivalHelper() }) {
-                val reason = "$fluid cannot be mined. Use a bucket for fluids. For obsidian use obtain with the total you need."
-                return ToolResult.failed(reason, ToolCodes.BAD_ARGS)
-            }
-        }
         val result = mine(agent, blocks, args.intArg("count") ?: 1, args.boolArg("breakPlaced"))
         val mapped = asked.filter { sourceBlocks(listOf(it), isBlock) != listOf(it) }
         return if (mapped.isEmpty()) result
@@ -56,7 +50,10 @@ object MineTool : TypedTool {
 
     // Baritone can path to a liquid even though the block will never drop an item.
     internal fun fluidTarget(blocks: List<String>): String? =
-        blocks.firstOrNull { it.removePrefix("minecraft:") in listOf("lava", "water") }
+        blocks.firstOrNull { name ->
+            val id = Identifier.tryParse(name)
+            id?.namespace == Identifier.DEFAULT_NAMESPACE && (id.path == "lava" || id.path == "water")
+        }
 
     // item drop name -> source blocks when it's not a block (or is its own source, like cobblestone)
     internal fun sourceBlocks(names: List<String>, isBlock: (String) -> Boolean): List<String> =
@@ -71,6 +68,12 @@ object MineTool : TypedTool {
         if (!agent.navigation.isAvailable) return ToolResult.failed("Mining requires Baritone", ToolCodes.NO_BARITONE)
         if (CreativeSupply.available(agent.client)) return mineTargeted(agent, blockNames, count, breakPlaced, creative = true)
 
+        fluidTarget(blockNames)?.let { fluid ->
+            if (onMainThread { agent.activeSurvivalHelper() }) {
+                val reason = "$fluid cannot be mined. Use a bucket for fluids. For obsidian use obtain with the total you need."
+                return ToolResult.failed(reason, ToolCodes.BAD_ARGS)
+            }
+        }
         val checks = blockNames.associateWith { MiningRequirements.check(agent, it) }
         val blocked = blockNames.filter { checks.getValue(it).requiredTool != null }
         if (blocked.size == 1 && blockNames.size == 1)

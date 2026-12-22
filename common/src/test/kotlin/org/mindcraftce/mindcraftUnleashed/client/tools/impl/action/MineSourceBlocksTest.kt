@@ -10,6 +10,7 @@ class MineSourceBlocksTest {
     @Test
     fun rejectFluidsBeforeSendingMiningTargetsToBaritone() {
         assertEquals("lava", MineTool.fluidTarget(resolve("lava")))
+        assertEquals(":lava", MineTool.fluidTarget(resolve(":lava")))
         assertEquals("minecraft:water", MineTool.fluidTarget(resolve("stone", "minecraft:water")))
         assertEquals(null, MineTool.fluidTarget(resolve("obsidian", "mod:lava", "magma_block")))
     }
