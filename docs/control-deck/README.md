@@ -1,24 +1,32 @@
 # Control Deck
 
-Open your configured dashboard URL in a modern browser. All dashboard scripts, icons and styles ship with the mod. Keep the API bound to loopback and use the same hostname and port when returning to saved plans.
+Join a world with the Mindcraft client enabled. Press **F7** to see the goal and current action, type a private instruction, choose **Review goal**, then **Run goal**. Editing it requires another review. The screen also offers **Stop** and **Refresh worker**. F6 toggles the HUD. E opens inventory. You can rebind keys in Minecraft's controls. The game continues while the panel is open.
 
-![Main activity and the player inspector with sample data](main.png)
+For discussion, open the configured dashboard URL in a modern browser. All dashboard scripts, icons and styles ship with the mod. Keep the API bound to loopback. The server starts on world join and closes on disconnect.
 
-## From a plan to a task
+![Conversation and the player inspector with sample data](main.png)
 
-1. Choose **New plan**. Each thread has its own messages and draft. You can rename it, switch away while waiting, cancel a request or delete the thread.
-2. Ask the configured Brain model for advice. Include any relevant world details yourself. The planner has no world access, tools, player history, game chat or training recorder. It sends recent complete turns from this thread and the new question to the configured HTTP model. Hosted providers receive that text. ACP and replay are unavailable for planning.
-3. Choose **Review handoff** under a reply. Edit the proposed task, then choose **Send to Main**. Only the reviewed text becomes a task directive. This can replace the current task. Closing the dialog leaves Main alone.
+## From a question to a goal
 
-![Reviewing a proposed handoff with sample data](handoff.png)
+1. **Discuss** (Enter) asks the configured Brain model a question. Shift+Enter adds a line. The model receives recent complete turns, your question and a short snapshot of the goal, current task, health, inventory and equipment. Discussion has no tools and cannot start work. Hosted providers receive this content.
+2. **Review goal** opens an editable draft from your input or a reply. Include any constraints that matter. **Run goal** sends just that reviewed text to the coordinator. It pauses other active goals. Running the same goal again resumes its saved progress. The player's own speech follows its configuration.
+3. Watch the current milestone above the conversation. In helper mode a complex milestone can get a fresh advisory plan before the worker starts. The coordinator can also ask about a blocker with `planStep` or look up recipe chains with `planObtain`. Advice cannot call tools or change the assignment. The worker chooses its actions and checks results.
 
-Plans live in this browser's local storage under the dashboard origin and player profile name. Anyone using the same browser profile and origin can read them. Clearing site data removes them. No thread ID or transcript is added to the player's activity log. A submitted directive appears in Main. Planning uses the same model budget as gameplay and permits one planning request at a time per API server. Each request includes up to 31 messages and 32,000 characters, with up to 2,048 output tokens. Cancelling asks the server to release the request. A provider may still process a request already received.
+![Reviewing a proposed goal with sample data](handoff.png)
+
+Each browser origin and profile keeps one local conversation per save or server. Anyone with access to that browser profile can read it. Clearing site data removes it. Older plans remain available as archives and stay out of new discussion context. The game stores goals and memory separately in `mindcraft/worlds/<world>/bot-state.json`. Back up this directory before changing versions. An older shared `mindcraft/bot-state.json` has no world identity and is left untouched. A server address identifies a single world for this purpose, including servers that route players between multiple maps.
+
+Planning shares the gameplay model budget. A discussion request can include up to 31 messages and 32,000 characters, with up to 2,048 output tokens. ACP and replay are unavailable for planning. Discussion has priority over optional advice, which is limited to 160 tokens and a 45-second provider timeout. The worker can proceed if the planner is busy or unavailable. Cancellation cannot recall data already sent to a provider.
 
 ## Player controls
 
-**Main** sends task directives directly to the player. It does not post your input to chat. The player's own speech still follows its configuration. Budget alerts stay in the dashboard and log. **Pause** requests review before the next tool call. **Run once** approves only the displayed call. **Resume** permits the current action and subsequent calls. **Stop** interrupts the task and self-prompting, including a pending approval. It remains available during a stream reconnect. Survival behaviors have their own switches.
+**Pause** requests review before the next tool call. **Run once** approves only the displayed call. **Resume** permits the current action and subsequent calls. **Stop** interrupts the task and self-prompting, including pending approval, and pauses the goal. Survival behaviors have separate switches. **Session → Refresh worker** trims working context at the next safe model request. Automatic refresh also limits long runs. The worker keeps the assignment, steering and recent outcomes. Refresh leaves goals, the world and the conversation intact.
 
-Open **Player** for tasks, inventory and location, **World** for the map and POV, and **Session** for logs, training and pack tools. On narrow screens the top-left button opens navigation and the top-right button opens the player panel. [Phone example](phoneplan.png)
+**Player** shows inventory, location and tasks. **Activity** shows tool calls and diagnostics. On narrow screens the top-left button opens navigation and the top-right button opens the player panel. [Phone example](phoneplan.png)
+
+## World map
+
+Install [JourneyMap](https://modrinth.com/mod/journeymap) for your client version to use its full-screen map (J by default) and surface tiles in **World**. The optional integration targets JourneyMap 6 and needs no server mod, Web Map add-on or second port. It uses areas mapped by this client and respects JourneyMap's surface mapping permission. Drag to pan, zoom with the controls or choose **Follow player**. If the map is missing, restricted or still filling in, the nearby view and POV remain available. Follow the server's rules for client mods and automation.
 
 ## Build and install
 
