@@ -14,6 +14,7 @@ import net.minecraft.world.level.Level
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.FallingBlock
 import net.minecraft.world.level.block.LiquidBlockContainer
+import net.minecraft.world.phys.BlockHitResult
 import net.minecraft.world.phys.HitResult
 import net.minecraft.world.phys.Vec3
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
@@ -26,10 +27,12 @@ import org.mindcraftce.mindcraftUnleashed.client.skills.FluidKind
 import org.mindcraftce.mindcraftUnleashed.client.skills.FluidLogistics
 import org.mindcraftce.mindcraftUnleashed.client.skills.FluidScoop
 import org.mindcraftce.mindcraftUnleashed.client.skills.Hazards
+import org.mindcraftce.mindcraftUnleashed.client.skills.ObsidianHold
 import org.mindcraftce.mindcraftUnleashed.client.skills.ObsidianTier
 import org.mindcraftce.mindcraftUnleashed.client.skills.PathResult
 import org.mindcraftce.mindcraftUnleashed.client.skills.PlacementCells
 import org.mindcraftce.mindcraftUnleashed.client.skills.PortalProtection
+import org.mindcraftce.mindcraftUnleashed.client.skills.aimAt
 import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
 import org.mindcraftce.mindcraftUnleashed.client.skills.releaseMovementKeys
 import org.mindcraftce.mindcraftUnleashed.client.skills.yawToward
@@ -357,25 +360,61 @@ object ObsidianCasting {
     internal suspend fun digObsidianSafe(agent: Agent, pos: BlockPos, face: Direction = Direction.UP): Boolean {
         agent.inventoryOps.equipBestTool(Blocks.OBSIDIAN)
         var penalizedSince = 0L
+        fun unsafe(): Boolean {
+            val p = agent.client.player ?: return true
+            if (p.isInLava || p.isOnFire) return true
+            if (p.onGround() && !p.isUnderWater) {
+                penalizedSince = 0L
+                return false
+            }
+            val now = System.currentTimeMillis()
+            if (penalizedSince == 0L) penalizedSince = now
+            return now - penalizedSince > 350L
+        }
+        if (onMainThread { agent.inventoryOps.privateSurvivalHelper() }) {
+            return holdObsidian(agent, pos, ::unsafe)
+        }
         return agent.blockInteraction.dig(
-            pos = pos,
-            face = face,
-            timeoutMs = 20_000L,
-            abortIf = {
-                val p = agent.client.player ?: return@dig true
-                if (p.isInLava || p.isOnFire) return@dig true
-                val slow = !p.onGround() || p.isUnderWater
-                if (slow) {
-                    val now = System.currentTimeMillis()
-                    if (penalizedSince == 0L) penalizedSince = now
-                    now - penalizedSince > 350L
-                } else {
-                    penalizedSince = 0L
-                    false
-                }
-            },
+            pos = pos, face = face, timeoutMs = 20_000L, abortIf = ::unsafe,
             done = { !it.`is`(Blocks.OBSIDIAN) },
         )
+    }
+
+    // Polling continueDestroyBlock competes with the client's attack release every tick.
+    private suspend fun holdObsidian(agent: Agent, pos: BlockPos, unsafe: () -> Boolean): Boolean {
+        val client = agent.client
+        val player = client.player ?: return false
+        val world = client.level ?: return false
+        val context = currentCoroutineContext()
+        val directive = agent.currentDirective
+        val deadline = System.currentTimeMillis() + 20_000L
+        val hold = ObsidianHold(ready = {
+            context.isActive && !agent.disconnected && !BrainEventBus.isPaused.get() &&
+                agent.currentDirective === directive && client.level === world && client.player === player &&
+                agent.inventoryOps.privateSurvivalHelper() && !client.isPaused && client.currentScreen() == null &&
+                player.isAlive && !player.isUsingItem && player.containerMenu === player.inventoryMenu &&
+                player.inventoryMenu.carried.isEmpty && !unsafe() && System.currentTimeMillis() < deadline &&
+                world.getBlockState(pos).`is`(Blocks.OBSIDIAN) && player.mainHandItem.isCorrectToolForDrops(Blocks.OBSIDIAN.defaultBlockState())
+        }, aimed = {
+            val hit = client.hitResult
+            hit is BlockHitResult && hit.type == HitResult.Type.BLOCK && hit.blockPos == pos
+        }, begin = {
+            val hit = client.hitResult as BlockHitResult
+            client.gameMode?.startDestroyBlock(pos, hit.direction) == true
+        })
+        try {
+            val started = onMainThread {
+                if (!hold.start()) return@onMainThread false
+                player.aimAt(Vec3.atCenterOf(pos))
+                true
+            }
+            if (!started) return false
+            if (!awaitUntil(1_000L, 50L) { onMainThread { hold.acquired || !hold.running() } }) return false
+            awaitUntil(20_000L, 50L) { onMainThread { !hold.running() } }
+            return onMainThread { client.level === world && !world.getBlockState(pos).`is`(Blocks.OBSIDIAN) }
+        } finally {
+            cleanup { onMainThread { hold.release() } }
+        }
     }
 
     internal suspend fun mineExistingSafe(
