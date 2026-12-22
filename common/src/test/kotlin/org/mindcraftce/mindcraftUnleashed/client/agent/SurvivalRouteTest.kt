@@ -100,6 +100,32 @@ class SurvivalRouteTest {
     private val gear = (armor + tools).associateWith { 1 }
     private val equipped = State(gear, -41, worn = armor, level = 12)
 
+    @Test fun hungryWorkerKeepsTheVerifiedShoppingListAndPrioritizesFood() {
+        val state = equipped.copy(y = -54, inventory = gear + mapOf(
+            "diamond" to 4, "lapis_lazuli" to 19, "leather" to 2, "obsidian" to 3
+        ))
+        val step = SurvivalRoute.parse(request)!!.next(state) as RoutineStep.ContinueWithWorker
+        fun handoff(y: Int, canEat: Boolean) =
+            (SurvivalRoutine.checkSupplies(step, 7, canEat, y) as RoutineStep.ContinueWithWorker).briefing
+        val hungry = handoff(state.y, false)
+        assertTrue(hungry.startsWith("At handoff, food was 7/20"))
+        assertTrue("goToYLevel" in hungry && "1 obsidian" in hungry && "3 sugar_cane" in hungry)
+        assertTrue(hungry.endsWith(step.briefing))
+        assertTrue("eat available food" in handoff(state.y, true))
+        assertTrue("goToYLevel" !in handoff(70, false))
+        assertEquals(step, SurvivalRoutine.checkSupplies(step, 8, false, state.y))
+        assertTrue(SurvivalRoutine.checkSupplies(step, 0, false, state.y) is RoutineStep.Blocked)
+    }
+
+    @Test fun lowFoodStillStopsAutomaticWorkAtProposalAndApproval() {
+        val mine = Call("mine", mapOf("block" to "diamond_ore", "count" to 1))
+        assertTrue(SurvivalRoutine.checkSupplies(mine, 7, true, -54) is RoutineStep.Blocked)
+        assertTrue(SurvivalRoutine.foodBlocker(7) != null)
+        assertNull(SurvivalRoutine.foodBlocker(8))
+        val blocked = RoutineStep.Blocked("No progress")
+        assertEquals(blocked, SurvivalRoutine.checkSupplies(blocked, 6, false, -54))
+    }
+
     @Test fun gearIsWornBeforeEnchantingAndTheTableIsRequired() {
         val s = State(gear + ("lapis_lazuli" to 1), 65, level = 5)
         val route = SurvivalRoute.parse(request)!!
