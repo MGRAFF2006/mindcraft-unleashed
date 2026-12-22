@@ -6,6 +6,8 @@ import org.mindcraftce.mindcraftUnleashed.client.world.idString
 import org.mindcraftce.mindcraftUnleashed.core.tools.stringArg
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.Identifier
+import net.minecraft.world.level.GameType
+import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionRegistry
 import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionStrategy
@@ -211,8 +213,23 @@ object ObtainTool : TypedTool {
         val remaining = n - withdrawFromKnownChests(agent, id, n, log)
         if (remaining <= 0) return null
 
+        // A trip to a shore or lava pool can take minutes. Verify pickup capacity first.
+        if (id.namespace == "minecraft" && id.path in setOf("sugar_cane", "obsidian", "leather")) {
+            val stop = onMainThread {
+                val inventory = agent.client.player?.inventory ?: return@onMainThread "Not connected"
+                if (agent.client.singleplayerServer?.isPublished != false ||
+                    agent.client.gameMode?.playerMode != GameType.SURVIVAL) return@onMainThread null
+                val item = BuiltInRegistries.ITEM.getValue(id).defaultInstance
+                pickupBlocker(id.path, inventory.freeSlot, inventory.getSlotWithRemainingSpace(item))
+            }
+            if (stop != null) return stop
+        }
         return runLeaf(agent, planner, id, strategy, remaining, log, depth, pendingSteps)
     }
+
+    internal fun pickupBlocker(item: String, freeSlot: Int, stackSlot: Int): String? =
+        if (freeSlot >= 0 || stackSlot >= 0) null
+        else "Inventory full. No slot for $item. Store spare blocks or use drop(junk=true) for expendable clutter, then retry."
 
     private suspend fun runLeaf(
         agent: Agent,

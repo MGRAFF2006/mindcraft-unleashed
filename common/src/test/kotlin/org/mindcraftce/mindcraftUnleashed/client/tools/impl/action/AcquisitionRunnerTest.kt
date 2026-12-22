@@ -34,6 +34,14 @@ class AcquisitionRunnerTest {
         RecipeResolver.plan(recipes, inventory, AcquisitionRegistry::isPlannerLeaf, target, count)
 
     @Test
+    fun fullBagsOnlyStopGatheringWhenTheItemCannotStack() {
+        assertNull(ObtainTool.pickupBlocker("leather", 0, -1))
+        assertNull(ObtainTool.pickupBlocker("obsidian", -1, 0))
+        val stop = ObtainTool.pickupBlocker("sugar_cane", -1, -1).orEmpty()
+        assertTrue("Inventory full" in stop && "sugar_cane" in stop)
+    }
+
+    @Test
     fun partialObsidianRetriesKeepTheOriginalCastingTarget() = runBlocking {
         val obsidian = Identifier.parse("obsidian")
         for (start in listOf(0, 2, 3, 4)) {
