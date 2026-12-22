@@ -222,7 +222,7 @@ class TaskLoopTest {
     }
 
     @Test fun knownSuppliesContinueInTheSameWorkerTurnWithoutABlocker() {
-        val h = host()
+        val h = host(behavior = BehaviorConfig(maxCommandsHardCap = 1))
         val assignment = h.directive
         var closed = false
         h.script = { calls(done) }

@@ -181,6 +181,8 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
                 if (plan != null) {
                     when (val result = runRoutineStep(plan, turnStopEpoch)) {
                         is RoutineOutcome.Handoff -> {
+                            // Internal transition only. Leave the last permitted iteration for the worker.
+                            iterations--
                             routineBriefing = plan.directive to result.briefing
                             agent.events.emit("routine_worker_handoff")
                         }
