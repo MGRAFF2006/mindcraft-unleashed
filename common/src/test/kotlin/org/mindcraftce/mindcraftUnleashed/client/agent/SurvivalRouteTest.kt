@@ -108,7 +108,7 @@ class SurvivalRouteTest {
         fun handoff(y: Int, canEat: Boolean) =
             (SurvivalRoutine.checkSupplies(step, 7, canEat, y) as RoutineStep.ContinueWithWorker).briefing
         val hungry = handoff(state.y, false)
-        assertTrue(hungry.startsWith("Food is 7/20"))
+        assertTrue(hungry.startsWith("At handoff, food was 7/20"))
         assertTrue("goToYLevel" in hungry && "1 obsidian" in hungry && "3 sugar_cane" in hungry)
         assertTrue(hungry.endsWith(step.briefing))
         assertTrue("eat available food" in handoff(state.y, true))

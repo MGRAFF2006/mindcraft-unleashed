@@ -43,7 +43,8 @@ internal class SurvivalRoutine private constructor(
                 else -> "No suitable food on hand. Look for nearby livestock or crops when safe."
             }
             return RoutineStep.ContinueWithWorker(
-                "$warning $action Check hunger again. If recovery is unsafe, use taskBlocked. " +
+                "At handoff, food was $food/20. Recheck now. If still low, recover food first. $action " +
+                    "Verify hunger improved. If recovery is unsafe, use taskBlocked. " +
                     "Resume the equipment task only after recovery. ${next.briefing}"
             )
         }
