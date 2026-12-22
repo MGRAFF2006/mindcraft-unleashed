@@ -12,6 +12,7 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mindcraftce.mindcraftUnleashed.core.api.BrainEvent
 import org.mindcraftce.mindcraftUnleashed.core.api.AgentEvents
+import org.mindcraftce.mindcraftUnleashed.core.config.AgentMode
 import org.mindcraftce.mindcraftUnleashed.core.config.BehaviorConfig
 import org.mindcraftce.mindcraftUnleashed.core.llm.LlmClient
 import org.mindcraftce.mindcraftUnleashed.core.llm.model.ChatMessage
@@ -40,6 +41,8 @@ class BrainTest {
             FakeBrainTool("stopTask"),
             FakeBrainTool("say", "message" to true, "target" to false),
             FakeBrainTool("wait"),
+            FakeBrainTool("setGoal"),
+            FakeBrainTool("planObtain"),
             FakeBrainTool("recipe", "item" to true),
             FakeBrainTool("knowledge", "query" to true),
         ).associateBy { it.name }
@@ -60,6 +63,7 @@ class BrainTest {
 
         var script: (Int) -> LlmResponse = { LlmResponse("ok", null, "stop", null) }
         var tokenChunks: List<String> = emptyList()
+        val advertised = mutableListOf<List<String>>()
         val requests = mutableListOf<List<ChatMessage>>()
         val summaryRequests = mutableListOf<List<ChatMessage>>()
         var summaryScript: (List<ChatMessage>) -> LlmResponse = { LlmResponse.EMPTY }
@@ -72,6 +76,7 @@ class BrainTest {
                 messages: List<ChatMessage>, tools: List<ToolSchema>?, temperature: Double?,
                 maxTokens: Int?, onToken: ((String) -> Unit)?
             ): LlmResponse {
+                advertised += tools.orEmpty().map { it.function.name }
                 requests += messages
                 tokenChunks.forEach { onToken?.invoke(it) }
                 return script(requests.size - 1)
@@ -198,6 +203,33 @@ class BrainTest {
         assertEquals("bring me logs", host.directives.single().objective)
         assertTrue(events.any { it.type == "brain_error" && "Brain LLM request failed" in it.data["message"].orEmpty() })
         assertTrue(events.none { it.type == "error" })
+    }
+
+    @Test
+    fun helperKeepsBlockerAcrossRecipeLookupAndOnlyOffersNewGoalsWhenNeeded() {
+        host.behavior.agentMode = AgentMode.HELPER
+        host.goalManager.addGoal("build a base")
+        host.blocker = "missing stone"
+        host.script = { if (it == 0) calls("planObtain") else calls("wait") }
+        wake("task_turn_end")
+        assertTrue("missing stone" in statusNote(0))
+        assertTrue("missing stone" in statusNote(1))
+        assertTrue(host.advertised.all { "directTask" in it && "setGoal" !in it })
+        playerSays("start another project")
+        assertTrue("setGoal" in host.advertised.last())
+        assertFalse("missing stone" in statusNote(2))
+    }
+
+    @Test
+    fun roleplayAndIdleWithoutAnyGoalRetainCreation() {
+        host.script = { calls("wait") }
+        host.behavior.agentMode = AgentMode.HELPER
+        wake("task_turn_end")
+        host.behavior.agentMode = AgentMode.RP
+        host.goalManager.addGoal("build a base")
+        wake("task_turn_end")
+        assertEquals(2, host.advertised.size)
+        assertTrue(host.advertised.all { "setGoal" in it })
     }
 
     @Test
