@@ -84,6 +84,7 @@ object MineTool : TypedTool {
         // related ores use the same tool so the first type stands in for the durability guess
         val durabilityNote = MiningDurability.outlook(agent, blockNames.first(), count)
 
+        MiningRequirements.preparePickaxe(agent, blockNames)
         val before = InventorySnapshot.take(player)
         val nav = if (blockNames.size == 1) agent.navigation.mineOutcome(blockNames.first(), count)
             else agent.navigation.mineMultipleOutcome(blockNames, count)

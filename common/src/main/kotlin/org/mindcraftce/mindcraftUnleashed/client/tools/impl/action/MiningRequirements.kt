@@ -3,11 +3,15 @@ package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.Identifier
 import net.minecraft.tags.BlockTags
+import net.minecraft.world.inventory.ContainerInput
 import net.minecraft.world.item.ItemStack
+import net.minecraft.world.level.GameType
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.state.BlockState
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.nonEmptyStacks
+import org.mindcraftce.mindcraftUnleashed.client.skills.playerHandlerSlot
 
 // checks isCorrectToolForDrops for gating, block tags are only for naming the tier in messages
 object MiningRequirements {
@@ -30,6 +34,33 @@ object MiningRequirements {
         if (block === Blocks.AIR) return null
         val state = block.defaultBlockState()
         return Lookup(state, toolType(state), player.inventory.nonEmptyStacks().map { it.value })
+    }
+
+    // Baritone can select a hotbar tool, but may have inventory management disabled.
+    internal fun backpackTool(speeds: Map<Int, Float>): Int? {
+        if (speeds.keys.any { it in 0..8 }) return null
+        return speeds.keys.filter { it in 9..35 }.maxByOrNull { speeds.getValue(it) }
+    }
+
+    internal suspend fun preparePickaxe(agent: Agent, targets: List<String> = emptyList()) {
+        val client = agent.client
+        val player = client.player ?: return
+        onMainThread {
+            val mode = client.gameMode ?: return@onMainThread
+            if (client.singleplayerServer?.isPublished != false || mode.playerMode != GameType.SURVIVAL ||
+                client.player !== player || !player.isAlive || player.containerMenu !== player.inventoryMenu ||
+                !player.inventoryMenu.carried.isEmpty) return@onMainThread
+            val rocks = targets.mapNotNull(Identifier::tryParse)
+                .map { BuiltInRegistries.BLOCK.getValue(it).defaultBlockState() }
+                .filter { it.`is`(BlockTags.MINEABLE_WITH_PICKAXE) }
+                .ifEmpty { listOf(Blocks.STONE.defaultBlockState()) }
+            val candidates = player.inventory.nonEmptyStacks()
+                .filter { (_, stack) -> rocks.all { stack.isCorrectToolForDrops(it) } }
+                .associate { (slot, stack) -> slot to stack.getDestroySpeed(rocks.first()) }
+            val source = backpackTool(candidates) ?: return@onMainThread
+            val slot = agent.inventoryOps.tempHotbarSlot(avoidSlot = player.inventory.selectedSlot)
+            mode.handleContainerInput(player.inventoryMenu.containerId, playerHandlerSlot(source), slot, ContainerInput.SWAP, player)
+        }
     }
 
     fun check(agent: Agent, blockName: String): Result {
