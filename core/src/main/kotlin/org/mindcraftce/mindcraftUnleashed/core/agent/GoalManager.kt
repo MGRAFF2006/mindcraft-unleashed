@@ -274,14 +274,16 @@ class GoalManager {
 
             LOC_XYZ_REGEX.find(text)?.let {
                 return GoalTarget.LocationReached(
-                    it.groupValues[1].toInt(), it.groupValues[2].toInt(), it.groupValues[3].toInt()
+                    it.groupValues[1].toIntOrNull() ?: return null,
+                    it.groupValues[2].toIntOrNull() ?: return null,
+                    it.groupValues[3].toIntOrNull() ?: return null
                 )
             }
             LOC_Y_REGEX.find(text)?.let {
-                return GoalTarget.LocationReached(null, it.groupValues[1].toInt(), null)
+                return GoalTarget.LocationReached(null, it.groupValues[1].toIntOrNull() ?: return null, null)
             }
             ITEM_REGEX.find(text)?.let {
-                val count = it.groupValues[1].toIntOrNull() ?: 1
+                val count = it.groupValues[1].ifEmpty { "1" }.toIntOrNull() ?: return null
                 val raw = it.groupValues[2]
                 val name = ITEM_ALIASES[raw] ?: raw
                 return GoalTarget.InventoryItem("minecraft:$name", count)

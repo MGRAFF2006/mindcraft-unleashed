@@ -120,6 +120,15 @@ class GoalManagerTest {
     }
 
     @Test
+    fun oversizedCoordinatesAndItemCountsDoNotMatchAutomaticGoals() {
+        assertNull(GoalManager.parseTarget("go to 2147483648, 64, -20"))
+        assertNull(GoalManager.parseTarget("go to 10, -2147483649, -20"))
+        assertNull(GoalManager.parseTarget("go to 10, 64, 2147483648"))
+        assertNull(GoalManager.parseTarget("dig to y=-2147483649"))
+        assertNull(GoalManager.parseTarget("obtain 99999999999999999 iron_ingot"))
+    }
+
+    @Test
     fun compoundAndOpenEndedGoalsReturnNull() {
         assertNull(GoalManager.parseTarget("mine 10 iron_ore and build a house"))
         assertNull(GoalManager.parseTarget("explore the nether"))
