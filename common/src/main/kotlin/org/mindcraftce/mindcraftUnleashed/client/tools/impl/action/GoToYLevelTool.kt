@@ -1,5 +1,8 @@
 package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
+import net.minecraft.core.Direction
+import org.mindcraftce.mindcraftUnleashed.client.onMainThread
+import org.mindcraftce.mindcraftUnleashed.client.skills.Hazards
 import org.mindcraftce.mindcraftUnleashed.core.tools.intArg
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.skills.HazardAbortGuard
@@ -36,10 +39,25 @@ object GoToYLevelTool : TypedTool {
         agent.navigation.recentYHazardAbort(y, startPos)?.let { abort ->
             val ago = ((System.currentTimeMillis() - abort.atMs) / 1000).coerceAtLeast(1)
             val at = "(${abort.hazardPos.x}, ${abort.hazardPos.y}, ${abort.hazardPos.z})"
+            val detour = onMainThread {
+                val world = agent.client.level ?: return@onMainThread null
+                if (player !== agent.client.player || !player.isAlive) return@onMainThread null
+                Hazards.detour(player.blockPosition(),
+                    passable = { world.hasChunkAt(it) && world.isEmptyBlock(it) },
+                    holds = { world.hasChunkAt(it) && world.getBlockState(it).isFaceSturdy(world, it, Direction.UP) },
+                    isHazard = { Hazards.isBurnHazard(world, it) },
+                    clear = {
+                        agent.navigation.recentYHazardAbort(y, it) == null &&
+                            agent.navigation.recentBlockHazardAbort(it, startPos) == null &&
+                            agent.navigation.recentFailCount(it) == 0
+                    })
+            }
+            val hint = if (detour == null) "No clear walking detour found. Change route or report taskBlocked."
+                else "If safe, try goToBlock(x=${detour.x},y=${detour.y},z=${detour.z}) once, then reassess."
             return ToolResult.failed(
                 "Refused goToYLevel($y): moving toward Y=${abort.targetY} from here was aborted ${ago}s ago " +
                     "(${abort.detail} at $at). Move at least ${HazardAbortGuard.DEFAULT_Y_CLEARANCE} blocks " +
-                    "away horizontally first (like goToBlock or explore), then try again from there.",
+                    "away horizontally first. $hint",
                 ToolCodes.REPEATED_FAILURE
             )
         }
