@@ -5,6 +5,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import net.minecraft.client.Minecraft
 import net.minecraft.client.Screenshot
 import org.mindcraftce.mindcraftUnleashed.client.compat.mainTarget
+import org.mindcraftce.mindcraftUnleashed.client.platform.OperatorScreen
 import java.awt.image.BufferedImage
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
@@ -20,6 +21,10 @@ object ScreenshotSource {
                     if (resumed.compareAndSet(false, true) && cont.isActive) cont.resume(v)
                 }
                 client.execute {
+                    if (OperatorScreen.privateFrame) {
+                        finish(null)
+                        return@execute
+                    }
                     try {
                         Screenshot.takeScreenshot(client.mainTarget()) { native ->
                             try {

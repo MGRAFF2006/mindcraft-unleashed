@@ -19,6 +19,16 @@ internal class OperatorScreen private constructor(
     private val scope: String,
 ) : Screen(Component.literal("Control Deck")) {
     companion object {
+        // The last framebuffer can still contain a draft after closing the screen.
+        @Volatile var privateFrame = false
+            private set
+        @Volatile var draftGeneration = 0L
+            private set
+
+        fun onHudFrame() {
+            if (privateFrame && Minecraft.getInstance().currentScreen() !is OperatorScreen) privateFrame = false
+        }
+
         fun open(client: Minecraft, agent: Agent?) {
             if (client.currentScreen() != null || client.player == null) return
             val scope = agent?.operator?.scope
@@ -109,6 +119,8 @@ internal class OperatorScreen private constructor(
         }.bounds(x, y, w, 20).build())
 
     override fun extractRenderState(ctx: GuiGraphicsExtractor, mouseX: Int, mouseY: Int, partialTick: Float) {
+        privateFrame = true
+        draftGeneration++
         val p = Painter(ctx, font, System.currentTimeMillis())
         p.panel(left - 10, top, panelWidth, panelHeight, HudTheme.SYS)
         p.text("Control Deck", left, top + 10, HudTheme.SYS)

@@ -20,6 +20,7 @@ import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
 import org.mindcraftce.mindcraftUnleashed.core.config.LlmConfig
 import org.mindcraftce.mindcraftUnleashed.core.llm.model.ImageAttachment
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
+import org.mindcraftce.mindcraftUnleashed.client.platform.OperatorScreen
 import org.slf4j.LoggerFactory
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicBoolean
@@ -141,7 +142,11 @@ class VisionService(private val agent: Agent) {
         val (w, h) = dims()
 
         if (cfg.source != "raycast" && !screenshotUnavailable.get()) {
+            // A private frame is temporary, not a graphics failure. Keep the configured source.
+            val generation = OperatorScreen.draftGeneration
+            if (OperatorScreen.privateFrame) return null
             val shot = runCatching { ScreenshotSource.capture(agent.client) }.getOrNull()
+            if (OperatorScreen.privateFrame || generation != OperatorScreen.draftGeneration) return null
             if (shot != null) {
                 val jpeg = FrameComposer.encodeJpeg(ScreenshotSource.scaleTo(shot, w, h), cfg.jpegQuality)
                 if (agent.config.training.capture) frameParts.put(jpeg, FrameParts("screenshot", null, emptyList()))

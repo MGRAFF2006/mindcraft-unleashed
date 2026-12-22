@@ -182,5 +182,8 @@ object ClientHooks {
         HudManager.visible = !HudManager.visible
     }
 
-    fun renderHud(ctx: GuiGraphicsExtractor) = HudManager.render(ctx)
+    fun renderHud(ctx: GuiGraphicsExtractor) {
+        OperatorScreen.onHudFrame()
+        HudManager.render(ctx)
+    }
 }
