@@ -8,6 +8,7 @@ import net.minecraft.resources.Identifier
 import net.minecraft.world.level.block.LiquidBlock
 import org.mindcraftce.mindcraftUnleashed.client.skills.CreativeSupply
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
 import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionRegistry
 import org.mindcraftce.mindcraftUnleashed.client.skills.InventorySnapshot
 import org.mindcraftce.mindcraftUnleashed.client.skills.PathResult
@@ -41,11 +42,21 @@ object MineTool : TypedTool {
         val isBlock = { name: String -> runCatching { BuiltInRegistries.BLOCK.containsKey(Identifier.parse(name)) }.getOrDefault(false) }
         val blocks = sourceBlocks(asked, isBlock)
         blocks.firstNotNullOfOrNull { invalidBlock(it) }?.let { return ToolResult.failed(it, ToolCodes.BAD_ARGS) }
+        fluidTarget(blocks)?.let { fluid ->
+            if (onMainThread { agent.activeSurvivalHelper() }) {
+                val reason = "$fluid cannot be mined. Use a bucket for fluids. For obsidian use obtain with the total you need."
+                return ToolResult.failed(reason, ToolCodes.BAD_ARGS)
+            }
+        }
         val result = mine(agent, blocks, args.intArg("count") ?: 1, args.boolArg("breakPlaced"))
         val mapped = asked.filter { sourceBlocks(listOf(it), isBlock) != listOf(it) }
         return if (mapped.isEmpty()) result
             else result.mapText { "(${mapped.joinToString(", ")} comes from mining ${blocks.joinToString("/")}) $it" }
     }
+
+    // Baritone can path to a liquid even though the block will never drop an item.
+    internal fun fluidTarget(blocks: List<String>): String? =
+        blocks.firstOrNull { it.removePrefix("minecraft:") in listOf("lava", "water") }
 
     // item drop name -> source blocks when it's not a block (or is its own source, like cobblestone)
     internal fun sourceBlocks(names: List<String>, isBlock: (String) -> Boolean): List<String> =

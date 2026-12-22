@@ -8,6 +8,13 @@ class MineSourceBlocksTest {
     private fun resolve(vararg names: String) = MineTool.sourceBlocks(names.toList()) { it in blocks }
 
     @Test
+    fun rejectFluidsBeforeSendingMiningTargetsToBaritone() {
+        assertEquals("lava", MineTool.fluidTarget(resolve("lava")))
+        assertEquals("minecraft:water", MineTool.fluidTarget(resolve("stone", "minecraft:water")))
+        assertEquals(null, MineTool.fluidTarget(resolve("obsidian", "mod:lava", "magma_block")))
+    }
+
+    @Test
     fun cobblestoneMinesStoneAsWell() {
         assertEquals(listOf("stone", "cobblestone"), resolve("cobblestone"))
         assertEquals(listOf("stone", "cobblestone"), resolve("minecraft:cobblestone"))
