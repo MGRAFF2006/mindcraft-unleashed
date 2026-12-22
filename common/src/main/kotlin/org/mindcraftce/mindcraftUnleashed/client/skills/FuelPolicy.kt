@@ -16,6 +16,13 @@ object FuelPolicy {
         return totals
     }
 
+    internal fun inputBatch(stacks: List<Triple<Int, Identifier, Int>>, input: Identifier, requested: Int): Int {
+        val available = stacks.sumOf { (slot, id, count) ->
+            if (slot in 0 until 36 && id == input) count else 0
+        }
+        return requested.coerceIn(0, available)
+    }
+
     data class Choice(
         val item: String,
         val count: Int,

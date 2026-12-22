@@ -412,8 +412,20 @@ class Crafting(
     ): SmeltResult {
         val player = client.player ?: return SmeltResult(false, 0, "Not connected")
 
+        if (count < 1) return SmeltResult(false, 0, "Request at least one item to smelt")
+        val batch = onMainThread {
+            FuelPolicy.inputBatch(player.inventory.nonEmptyStacks().map { (index, stack) ->
+                Triple(index, stack.itemId, stack.count)
+            }, itemId, count)
+        }
+        if (batch == 0) return SmeltResult(false, 0,
+            "No ${itemId.path} in hotbar or backpack. Check inventory and gather input before smelting.")
+        // Obtain already reserves its inputs. Direct smelt calls also need to keep logs out of the fuel.
+        val reserved = if (itemId.namespace == "minecraft" && (reservedFuel[itemId.path] ?: 0) < batch)
+            reservedFuel + (itemId.path to batch) else reservedFuel
+
         // logs burn better as planks (1.5 vs 6 smelts) and the 2x2 grid is unavailable once the furnace opens
-        FuelPolicy.choose(onMainThread { InventorySnapshot.furnaceInventory(player) }, count, reservedFuel)
+        FuelPolicy.choose(onMainThread { InventorySnapshot.furnaceInventory(player) }, batch, reserved)
             ?.takeIf { it.craftPlanksFromLogs > 0 }
             ?.let { craft(Identifier.parse(it.item), it.count) }
 
@@ -446,7 +458,7 @@ class Crafting(
                 continue
             }
 
-            return furnaceOps.smeltAt(player, handler, furnacePos, itemId, count, reservedFuel)
+            return furnaceOps.smeltAt(player, handler, furnacePos, itemId, batch, reserved)
         }
 
         // leave placed furnaces behind since they're reusable and breaking one mid-smelt drops items
@@ -457,7 +469,7 @@ class Crafting(
                 val handler = if (navigation.isWithinReach(furnacePos))
                     blockInteraction.interactAndAwait(furnacePos) as? AbstractFurnaceMenu else null
                 if (handler != null) {
-                    furnaceOps.smeltAt(player, handler, furnacePos, itemId, count, reservedFuel)
+                    furnaceOps.smeltAt(player, handler, furnacePos, itemId, batch, reserved)
                 } else {
                     SmeltResult(false, 0, "Placed a furnace at (${furnacePos.x}, ${furnacePos.y}, " +
                         "${furnacePos.z}) but couldn't open it -- step next to it and smelt again.")

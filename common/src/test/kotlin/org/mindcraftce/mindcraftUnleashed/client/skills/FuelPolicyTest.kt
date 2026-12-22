@@ -9,6 +9,17 @@ import org.junit.jupiter.api.Test
 class FuelPolicyTest {
 
     @Test
+    fun smeltBatchUsesOnlyRemainingAccessibleInput() {
+        val mutton = Identifier.parse("mutton")
+        val stale = listOf(Triple(40, mutton, 3), Triple(2, Identifier.parse("example:mutton"), 2))
+        assertEquals(0, FuelPolicy.inputBatch(stale, mutton, 2))
+        val current = stale + listOf(Triple(0, mutton, 1), Triple(35, mutton, 2))
+        assertEquals(3, FuelPolicy.inputBatch(current, mutton, 5))
+        assertEquals(2, FuelPolicy.inputBatch(current, mutton, 2))
+        assertEquals(0, FuelPolicy.inputBatch(current, mutton, -1))
+    }
+
+    @Test
     fun offhandAndModdedCoalDoNotHideUsablePlanks() {
         val available = FuelPolicy.available(listOf(
             Triple(40, Identifier.parse("coal"), 1), Triple(2, Identifier.parse("example:coal"), 4),

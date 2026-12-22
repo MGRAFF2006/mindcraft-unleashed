@@ -1,6 +1,7 @@
 package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
 import net.minecraft.core.registries.BuiltInRegistries
+import net.minecraft.world.item.Items
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.tools.Tool
@@ -13,10 +14,17 @@ object EatTool : Tool {
     override val isAction = true
 
     override suspend fun execute(agent: Agent, args: Map<String, Any?>): String {
-        val foodSlot = agent.inventoryOps.findFood()
-            ?: return "No food fit to eat now (raw chicken and rotten flesh only when starving; " +
-                "pufferfish, spider eyes and poisonous potatoes never). Cook raw meat in a furnace first."
         val player = agent.client.player ?: return "Not connected"
+        val foodSlot = onMainThread { agent.inventoryOps.findFood() }
+            ?: return onMainThread {
+                val hunger = player.foodData.foodLevel
+                when {
+                    hunger >= 20 -> "Already full ($hunger/20). No food needed."
+                    (0 until 36).any { player.inventory.getItem(it).`is`(Items.CHICKEN) } ->
+                        "No food fit to eat now ($hunger/20). Smelt the raw chicken in inventory."
+                    else -> "No food fit to eat now ($hunger/20). Gather fresh food. Auto-eat may have used the last piece."
+                }
+            }
 
         val foodName = onMainThread {
             BuiltInRegistries.ITEM.getKey(player.inventory.getItem(foodSlot).item).path
