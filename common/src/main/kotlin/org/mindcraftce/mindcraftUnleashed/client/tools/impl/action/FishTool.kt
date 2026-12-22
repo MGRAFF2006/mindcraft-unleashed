@@ -80,12 +80,19 @@ object FishTool : TypedTool {
         agent: Agent, catches: Int, wanted: Identifier? = null, enough: () -> Boolean = { false }
     ): ToolResult {
         val player = agent.client.player ?: return ToolResult.failed("Not connected", ToolCodes.NOT_CONNECTED)
-        suspend fun checkRoom() = onMainThread {
-            if (!agent.activeSurvivalHelper()) null else catchBlocker(wanted) { id ->
-                PickupRoutes.hasRoom(player, BuiltInRegistries.ITEM.getValue(id).defaultInstance)
+        suspend fun beforeCast(): ToolResult? {
+            // A catch can trigger auto-eat, including after a lost bobber or between tool calls.
+            // Taking back the rod mid-bite cancels the meal.
+            awaitMeal {
+                onMainThread { agent.activeSurvivalHelper() && agent.modeRunner.mealPending() }
+            }?.let { return it }
+            return onMainThread {
+                if (!agent.activeSurvivalHelper()) null else catchBlocker(wanted) { id ->
+                    PickupRoutes.hasRoom(player, BuiltInRegistries.ITEM.getValue(id).defaultInstance)
+                }
             }
         }
-        checkRoom()?.let { return it }
+        beforeCast()?.let { return it }
         if (!agent.inventoryOps.equip(ROD)) return ToolResult.failed(
             "No fishing_rod in inventory: craft one (3 stick + 2 string) or obtain(\"fishing_rod\") first.", ToolCodes.MISSING_ITEM)
 
@@ -97,7 +104,6 @@ object FishTool : TypedTool {
                 return ToolResult.ofPath(nav, "Couldn't get within casting range of the water at ${target.text()} " +
                     "(${agent.navigation.describeFailure(nav, "the water")}).")
         }
-        agent.inventoryOps.equip(ROD)
 
         val before = InventorySnapshot.take(player)
         val start = System.currentTimeMillis()
@@ -108,7 +114,7 @@ object FishTool : TypedTool {
         var stop: ToolResult? = null
         try {
             while (caught < catches && !enough() && System.currentTimeMillis() - start < SESSION_MS) {
-                stop = checkRoom()
+                stop = beforeCast()
                 if (stop != null) break
                 if (!holdingRod(agent) && !agent.inventoryOps.equip(ROD)) {
                     stop = ToolResult.failed("the fishing rod broke", ToolCodes.MISSING_ITEM)
@@ -120,14 +126,6 @@ object FishTool : TypedTool {
                         caught++
                         idle = 0
                         misses = 0
-                        // A fresh catch can trigger auto-eat. Equipping the rod mid-bite cancels
-                        // the meal and makes a hand swap look like a missed cast.
-                        if (caught < catches && !enough()) {
-                            val ready = awaitMeal {
-                                onMainThread { agent.activeSurvivalHelper() && agent.modeRunner.mealPending() }
-                            }
-                            if (!ready) stop = ToolResult.failed("let auto-eat finish before fishing again", ToolCodes.INCOMPLETE)
-                        }
                     }
                     Cast.Escaped -> idle = 0
                     Cast.NoBite -> if (++idle >= 2) {
@@ -158,13 +156,20 @@ object FishTool : TypedTool {
         return when {
             stop == null && (caught >= catches || enough()) -> ToolResult.ok(summary)
             stop == null -> ToolResult.partial("$summary Stopped after ${SESSION_MS / 60_000} minutes.", ToolCodes.INCOMPLETE)
-            caught > 0 -> ToolResult.partial("$summary Stopped: ${stop.text}.", stop.code)
-            else -> stop.mapText { "$summary Stopped: $it." }
+            else -> stopped(summary, caught, stop)
         }
     }
 
-    internal suspend fun awaitMeal(timeoutMs: Long = 4_500, pending: suspend () -> Boolean): Boolean =
-        awaitUntil(timeoutMs, 100) { !pending() }
+    // A partial success tells obtain to retry immediately. Preserve hand and inventory blockers.
+    internal fun stopped(summary: String, caught: Int, stop: ToolResult): ToolResult =
+        if (caught > 0 && stop.blocker == null) ToolResult.partial("$summary Stopped: ${stop.text}.", stop.code)
+        else stop.mapText { "$summary Stopped: $it" }
+
+    internal suspend fun awaitMeal(timeoutMs: Long = 4_500, pending: suspend () -> Boolean): ToolResult? {
+        if (awaitUntil(timeoutMs, 100) { !pending() }) return null
+        val reason = "Let auto-eat finish before fishing again."
+        return ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
+    }
 
     internal fun mealHint(delta: Map<Identifier, Int>, food: Int, health: Float, maxHealth: Float): String {
         if (!FoodPolicy.shouldEat(food, health, maxHealth, hostileClose = false)) return ""

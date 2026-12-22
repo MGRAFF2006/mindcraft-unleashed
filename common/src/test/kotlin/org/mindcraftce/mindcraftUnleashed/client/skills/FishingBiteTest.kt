@@ -52,10 +52,10 @@ class FishingBiteTest {
     @Test
     fun recastWaitsForTheHandAndStopsIfTheMealDoesNotFinish() = runBlocking {
         val meal = ArrayDeque(listOf(true, true, false))
-        assertTrue(FishTool.awaitMeal { meal.removeFirst() })
+        assertNull(FishTool.awaitMeal { meal.removeFirst() })
         assertTrue(meal.isEmpty())
-        assertFalse(FishTool.awaitMeal(timeoutMs = 0) { true })
-        assertTrue(FishTool.awaitMeal(timeoutMs = 0) { false })
+        assertFalse(requireNotNull(FishTool.awaitMeal(timeoutMs = 0) { true }).succeeded)
+        assertNull(FishTool.awaitMeal(timeoutMs = 0) { false })
     }
 
     private fun FishingBite.feed(fromMs: Long, vararg samples: Pair<Boolean, Double>): List<Boolean> =
