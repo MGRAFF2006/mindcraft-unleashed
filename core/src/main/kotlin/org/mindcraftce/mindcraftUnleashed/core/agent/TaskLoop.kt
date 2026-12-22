@@ -481,10 +481,11 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         fun assigned() = !stopRequested && startEpoch == stopEpoch.get() &&
             routine.get() === plan && agent.currentDirective === plan.directive
         fun current() = assigned() && agent.goalManager.getActiveGoal()?.id == plan.goalId && !agent.llmPaused
+        fun completed() = assigned() && agent.goalManager.getGoal(plan.goalId)?.status == GoalStatus.COMPLETED
         fun superseded(): RoutineOutcome {
-            val completed = assigned() && agent.goalManager.getGoal(plan.goalId)?.status == GoalStatus.COMPLETED
+            val verified = completed()
             retireRoutine(plan)
-            if (completed) agent.signalTaskComplete("Verified goal in the live world.")
+            if (verified) agent.signalTaskComplete("Verified goal in the live world.")
             return RoutineOutcome.FINISHED
         }
         if (!current()) return superseded()
@@ -505,10 +506,13 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
             step.name, step.args, id, startEpoch = startEpoch, stillCurrent = ::current, recheck = { plan.recheck(step.name) }
         )
         if (outcome == ToolOutcome.Aborted) {
+            if (completed()) return superseded()
             retireRoutine(plan)
             return RoutineOutcome.ABORTED
         }
-        if (!current()) return superseded()
+        // The game tick may have already verified the pickup while this tool was finishing.
+        val verified = outcome is ToolOutcome.Ran && completed()
+        if (!verified && !current()) return superseded()
         if (outcome is ToolOutcome.Injected) {
             retireRoutine(plan)
             recordDashboardInject(outcome.message)
@@ -517,7 +521,10 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         val result = (outcome as ToolOutcome.Ran).result
         val call = ToolCall(id, function = FunctionCall(step.name, argsToJson(outcome.actualArgs ?: step.args)))
         agent.history.addToolExchange(null, listOf(call to result))
-        if (result.status != ToolStatus.OK) {
+        if (verified) {
+            retireRoutine(plan)
+            agent.signalTaskComplete("Verified goal in the live world.")
+        } else if (result.status != ToolStatus.OK) {
             retireRoutine(plan)
             agent.signalTaskBlocked(plan.withAdvice("${step.name}: ${result.blocker ?: result.text.take(320)}"))
         }

@@ -24,6 +24,8 @@ class SurvivalRouteTest {
         assertTrue(SurvivalRoute.parse(request)!!.fullSet)
         assertTrue(SurvivalRoute.parse("Get fully enchanted diamond gear")!!.fullSet)
         for (text in listOf("$request Do not mine.", "Get full enchanted diamond gear without crafting",
+            "Get full enchanted diamond gear. Equip an enchanted diamond sword.",
+            "Get full enchanted diamond gear. Carry an enchanted diamond helmet.",
             "Get 0 diamonds", "Obtain 65 diamonds", "Get iron_pickaxe from my chest",
             "Mine iron_ingot", "Get netherite_pickaxe", "Get a diamond_pickaxe and build a base"))
             assertNull(SurvivalRoute.parse(text), text)
@@ -63,7 +65,8 @@ class SurvivalRouteTest {
         val s = State(mapOf("diamond_pickaxe" to 1, "diamond" to 1), -45)
         val call = plan.next(s) as Call
         assertEquals("mine", call.name)
-        assertEquals(7, call.args["count"])
+        assertEquals("deepslate_diamond_ore", call.args["block"])
+        assertEquals(3, call.args["count"])
     }
 
     @Test fun unrelatedGainsCannotTriggerAnotherMine() {
@@ -77,7 +80,7 @@ class SurvivalRouteTest {
         val plan = SurvivalRoute.parse(request)!!
         val s = State(mapOf("diamond_pickaxe" to 1, "diamond" to 8), -59)
         assertEquals("diamond_chestplate", (plan.next(s) as Call).args["item"])
-        assertEquals(7, (plan.next(State(mapOf("diamond_pickaxe" to 1, "diamond_chestplate" to 1), -59)) as Call).args["count"])
+        assertEquals(3, (plan.next(State(mapOf("diamond_pickaxe" to 1, "diamond_chestplate" to 1), -59)) as Call).args["count"])
         val iron = SurvivalRoute.parse("get iron_pickaxe")!!
         assertEquals("iron_pickaxe", (iron.next(State(mapOf("iron_ingot" to 3, "stick" to 2), 80, "oak_log")) as Call).args["item"])
     }

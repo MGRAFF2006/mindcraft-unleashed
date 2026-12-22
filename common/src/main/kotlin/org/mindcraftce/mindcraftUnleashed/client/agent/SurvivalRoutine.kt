@@ -36,7 +36,8 @@ internal class SurvivalRoutine private constructor(
             val goal = agent.goalManager.getActiveGoal() ?: return false
             if (goal.description != message || goal.subGoals.isNotEmpty() || !eligible(agent)) return false
             val run = SurvivalRoutine(agent, route, goal.id)
-            agent.submitRoutine(TaskDirective("Obtain ${route.quantity} ${route.target}", message), run::bind)
+            val objective = if (route.fullSet) "Assemble enchanted diamond equipment" else "Obtain ${route.quantity} ${route.target}"
+            agent.submitRoutine(TaskDirective(objective, message), run::bind)
             return true
         }
     }

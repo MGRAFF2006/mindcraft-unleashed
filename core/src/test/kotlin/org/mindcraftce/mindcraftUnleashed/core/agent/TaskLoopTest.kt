@@ -221,6 +221,18 @@ class TaskLoopTest {
         assertEquals("done", endReason)
     }
 
+    @Test fun inventoryCheckDuringPickupKeepsTheLastAction() {
+        val h = host()
+        h.onTool = { _, _ ->
+            h.goalManager.completeCurrentGoal()
+            "Mined one stone"
+        }
+        h.startRoutine { RoutineStep.Call("mine", mapOf("block" to "stone")) }
+        assertEquals("mine", h.history.recentOutcomes(1).single().name)
+        assertEquals("1", turnEnds.single().data["commands_run"])
+        assertEquals("done", endReason)
+    }
+
     @Test fun firstBlockerEndsRoutineAndPreservesTheReason() {
         val h = host()
         h.onTypedTool = { _, _ -> ToolResult.blocked("No path", "Lava in route", ToolCodes.BLOCKED) }

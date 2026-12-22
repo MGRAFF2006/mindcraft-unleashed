@@ -17,19 +17,25 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
         private val tools = setOf("wooden_pickaxe", "stone_pickaxe", "iron_pickaxe", "diamond_pickaxe")
         private const val SET = "enchanted diamond equipment"
         // A list of pieces may clarify the set. Leave extra tasks or constraints to the planner.
-        private val gearDetail = Regex(
-            """(?:(?:equip|wear|keep|carry) (?:an? )?enchanted diamond """ +
-                """(?:helmet|chestplate|leggings|boots|sword|pickaxe|axe|shovel|hoe)""" +
-                """(?:(?:, |,? and )(?:diamond )?(?:helmet|chestplate|leggings|boots|sword|pickaxe|axe|shovel|hoe))*""" +
-                """|each of the nine pieces must have at least one enchantment)"""
-        )
+        private val gearDetail = Regex("""(equip|wear|keep|carry) (?:an? )?enchanted diamond (.+)""")
+        private val separator = Regex(""", and | and |, """)
+
+        private fun clarifiesSet(sentence: String): Boolean {
+            if (sentence == "each of the nine pieces must have at least one enchantment") return true
+            val (verb, pieces) = gearDetail.matchEntire(sentence)?.destructured ?: return false
+            val wear = verb == "equip" || verb == "wear"
+            return pieces.split(separator).all {
+                val id = "diamond_" + it.removePrefix("diamond ")
+                if (wear) id in armor else id == "diamond_pickaxe" || (id in recipes && id !in armor)
+            }
+        }
 
         fun parse(message: String): SurvivalRoute? {
             val text = message.trim().lowercase().replace(Regex("""\s+"""), " ")
             val gear = EnchantedGearGoal.parse(text.substringBefore('.'))
             if (gear?.standalone == true && gear.material == "diamond") {
                 val detail = text.substringAfter('.', "").trim()
-                if (detail.isEmpty() || detail.removeSuffix(".").split(". ").all(gearDetail::matches)) return SurvivalRoute(SET, 1)
+                if (detail.isEmpty() || detail.removeSuffix(".").split(". ").all(::clarifiesSet)) return SurvivalRoute(SET, 1)
             }
             if (!text.startsWith("obtain ") && !text.startsWith("get ")) return null
             val goal = GoalManager.parseTarget(text) as? GoalTarget.InventoryItem ?: return null
@@ -75,7 +81,7 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
                 val id = when (drop) {
                     "stone" -> "cobblestone"
                     "iron_ore,deepslate_iron_ore" -> "raw_iron"
-                    "diamond_ore,deepslate_diamond_ore" -> "diamond"
+                    "deepslate_diamond_ore" -> "diamond"
                     else -> drop
                 }
                 now.count(id) > before.count(id)
@@ -131,7 +137,8 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
         if (needDiamonds > 0) {
             // Let the miner follow nearby veins from deep caves instead of forcing a second descent.
             if (s.y > -40) return depth(-58)
-            return mine("diamond_ore,deepslate_diamond_ore", minOf(8, needDiamonds - s.count("diamond")))
+            // Short batches let the miner stop at a small vein and reassess from there.
+            return mine("deepslate_diamond_ore", minOf(3, needDiamonds - s.count("diamond")))
         }
         for (id in armor.keys) if (id !in s.worn) return Call("equip", mapOf("item" to id))
         val next = (recipes.keys + "diamond_pickaxe").firstOrNull { it !in s.enchanted }
