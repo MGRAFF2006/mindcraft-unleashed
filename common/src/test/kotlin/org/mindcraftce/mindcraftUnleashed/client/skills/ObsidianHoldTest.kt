@@ -17,6 +17,7 @@ class ObsidianHoldTest {
     @Test fun vanillaReceivesOneContinuousPressOnlyOnTheChosenBlock() {
         assertTrue(hold.start())
         assertFalse(ObsidianHold.attack(false))
+        assertFalse(ObsidianHold.attack(false))
         assertEquals(0, starts)
         aimed = true
         repeat(188) { assertTrue(ObsidianHold.attack(false)) }
@@ -30,6 +31,7 @@ class ObsidianHoldTest {
     @Test fun safetyOrCancellationEndsTheDigEvenBeforeTheCoroutinePolls() {
         aimed = true
         assertTrue(hold.start())
+        assertFalse(ObsidianHold.attack(false), "Clear vanilla attack delay even if already on target")
         assertTrue(ObsidianHold.attack(false))
         ready = false
         assertFalse(ObsidianHold.attack(false))
@@ -50,6 +52,7 @@ class ObsidianHoldTest {
         val refused = ObsidianHold({ true }, { true }, { false })
         try {
             assertTrue(refused.start())
+            assertFalse(ObsidianHold.attack(false))
             assertFalse(ObsidianHold.attack(false))
             assertFalse(refused.running())
         } finally {

@@ -6,6 +6,7 @@ internal class ObsidianHold(
     private val aimed: () -> Boolean,
     private val begin: () -> Boolean,
 ) {
+    private var primed = false
     var acquired = false
         private set
 
@@ -34,6 +35,11 @@ internal class ObsidianHold(
                 return true
             }
             if (!hold.running()) return false
+            // After GUI use vanilla needs a released tick to clear its attack delay.
+            if (!hold.primed) {
+                hold.primed = true
+                return false
+            }
             if (!hold.aimed()) {
                 if (hold.acquired) hold.release()
                 return false
