@@ -13,6 +13,8 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
             "diamond_helmet" to 5, "diamond_boots" to 4)
         private val recipes = armor + mapOf("diamond_sword" to 2, "diamond_axe" to 3,
             "diamond_shovel" to 1, "diamond_hoe" to 2)
+        private val ironPicks = setOf("iron_pickaxe", "diamond_pickaxe", "netherite_pickaxe")
+        private val stonePicks = ironPicks + "stone_pickaxe"
         private val materials = setOf("cobblestone", "raw_iron", "iron_ingot", "diamond")
         private val tools = setOf("wooden_pickaxe", "stone_pickaxe", "iron_pickaxe", "diamond_pickaxe")
         private const val SET = "enchanted diamond equipment"
@@ -52,7 +54,7 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
     data class State(
         val inventory: Map<String, Int>, val y: Int, val log: String? = null,
         val worn: Set<String> = emptySet(), val enchanted: Set<String> = emptySet(),
-        val nearbyTable: String? = null, val level: Int = 0
+        val nearbyTable: String? = null, val level: Int = 0, val offhand: String? = null
     ) {
         fun count(id: String) = inventory[id] ?: 0
         fun has(id: String) = count(id) > 0
@@ -69,6 +71,18 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
             return RoutineStep.Blocked("No verified progress from ${prior.name} ${prior.args}. Check the route and inventory.")
         state.nearbyTable?.let { lastTable = it }
         val step = choose(state)
+        // The offhand counts for ownership, but Baritone only selects regular inventory tools.
+        if (step is Call && (step.name == "goToYLevel" || step.name == "mine")) {
+            val block = step.args["block"]
+            val required = when {
+                step.args["y"] == -58 || block == "deepslate_diamond_ore" -> ironPicks
+                step.args["y"] == 16 || block == "iron_ore,deepslate_iron_ore" || block == "deepslate_lapis_ore" -> stonePicks
+                block == "stone" -> stonePicks + "wooden_pickaxe"
+                else -> emptySet()
+            }
+            if (state.offhand in required && required.none { state.count(it) > (if (it == state.offhand) 1 else 0) })
+                return RoutineStep.Blocked("Move the ${state.offhand} from the offhand to the hotbar before mining.")
+        }
         previous = step as? Call
         previousState = state
         return step
@@ -101,8 +115,8 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
     private fun choose(s: State): RoutineStep {
         fun depth(y: Int) = Call("goToYLevel", mapOf("y" to y))
         if (s.count(target) >= quantity) return RoutineStep.Done("Verified $quantity $target in inventory.")
-        val stone = s.has("stone_pickaxe") || s.has("iron_pickaxe") || s.has("diamond_pickaxe") || s.has("netherite_pickaxe")
-        val iron = s.has("iron_pickaxe") || s.has("diamond_pickaxe") || s.has("netherite_pickaxe")
+        val stone = stonePicks.any(s::has)
+        val iron = ironPicks.any(s::has)
         val bootstrap = !stone && !s.has("wooden_pickaxe")
         fun bootstrapTool(): Call {
             if (s.log != null && s.inventory.keys.none { it.endsWith("_log") || it.endsWith("_planks") }) return mine(s.log, 6)

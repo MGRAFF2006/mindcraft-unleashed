@@ -90,7 +90,9 @@ internal class SurvivalRoutine private constructor(
             val table = if (route.fullSet) agent.worldReader.findNearestBlock(
                 Identifier.parse("enchanting_table"), StationPlacementGuard.RANGE
             )?.toShortString() else null
-            val state = SurvivalRoute.State(counts, player.blockPosition().y, log, worn, enchanted, table, player.experienceLevel)
+            val offhand = player.offhandItem.itemId.takeIf { it.namespace == "minecraft" }?.path
+            val state = SurvivalRoute.State(counts, player.blockPosition().y, log, worn, enchanted, table,
+                player.experienceLevel, offhand)
             val next = route.next(state)
             if (next is RoutineStep.Call) {
                 checkSpace(next.name, player.inventory.freeSlot)?.let { return@onMainThread RoutineStep.Blocked(it) }

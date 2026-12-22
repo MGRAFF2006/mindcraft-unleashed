@@ -69,6 +69,16 @@ class SurvivalRouteTest {
         assertEquals(3, call.args["count"])
     }
 
+    @Test fun checkSelectablePickaxeBeforeStartingADescent() {
+        val inv = mapOf("stone_pickaxe" to 1, "iron_pickaxe" to 1)
+        val state = State(inv, 72, offhand = "iron_pickaxe")
+        fun begin(s: State) = SurvivalRoute.parse("Get 3 diamonds")!!.next(s)
+        assertTrue(begin(state) is RoutineStep.Blocked)
+        assertEquals("goToYLevel", (begin(state.copy(inventory = inv + ("iron_pickaxe" to 2))) as Call).name)
+        assertEquals("goToYLevel", (begin(state.copy(offhand = "stone_pickaxe")) as Call).name)
+        assertTrue(SurvivalRoute.parse("Get iron_pickaxe")!!.next(state) is RoutineStep.Done)
+    }
+
     @Test fun unrelatedGainsCannotTriggerAnotherMine() {
         val plan = SurvivalRoute.parse(request)!!
         val s = State(mapOf("iron_pickaxe" to 1, "diamond" to 1), -54)
