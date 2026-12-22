@@ -1,0 +1,202 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowUp, Crosshair, LocateFixed, Map, Minus, Plus, ScanEye } from 'lucide-react'
+import { apiFetch } from './api.js'
+import './webmap.css'
+
+const REGION = 512
+const MIN_ZOOM = 0.5
+const MAX_ZOOM = 16
+const region = value => Math.floor(value / REGION)
+
+// Only mounted, visible regions retain an image. Refresh in place so following a
+// moving player never blanks the map between reads of the local JourneyMap cache.
+function Tile({ tile, dimension, scope, refresh, report }) {
+  const { x, z, id, left, top, size } = tile
+  const [image, setImage] = useState(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    async function load() {
+      let url
+      try {
+        const query = new URLSearchParams({ x, z, dimension })
+        const response = await apiFetch('/api/world/tile?' + query, {
+          headers: { 'X-Operator-Scope': scope },
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(6000)]),
+          redirect: 'error',
+        })
+        if (!response.ok || response.headers.get('Content-Type')?.split(';')[0] !== 'image/png') {
+          throw new Error('Region unavailable')
+        }
+        url = URL.createObjectURL(await response.blob())
+        const decoded = new Image()
+        decoded.src = url
+        await decoded.decode()
+        if (controller.signal.aborted) return
+        if (decoded.width !== REGION || decoded.height !== REGION) throw new Error('Invalid map tile')
+        setImage(url)
+        report(id, true)
+        url = null
+      } catch {
+        if (!controller.signal.aborted) {
+          setImage(null)
+          report(id, false)
+        }
+      } finally {
+        if (url) URL.revokeObjectURL(url)
+      }
+    }
+    // Avoid starting requests for regions briefly crossed during a drag.
+    const timer = setTimeout(load, 120)
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [scope, dimension, x, z, id, refresh, report])
+
+  useEffect(() => () => { if (image) URL.revokeObjectURL(image) }, [image])
+  useEffect(() => () => report(id, null), [id, report])
+  return image && <img src={image} alt="" draggable={false} style={{ left, top, width: size, height: size }}/>
+}
+
+function visibleRegions(center, zoom, width, height) {
+  if (!width || !height) return []
+  const size = REGION * zoom
+  const left = Math.round(width / 2 - center.x * zoom)
+  const top = Math.round(height / 2 - center.z * zoom)
+  const visible = []
+  for (let x = Math.floor(-left / size); x * size + left < width; x++) {
+    for (let z = Math.floor(-top / size); z * size + top < height; z++) {
+      visible.push({ x, z, id: x + ',' + z, left: left + x * size, top: top + z * size, size })
+    }
+  }
+  return visible
+}
+
+function JourneyMap({ status, onUnavailable }) {
+  const { position, dimension, operatorScope } = status
+  const [focus, setFocus] = useState(null)
+  const [zoom, setZoom] = useState(4)
+  const [size, setSize] = useState({})
+  const [loaded, setLoaded] = useState({})
+  const [refresh, setRefresh] = useState(0)
+  const viewport = useRef(null)
+  const drag = useRef(null)
+  const center = focus || position
+  const tiles = visibleRegions(center, zoom, size.width, size.height)
+  const ready = tiles.some(tile => loaded[tile.id])
+  const empty = tiles.length > 0 && tiles.every(tile => loaded[tile.id] === false)
+  const report = useCallback((id, success) => setLoaded(previous => {
+    const next = { ...previous }
+    if (success == null) delete next[id]
+    else next[id] = success
+    return next
+  }), [])
+
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => setSize(entry.contentRect))
+    observer.observe(viewport.current)
+    const timer = setInterval(() => { if (!document.hidden) setRefresh(n => n + 1) }, 15000)
+    return () => { observer.disconnect(); clearInterval(timer) }
+  }, [])
+
+  useEffect(() => {
+    if (empty && !focus) onUnavailable()
+  }, [empty, focus, onUnavailable])
+
+  function adjustZoom(factor) {
+    setZoom(value => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value * factor)))
+  }
+
+  useEffect(() => {
+    const el = viewport.current
+    function wheel(event) {
+      if (event.ctrlKey || !event.deltaY) return
+      event.preventDefault()
+      adjustZoom(event.deltaY < 0 ? 2 : 0.5)
+    }
+    el.addEventListener('wheel', wheel, { passive: false })
+    return () => el.removeEventListener('wheel', wheel)
+  }, [])
+
+  function pan(dx, dz) {
+    setFocus({ x: center.x + dx / zoom, z: center.z + dz / zoom })
+  }
+
+  function keydown(event) {
+    switch (event.key) {
+      case 'ArrowLeft': pan(-80, 0); break
+      case 'ArrowRight': pan(80, 0); break
+      case 'ArrowUp': pan(0, -80); break
+      case 'ArrowDown': pan(0, 80); break
+      case '+': case '=': adjustZoom(2); break
+      case '-': adjustZoom(0.5); break
+      case 'Home': setFocus(null); break
+      default: return
+    }
+    event.preventDefault()
+  }
+
+  const scale = 64 / zoom
+  return <section className="journey" aria-label="JourneyMap">
+    <div className="journey-frame">
+      <div className="journey-viewport" ref={viewport} tabIndex={0} role="region"
+        aria-label="World map. Drag or use arrow keys to pan, plus and minus to zoom, Home to follow."
+        onKeyDown={keydown}
+        onPointerDown={event => {
+          if (event.button !== 0 || !event.isPrimary) return
+          event.currentTarget.setPointerCapture(event.pointerId)
+          drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, center }
+        }}
+        onLostPointerCapture={() => { drag.current = null }}
+        onPointerMove={event => {
+          const start = drag.current
+          if (start?.id !== event.pointerId) return
+          setFocus({ x: start.center.x + (start.x - event.clientX) / zoom,
+            z: start.center.z + (start.y - event.clientY) / zoom })
+        }}>
+        {tiles.map(tile => <Tile key={tile.id} tile={tile} scope={operatorScope} dimension={dimension}
+          refresh={tile.x === region(position.x) && tile.z === region(position.z) ? refresh : 0}
+          report={report}/>)}
+        {!ready && <span className="journey-message">{empty ? 'No explored tiles here' : 'Loading map…'}</span>}
+        {focus && <Crosshair size={16} className="journey-center"/>}
+        <div className="journey-player" role="img" aria-label={'Player ' + status.name}
+          style={{ marginLeft: (position.x - center.x) * zoom, marginTop: (position.z - center.z) * zoom }}/>
+      </div>
+      <span className="journey-north"><ArrowUp size={15}/>N</span>
+      <span className="journey-scale">{scale} blocks</span>
+      <div className="journey-zoom">
+        <button aria-label="Zoom in" disabled={zoom === MAX_ZOOM} onClick={() => adjustZoom(2)}><Plus size={18}/></button>
+        <button aria-label="Zoom out" disabled={zoom === MIN_ZOOM} onClick={() => adjustZoom(0.5)}><Minus size={18}/></button>
+      </div>
+      <button className="journey-follow" aria-pressed={!focus} aria-label="Follow player"
+        onClick={() => setFocus(focus ? null : { x: position.x, z: position.z })}>
+        <LocateFixed size={16}/>{focus ? 'Follow player' : 'Following'}
+      </button>
+    </div>
+    <div className="journey-location">
+      <strong>{focus ? 'Map center' : status.name}</strong>
+      <span>X {Math.floor(center.x)}</span>
+      {!focus && <span>Y {Math.floor(position.y)}</span>}
+      <span>Z {Math.floor(center.z)}</span>
+      <span>{dimension.replace(/^minecraft:/, '').replaceAll('_', ' ')}</span>
+    </div>
+  </section>
+}
+
+function WorldViews({ status, fallback }) {
+  const [mode, setMode] = useState('map')
+  const unavailable = useCallback(() => setMode('unavailable'), [])
+  return <>
+    <div className="world-tabs" role="group" aria-label="World view">
+      <button aria-pressed={mode === 'map'} onClick={() => setMode('map')}><Map size={16}/>JourneyMap</button>
+      <button aria-pressed={mode !== 'map'} onClick={() => setMode('nearby')}><ScanEye size={16}/>Nearby &amp; POV</button>
+    </div>
+    {mode === 'unavailable' && <div role="status" className="journey-notice">No map tiles available here yet. Select JourneyMap to retry.</div>}
+    {mode === 'map' ? <JourneyMap status={status} onUnavailable={unavailable}/> : fallback}
+  </>
+}
+
+export function WebMap({ status, fallback }) {
+  const { journeyMap, operatorScope, dimension, position } = status
+  const identity = JSON.stringify([operatorScope, dimension])
+  if (!journeyMap || !operatorScope || !dimension || !position) return <React.Fragment key={identity}>{fallback}</React.Fragment>
+  return <WorldViews key={identity} status={status} fallback={fallback}/>
+}

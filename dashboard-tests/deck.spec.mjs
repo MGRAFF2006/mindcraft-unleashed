@@ -331,3 +331,103 @@ test('inventory exposes durability and remains usable with long item names', asy
   await expect(page.getByText('×64')).toBeInViewport();
   expect(await page.locator('.inspect-body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
 });
+
+async function mapTiles(page, deck) {
+  const tile = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 512;
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#52754d';
+    context.fillRect(0, 0, 400, 512);
+    return canvas.toDataURL().split(',')[1];
+  });
+  const calls = [];
+  await page.route('**/api/world/tile?*', async route => {
+    const request = route.request();
+    const query = Object.fromEntries(new URL(request.url()).searchParams);
+    calls.push({ query, scope: request.headers()['x-operator-scope'], auth: request.headers().authorization });
+    if (deck.noTiles) return route.fulfill({ status:404 });
+    return route.fulfill({ contentType:'image/png', body:Buffer.from(tile, 'base64') });
+  });
+  deck.status.journeyMap = true;
+  await page.reload();
+  if (page.viewportSize().width <= 1000) await button(page, 'Toggle navigation').click();
+  await button(page, 'World').click();
+  return calls;
+}
+
+test('world map uses scoped private tiles, signed regions, pan, zoom and live follow', async ({ page, deck }) => {
+  deck.status.position = { x:-256.1, y:64, z:768.5 };
+  deck.status.dimension = 'minecraft:the_end';
+  const calls = await mapTiles(page, deck);
+  const viewport = page.getByRole('region', { name:/World map/ });
+  await expect(viewport.locator('img')).toHaveCount(1);
+  expect(calls).toEqual([{ query:{ x:'-1', z:'1', dimension:'minecraft:the_end' }, scope:'world-a', auth:'Bearer fixture' }]);
+  await expect(page.getByText('X -257', { exact:true })).toBeVisible();
+  await expect(page.getByText('Z 768', { exact:true })).toBeVisible();
+  await button(page, 'Zoom in').click();
+  await expect(page.getByText('8 blocks')).toBeVisible();
+  await viewport.press('ArrowRight');
+  await expect(page.getByText('X -247', { exact:true })).toBeVisible();
+  const bounds = await viewport.boundingBox();
+  await page.mouse.move(bounds.x + 100, bounds.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + 100, bounds.y + 180);
+  await page.mouse.up();
+  await expect(page.getByText('Z 758', { exact:true })).toBeVisible();
+  await button(page, 'Follow player').click();
+  await expect(page.getByText('X -257', { exact:true })).toBeVisible();
+  deck.status.position.x = -512.5;
+  deck.emit('resumed', {});
+  await expect(page.getByText('X -513', { exact:true })).toBeVisible();
+  await expect(viewport.locator('img')).toHaveCount(2);
+  expect(calls.at(-1).query.x).toBe('-2');
+  const player = page.getByRole('img', { name:'Player Birch' });
+  const marker = await player.boundingBox();
+  expect(marker.x + marker.width / 2).toBeCloseTo(bounds.x + bounds.width / 2, 0);
+  await button(page, 'Nearby & POV').click();
+  await expect(button(page, 'SNAP')).toBeVisible();
+  await expect(viewport).toHaveCount(0);
+});
+
+test('world switches discard old tiles and a missing map automatically opens nearby view', async ({ page, deck }) => {
+  const calls = await mapTiles(page, deck);
+  const viewport = page.getByRole('region', { name:/World map/ });
+  await expect(viewport.locator('img')).toHaveCount(1);
+  const firstUrl = await viewport.locator('img').getAttribute('src');
+  deck.status.operatorScope = 'world-b';
+  deck.status.dimension = 'the_nether';
+  deck.emit('resumed', {});
+  await expect.poll(() => calls.at(-1).scope).toEqual('world-b');
+  expect(calls.at(-1).query.dimension).toBe('the_nether');
+  await expect(viewport.locator('img')).toHaveCount(1);
+  expect(await viewport.locator('img').getAttribute('src')).not.toEqual(firstUrl);
+  deck.noTiles = true;
+  deck.status.dimension = 'the_end';
+  deck.emit('resumed', {});
+  await expect(page.getByText(/No map tiles available/)).toBeVisible();
+  await expect(button(page, 'SNAP')).toBeVisible();
+  deck.noTiles = false;
+  await button(page, 'JourneyMap').click();
+  await expect(viewport.locator('img')).toHaveCount(1);
+  deck.status.journeyMap = false;
+  deck.emit('resumed', {});
+  await expect(button(page, 'JourneyMap')).toHaveCount(0);
+  await expect(button(page, 'SNAP')).toBeVisible();
+});
+
+test('the mobile world map limits loaded regions and fits the available screen', async ({ page, deck }) => {
+  await page.setViewportSize({ width:375, height:720 });
+  deck.status.position = { x:0, y:70, z:0 };
+  const calls = await mapTiles(page, deck);
+  const viewport = page.getByRole('region', { name:/World map/ });
+  await expect(viewport.locator('img')).toHaveCount(4);
+  await expect(button(page, 'Follow player')).toBeInViewport();
+  for (let n = 0; n < 3; n++) await button(page, 'Zoom out').click();
+  await expect(button(page, 'Zoom out')).toBeDisabled();
+  const bounds = await viewport.boundingBox();
+  const visible = 4 * Math.ceil(bounds.height / 512) * Math.ceil(bounds.width / 512);
+  await expect(viewport.locator('img')).toHaveCount(visible);
+  expect(calls).toHaveLength(visible);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+});
