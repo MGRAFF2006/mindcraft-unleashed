@@ -4,6 +4,7 @@ import org.mindcraftce.mindcraftUnleashed.core.tools.boolArg
 import org.mindcraftce.mindcraftUnleashed.core.tools.intArg
 import org.mindcraftce.mindcraftUnleashed.client.world.idString
 import org.mindcraftce.mindcraftUnleashed.core.tools.stringArg
+import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.Identifier
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionRegistry
@@ -13,9 +14,12 @@ import org.mindcraftce.mindcraftUnleashed.client.skills.CraftStep
 import org.mindcraftce.mindcraftUnleashed.client.skills.CreativeSupply
 import org.mindcraftce.mindcraftUnleashed.client.skills.FluidKind
 import org.mindcraftce.mindcraftUnleashed.client.skills.FluidLogistics
+import org.mindcraftce.mindcraftUnleashed.client.skills.FuelPolicy
 import org.mindcraftce.mindcraftUnleashed.client.skills.InventorySnapshot
 import org.mindcraftce.mindcraftUnleashed.client.skills.ItemNames
+import org.mindcraftce.mindcraftUnleashed.client.skills.PathResult
 import org.mindcraftce.mindcraftUnleashed.client.skills.RequiredDimension
+import org.mindcraftce.mindcraftUnleashed.client.tools.failureResult
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolParameter
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
@@ -40,9 +44,8 @@ object ObtainTool : TypedTool {
     override val isAction = true
     override val timeoutMs = 600_000L
 
-    private const val MAX_PASSES = 5
-    // bare hands -> wood -> stone -> iron -> diamond pickaxe, plus one spare level
-    private const val MAX_DEPTH = 4
+    // Includes smelting inputs and the pickaxe chain up to diamond.
+    private const val MAX_DEPTH = 6
     private const val Y_RELOCATE_SLACK = 8
 
     override suspend fun perform(agent: Agent, args: Map<String, Any?>): ToolResult {
@@ -117,40 +120,17 @@ object ObtainTool : TypedTool {
         val log = mutableListOf<String>()
         val before = InventorySnapshot.take(player)
 
-        var pass = 0
-        var blocker: String? = null
-        while (pass++ < MAX_PASSES) {
-            val needed = count - countOf(agent, target)
-            if (needed <= 0) break
-
-            when (val plan = planner.plan(target, needed)) {
-                is CraftPlanner.Plan.Ready -> {
-                    val r = agent.crafting.craft(target, needed)
-                    log += "craft ${idString(target)} x$needed: ${r.message.firstLine()}"
-                    if (!r.success) {
-                        blocker = r.message.firstLine()
-                        break
-                    }
-                }
-                is CraftPlanner.Plan.Insufficient -> {
-                    val beforeCounts = plan.missing.keys.associateWith { countOf(agent, it) }
-                    val leafBlockers = mutableListOf<String>()
-                    for ((raw, n) in plan.missing) {
-                        acquireLeaf(agent, planner, raw, n, log, depth, plan.steps)
-                            ?.let { leafBlockers += it }
-                    }
-                    val progressed = plan.missing.keys.any { countOf(agent, it) > beforeCounts.getValue(it) }
-                    if (!progressed) {
-                        blocker = if (leafBlockers.isNotEmpty()) leafBlockers.joinToString("; ")
-                        else "missing " + plan.missing.entries.joinToString("; ") { (id, n) ->
-                            "$n ${idString(id)}: ${describeLeaf(agent, planner, id)}"
-                        }
-                        break
-                    }
-                    blocker = null
-                }
+        val blocker = runAcquisition(
+            target, count,
+            held = { countOf(agent, it) },
+            plan = { planner.plan(target, it) },
+            acquire = { raw, n, pending -> acquireLeaf(agent, planner, raw, n, log, depth, pending) },
+            craft = { needed ->
+                val r = agent.crafting.craft(target, needed)
+                log += "craft ${idString(target)} x$needed: ${r.message.firstLine()}"
+                if (r.success) null else r.message.firstLine()
             }
-        }
+        )
 
         val have = countOf(agent, target)
         val gains = InventorySnapshot.formatGains(
@@ -308,16 +288,54 @@ object ObtainTool : TypedTool {
         val input = Identifier.parse(inputName)
         val haveInput = countOf(agent, input)
         if (haveInput < n) {
-            acquireLeaf(agent, planner, input, n - haveInput, log, depth, pendingSteps)?.let { return it }
+            acquireLeaf(agent, planner, input, n - haveInput, log, depth + 1, pendingSteps)?.let { return it }
         }
         val batch = minOf(n, countOf(agent, input))
         if (batch <= 0) return "no $inputName to smelt into ${id.path}"
         val reserved = planner.ingredientReservations(pendingSteps).toMutableMap()
         // The logs going into the furnace must survive conversion of spare logs to fuel.
         reserved.merge(input.path, batch, Int::plus)
-        val r = agent.crafting.smelt(input, batch, reservedFuel = reserved)
-        log += "smelt $inputName x$batch: ${r.message.firstLine()}"
-        return if (r.success) null else r.message.firstLine()
+        suspend fun smelt() = agent.crafting.smelt(input, batch, reservedFuel = reserved) {
+            // Called only if no usable furnace is nearby, held or craftable.
+            val stone = obtainNested(agent, Identifier.parse("cobblestone"), 8, depth)
+            log += "obtain cobblestone for furnace: ${stone.firstLine()}"
+            if (stone.status == ToolStatus.OK) null else stone.blocker ?: stone.firstLine()
+        }
+        var result = smelt()
+        if (result.needsFuel) {
+            gatherFuel(agent, batch, log)?.let { return "need fuel for $inputName: $it" }
+            result = smelt()
+        }
+        log += "smelt $inputName x$batch: ${result.message.firstLine()}"
+        return if (result.success) null else result.message.firstLine()
+    }
+
+    private suspend fun gatherFuel(agent: Agent, batch: Int, log: MutableList<String>): String? {
+        val origin = agent.client.player?.blockPosition() ?: return "Not connected"
+        val coal = AcquisitionRegistry.MINE_SOURCES.getValue("coal").blocks
+        val canMineCoal = MiningRequirements.check(agent, coal.first()).requiredTool == null
+        val logs = FuelPolicy.burnableLogs
+        val nearest = agent.worldReader.findNearestBlockWhere(16) {
+            val name = idString(BuiltInRegistries.BLOCK.getKey(it.block))
+            name in logs || (canMineCoal && name in coal)
+        }?.let { agent.worldReader.getBlockAt(it)?.id?.path }
+        val useCoal = nearest in coal || (nearest == null && canMineCoal && origin.y < 48)
+        val blocks = if (useCoal) coal else logs
+        val perItem = if (useCoal) 8 else 6 // a log becomes four planks
+        val amount = 1 + (batch - 1) / perItem
+        val result = MineTool.mine(agent, blocks, amount)
+        log += "gather fuel x$amount: ${result.firstLine()}"
+        miningBlocker(result)?.let { return it }
+
+        // Reuse the furnace we just opened, even if the fuel required a trip.
+        val current = agent.client.player?.blockPosition() ?: return "Not connected"
+        if (current.distSqr(origin) > 16.0) {
+            val back = agent.navigation.goNearOutcome(origin, 2)
+            if (back.result != PathResult.SUCCESS) {
+                return agent.navigation.failureResult(back.result, "return to furnace", back.cause).text
+            }
+        }
+        return null
     }
 
     private suspend fun mineLeaf(
@@ -339,7 +357,7 @@ object ObtainTool : TypedTool {
             log += "obtain $tier: ${sub.firstLine()}"
             if (MiningRequirements.check(agent, firstBlock).requiredTool != null) {
                 return "cannot mine $firstBlock for ${id.path}: needs ${check.requiredTool} and " +
-                    "obtaining a $tier failed: ${sub.text.lineSequence().lastOrNull()?.trim() ?: ""}"
+                    "obtaining a $tier failed: ${sub.blocker ?: sub.firstLine()}"
             }
         }
 
@@ -355,18 +373,17 @@ object ObtainTool : TypedTool {
         ) {
             val rr = GoToYLevelTool.perform(agent, mapOf("y" to strategy.preferredY))
             log += "goToYLevel ${strategy.preferredY}: ${rr.firstLine()}"
-            if (rr.status == ToolStatus.OK) {
-                r = MineTool.mine(agent, strategy.blocks, n)
-                log += "mine $blocks x$n (at Y=${strategy.preferredY}): ${r.firstLine()}"
-            }
+            if (rr.status != ToolStatus.OK) return rr.text
+            r = MineTool.mine(agent, strategy.blocks, n)
+            log += "mine $blocks x$n (at Y=${strategy.preferredY}): ${r.firstLine()}"
         }
 
-        // Keep the route and recovery hint when a component mine was blocked.
-        r.blocker?.let { return it }
-        // other shortfalls show up as no progress next pass
-        return if (r.code == ToolCodes.MISSING_TOOL || r.code == ToolCodes.NO_BARITONE)
-            r.firstLine() else null
+        return miningBlocker(r)
     }
+
+    // A partial haul may be retried, a hazard stop or failed route may not.
+    private fun miningBlocker(result: ToolResult): String? =
+        result.blocker ?: result.text.takeIf { !result.succeeded || result.code == ToolCodes.BLOCKED }
 
     // limited per pass, baritone's farm process can idle waiting for regrowth
     private const val FARM_WINDOW_MS = 60_000L

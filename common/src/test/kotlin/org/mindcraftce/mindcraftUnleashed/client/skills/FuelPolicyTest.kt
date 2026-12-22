@@ -1,11 +1,23 @@
 package org.mindcraftce.mindcraftUnleashed.client.skills
 
+import net.minecraft.resources.Identifier
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class FuelPolicyTest {
+
+    @Test
+    fun offhandAndModdedCoalDoNotHideUsablePlanks() {
+        val available = FuelPolicy.available(listOf(
+            Triple(40, Identifier.parse("coal"), 1), Triple(2, Identifier.parse("example:coal"), 4),
+            Triple(0, Identifier.parse("oak_planks"), 1), Triple(35, Identifier.parse("oak_planks"), 1)
+        ))
+        assertEquals(mapOf("oak_planks" to 2), available)
+        assertEquals("oak_planks", FuelPolicy.choose(available, 3)!!.item)
+        assertEquals("oak_planks", FuelPolicy.choose(available, 3, convertLogs = false)!!.item)
+    }
 
     @Test
     fun testPrefersCoalOverPlanks() {
@@ -79,5 +91,20 @@ class FuelPolicyTest {
         val c = FuelPolicy.choose(mapOf("spruce_wood" to 2), 6)!!
         assertEquals("spruce_planks", c.item)
         assertTrue(c.craftPlanksFromLogs > 0)
+    }
+
+    @Test
+    fun openFurnaceOnlyLoadsSpareFuelThatCanFinishAnItem() {
+        val inventory = mapOf("stick" to 3, "birch_log" to 1)
+        val reserved = mapOf("stick" to 2, "birch_log" to 1)
+        assertNull(FuelPolicy.choose(inventory, 1, reserved, convertLogs = false))
+        val spare = inventory + ("birch_log" to 2)
+        assertEquals(FuelPolicy.Choice("birch_log", 1), FuelPolicy.choose(spare, 1, reserved, convertLogs = false))
+    }
+
+    @Test
+    fun selectsEnoughFuelForTheWholeBatchBeforeLoadingTheFurnace() {
+        val inventory = mapOf("coal" to 1, "oak_planks" to 20)
+        assertEquals(FuelPolicy.Choice("oak_planks", 6), FuelPolicy.choose(inventory, 9, convertLogs = false))
     }
 }

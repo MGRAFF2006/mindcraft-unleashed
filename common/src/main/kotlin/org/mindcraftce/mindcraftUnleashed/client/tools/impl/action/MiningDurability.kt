@@ -24,7 +24,7 @@ object MiningDurability {
         // soft blocks still drop by hand if the tool breaks
         if (!state.requiresCorrectToolForDrops()) return null
 
-        val tools = player.inventory.nonEmptyStacks().map { it.value }
+        val tools = MiningRequirements.selectable(player.inventory.nonEmptyStacks())
             .filter { it.isDamageableItem && it.isCorrectToolForDrops(state) && it.maxDamage > it.damageValue }
         if (tools.isEmpty()) return null
         val totalRemaining = tools.sumOf { it.maxDamage - it.damageValue }

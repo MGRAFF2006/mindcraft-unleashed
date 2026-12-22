@@ -1,0 +1,150 @@
+package org.mindcraftce.mindcraftUnleashed.client.agent
+
+import org.mindcraftce.mindcraftUnleashed.core.agent.EnchantedGearGoal
+import org.mindcraftce.mindcraftUnleashed.core.agent.GoalManager
+import org.mindcraftce.mindcraftUnleashed.core.agent.GoalTarget
+import org.mindcraftce.mindcraftUnleashed.core.agent.RoutineStep
+import org.mindcraftce.mindcraftUnleashed.core.agent.RoutineStep.Call
+
+/** Replan one action at a time from the actual inventory. Unknown constraints stay with the Brain. */
+internal class SurvivalRoute private constructor(val target: String, val quantity: Int) {
+    companion object {
+        private val armor = linkedMapOf("diamond_chestplate" to 8, "diamond_leggings" to 7,
+            "diamond_helmet" to 5, "diamond_boots" to 4)
+        private val recipes = armor + mapOf("diamond_sword" to 2, "diamond_axe" to 3,
+            "diamond_shovel" to 1, "diamond_hoe" to 2)
+        private val materials = setOf("cobblestone", "raw_iron", "iron_ingot", "diamond")
+        private val tools = setOf("wooden_pickaxe", "stone_pickaxe", "iron_pickaxe", "diamond_pickaxe")
+        private const val SET = "enchanted diamond equipment"
+        // A list of pieces may clarify the set. Leave extra tasks or constraints to the planner.
+        private val gearDetail = Regex("""(equip|wear|keep|carry) (?:an? )?enchanted diamond (.+)""")
+        private val separator = Regex(""", and | and |, """)
+
+        private fun clarifiesSet(sentence: String): Boolean {
+            if (sentence == "each of the nine pieces must have at least one enchantment") return true
+            val (verb, pieces) = gearDetail.matchEntire(sentence)?.destructured ?: return false
+            val wear = verb == "equip" || verb == "wear"
+            return pieces.split(separator).all {
+                val id = "diamond_" + it.removePrefix("diamond ")
+                if (wear) id in armor else id == "diamond_pickaxe" || (id in recipes && id !in armor)
+            }
+        }
+
+        fun parse(message: String): SurvivalRoute? {
+            val text = message.trim().lowercase().replace(Regex("""\s+"""), " ")
+            val gear = EnchantedGearGoal.parse(text.substringBefore('.'))
+            if (gear?.standalone == true && gear.material == "diamond") {
+                val detail = text.substringAfter('.', "").trim()
+                if (detail.isEmpty() || detail.removeSuffix(".").split(". ").all(::clarifiesSet)) return SurvivalRoute(SET, 1)
+            }
+            if (!text.startsWith("obtain ") && !text.startsWith("get ")) return null
+            val goal = GoalManager.parseTarget(text) as? GoalTarget.InventoryItem ?: return null
+            val name = goal.itemId.removePrefix("minecraft:")
+            if (name in materials && goal.count in 1..64 ||
+                (name in tools || name in recipes || name == "furnace") && goal.count == 1)
+                return SurvivalRoute(name, goal.count)
+            return null
+        }
+    }
+
+    val fullSet get() = target == SET
+
+    data class State(
+        val inventory: Map<String, Int>, val y: Int, val log: String? = null,
+        val worn: Set<String> = emptySet(), val enchanted: Set<String> = emptySet(),
+        val tableNearby: Boolean = false, val level: Int = 0
+    ) {
+        fun count(id: String) = inventory[id] ?: 0
+        fun has(id: String) = count(id) > 0
+    }
+
+    private var previous: Call? = null
+    private var previousState: State? = null
+
+    fun next(state: State): RoutineStep {
+        val prior = previous
+        val before = previousState
+        if (prior != null && before != null && !advanced(prior, before, state))
+            return RoutineStep.Blocked("No verified progress from ${prior.name} ${prior.args}. Check the route and inventory.")
+        val step = choose(state)
+        previous = step as? Call
+        previousState = state
+        return step
+    }
+
+    private fun advanced(call: Call, before: State, now: State): Boolean {
+        val item = call.args["item"] as? String
+        return when (call.name) {
+            "goToYLevel" -> kotlin.math.abs(now.y - (call.args.getValue("y") as Int)) <= 1
+            "mine" -> {
+                val drop = call.args.getValue("block") as String
+                val id = when (drop) {
+                    "stone" -> "cobblestone"
+                    "iron_ore,deepslate_iron_ore" -> "raw_iron"
+                    "deepslate_diamond_ore" -> "diamond"
+                    else -> drop
+                }
+                now.count(id) > before.count(id)
+            }
+            "equip" -> item in now.worn
+            "enchant" -> item in now.enchanted
+            else -> item != null && now.count(item) > before.count(item)
+        }
+    }
+
+    private fun choose(s: State): RoutineStep {
+        fun obtain(id: String, count: Int = 1) = Call("obtain", mapOf("item" to id, "count" to count))
+        fun mine(block: String, n: Int) = Call("mine", mapOf("block" to block, "count" to n))
+        fun depth(y: Int) = Call("goToYLevel", mapOf("y" to y))
+        if (s.count(target) >= quantity) return RoutineStep.Done("Verified $quantity $target in inventory.")
+        val stone = s.has("stone_pickaxe") || s.has("iron_pickaxe") || s.has("diamond_pickaxe") || s.has("netherite_pickaxe")
+        val iron = s.has("iron_pickaxe") || s.has("diamond_pickaxe") || s.has("netherite_pickaxe")
+        val bootstrap = !stone && !s.has("wooden_pickaxe")
+        fun bootstrapTool(): Call {
+            if (s.log != null && s.inventory.keys.none { it.endsWith("_log") || it.endsWith("_planks") }) return mine(s.log, 6)
+            return obtain("wooden_pickaxe")
+        }
+        if (target == "wooden_pickaxe") return bootstrapTool()
+        if (target == "furnace") return obtain(target)
+        val missing = recipes.keys.filterNot(s::has)
+        val piece = if (target == SET) missing.firstOrNull() else target
+        val pickNeeded = target == "diamond_pickaxe" || (target == SET && !s.has("diamond_pickaxe"))
+        val needDiamonds = when {
+            pickNeeded -> 3
+            target == "diamond" -> quantity
+            piece in recipes -> recipes.getValue(requireNotNull(piece))
+            else -> 0
+        }
+        if (needDiamonds > 0 && s.count("diamond") >= needDiamonds)
+            return obtain(if (pickNeeded) "diamond_pickaxe" else requireNotNull(piece))
+
+        val needsIron = target in setOf("iron_pickaxe", "iron_ingot", "raw_iron") || needDiamonds > 0 && !iron
+        val ingots = if (target == "iron_ingot") quantity else 3
+        val rawNeeded = (if (target == "raw_iron") quantity else ingots - s.count("iron_ingot")) - s.count("raw_iron")
+        if (needsIron && rawNeeded <= 0)
+            return if (target == "iron_ingot") obtain(target, minOf(quantity, s.count("iron_ingot") + 32))
+                else obtain("iron_pickaxe")
+        if (target == "stone_pickaxe" || target == "cobblestone" || needsIron && !stone) {
+            val n = if (target == "cobblestone") quantity else 11
+            if (s.count("cobblestone") >= 3 && target != "cobblestone") return obtain("stone_pickaxe")
+            if (bootstrap) return bootstrapTool()
+            return mine("stone", n - s.count("cobblestone"))
+        }
+        if (needsIron) {
+            if (s.y !in 4..28) return depth(16)
+            return mine("iron_ore,deepslate_iron_ore", minOf(8, rawNeeded))
+        }
+        if (needDiamonds > 0) {
+            // Let the miner follow nearby veins from deep caves instead of forcing a second descent.
+            if (s.y > -40) return depth(-58)
+            // Short batches let the miner stop at a small vein and reassess from there.
+            return mine("deepslate_diamond_ore", minOf(3, needDiamonds - s.count("diamond")))
+        }
+        for (id in armor.keys) if (id !in s.worn) return Call("equip", mapOf("item" to id))
+        val next = (recipes.keys + "diamond_pickaxe").firstOrNull { it !in s.enchanted }
+            ?: return RoutineStep.Done("Verified enchanted diamond armor and tools.")
+        if ((s.tableNearby || s.has("enchanting_table")) && s.has("lapis_lazuli") && s.level > 0)
+            return Call("enchant", mapOf("item" to next))
+        return RoutineStep.Blocked("Diamond equipment assembled. Need a nearby enchanting table, lapis and XP for $next.")
+    }
+}

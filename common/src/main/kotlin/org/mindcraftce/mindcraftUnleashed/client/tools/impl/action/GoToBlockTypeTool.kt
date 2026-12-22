@@ -1,5 +1,6 @@
 package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
+import org.mindcraftce.mindcraftUnleashed.client.world.invalidBlock
 import org.mindcraftce.mindcraftUnleashed.core.tools.intArg
 import org.mindcraftce.mindcraftUnleashed.core.tools.stringArg
 import net.minecraft.resources.Identifier
@@ -29,6 +30,7 @@ object GoToBlockTypeTool : TypedTool {
 
     override suspend fun perform(agent: Agent, args: Map<String, Any?>): ToolResult {
         val blockType = args.stringArg("blockType") ?: return ToolResult.failed("No block type provided", ToolCodes.BAD_ARGS)
+        invalidBlock(blockType)?.let { return ToolResult.failed(it, ToolCodes.BAD_ARGS) }
         val player = agent.client.player ?: return ToolResult.failed("Not connected", ToolCodes.NOT_CONNECTED)
         val maxTravel = agent.navigation.maxTravelBlocks.takeIf { it > 0 } ?: Int.MAX_VALUE
         val radius = (args.intArg("radius") ?: DEFAULT_RADIUS).coerceIn(1, maxTravel)

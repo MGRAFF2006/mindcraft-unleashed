@@ -9,6 +9,11 @@ object InventorySnapshot {
         player.inventory.nonEmptyStacks().groupingBy { it.value.itemId }.fold(0) { sum, (_, stack) -> sum + stack.count }
 
     // counts by item path for FuelPolicy
+    internal fun furnaceInventory(player: LocalPlayer): Map<String, Int> =
+        FuelPolicy.available(player.inventory.nonEmptyStacks().map { (index, stack) ->
+            Triple(index, stack.itemId, stack.count)
+        })
+
     fun takeByPath(player: LocalPlayer): Map<String, Int> =
         take(player).entries.groupingBy { it.key.path }.fold(0) { sum, e -> sum + e.value }
 

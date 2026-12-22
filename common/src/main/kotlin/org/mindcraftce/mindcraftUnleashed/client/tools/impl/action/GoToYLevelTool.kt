@@ -44,6 +44,7 @@ object GoToYLevelTool : TypedTool {
             )
         }
 
+        if (y < startY - ARRIVAL_SLACK) MiningRequirements.preparePickaxe(agent)
         val nav = agent.navigation.goToYLevelOutcome(y)
         val finalPos = (agent.client.player ?: player).blockPosition()
         if (nav.result == PathResult.CANCELLED && nav.cause?.kind == StopKind.HAZARD) {

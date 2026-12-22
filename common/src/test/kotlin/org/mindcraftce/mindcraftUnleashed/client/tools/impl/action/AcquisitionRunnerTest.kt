@@ -1,0 +1,101 @@
+package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
+
+import kotlinx.coroutines.runBlocking
+import net.minecraft.resources.Identifier
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionRegistry
+import org.mindcraftce.mindcraftUnleashed.client.skills.CraftPlanner
+import org.mindcraftce.mindcraftUnleashed.client.skills.RecipeResolver
+
+class AcquisitionRunnerTest {
+    private val iron = Identifier.parse("iron_ingot")
+    private val diamond = Identifier.parse("diamond")
+    private val stick = Identifier.parse("stick")
+    private val log = Identifier.parse("oak_log")
+    private val planks = Identifier.parse("oak_planks")
+    private val ironPick = Identifier.parse("iron_pickaxe")
+    private val diamondPick = Identifier.parse("diamond_pickaxe")
+
+    private fun ingredient(item: Identifier, n: Int) = CraftPlanner.Ingredient(setOf(item), n)
+    private fun pick(material: Identifier) = CraftPlanner.Recipe(1, listOf(ingredient(material, 3), ingredient(stick, 2)))
+
+    private val recipes = mapOf(
+        ironPick to pick(iron),
+        diamondPick to pick(diamond),
+        planks to CraftPlanner.Recipe(4, listOf(ingredient(log, 1))),
+        stick to CraftPlanner.Recipe(4, listOf(ingredient(planks, 2)))
+    )
+    private val inventory = mutableMapOf<Identifier, Int>()
+    private fun held(item: Identifier) = inventory[item] ?: 0
+    private fun plan(target: Identifier, count: Int) =
+        RecipeResolver.plan(recipes, inventory, AcquisitionRegistry::isPlannerLeaf, target, count)
+
+    @Test
+    fun keepsHandlesOutOfTheFurnaceAndOnlyRequestsMissingIron() = runBlocking {
+        inventory[stick] = 2
+        inventory[iron] = 1
+        val blocker = runAcquisition(ironPick, 1, ::held, { plan(ironPick, it) }, { item, n, pending ->
+            assertEquals(iron, item)
+            assertEquals(2, n)
+            assertEquals(2, CraftPlanner.ingredientReservations(pending, recipes::get)["stick"])
+            inventory[iron] = held(iron) + n
+            null
+        }, {
+            inventory[ironPick] = 1
+            null
+        })
+        assertNull(blocker)
+        assertEquals(1, held(ironPick))
+    }
+
+    @Test
+    fun bringsWoodBeforeDescendingAndReplansWhenTheIronPickUsesIt() = runBlocking {
+        val actions = mutableListOf<Identifier>()
+        val blocker = runAcquisition(diamondPick, 1, ::held, { plan(diamondPick, it) }, { item, n, _ ->
+            actions += item
+            if (item == diamond) {
+                inventory.remove(log)
+                inventory[stick] = 2 // four sticks crafted, two consumed by the earlier pick
+                inventory[ironPick] = 1
+            }
+            inventory[item] = held(item) + n
+            null
+        }, {
+            actions += diamondPick
+            inventory[diamondPick] = 1
+            null
+        })
+        assertNull(blocker)
+        assertEquals(listOf(log, diamond, diamondPick), actions)
+    }
+
+    @Test
+    fun keepsTheRouteBlockerEvenWhenMiningMadePartialProgress() = runBlocking {
+        val reason = "Mining blocked by lava, approach from the other side"
+        inventory[stick] = 2
+        val blocker = runAcquisition(diamondPick, 1, ::held, { plan(diamondPick, it) }, { item, _, _ ->
+            inventory[item] = held(item) + 1
+            reason
+        }, { error("must stop before crafting") })
+        assertEquals(reason, blocker)
+        assertEquals(1, held(diamond))
+    }
+
+    @Test
+    fun apparentCraftSuccessWithoutInventoryGainStopsImmediately() = runBlocking {
+        inventory[stick] = 2
+        inventory[iron] = 3
+        var calls = 0
+        val blocker = runAcquisition(ironPick, 1, ::held, { plan(ironPick, it) }, { _, _, _ ->
+            error("already have the ingredients")
+        }, {
+            calls++
+            null
+        })
+        assertTrue(blocker.orEmpty().contains("inventory space"))
+        assertEquals(1, calls)
+    }
+}

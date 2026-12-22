@@ -26,7 +26,7 @@ class Prompter(private val agent: Agent) {
                         taskRules = agent.promptFiles.load("task-rules"),
                         toolDocs = toolDocs(coreTools, llmConfig, directiveMode = true),
                         scriptAvailable = agent.scriptEngine.available,
-                        reasoningInstruction = reasoningInstruction(llmConfig)
+                        llmConfig = llmConfig
                     )
                 )
             )
@@ -40,14 +40,6 @@ class Prompter(private val agent: Agent) {
             .mapNotNull { ToolRegistry.get(it) }
             .sortedBy { it.name }
         return formatDirectiveMessage(d, extraTools)
-    }
-
-    // reasoning models have their own thinking channel, only ask others for <think> tags
-    private fun reasoningInstruction(llmConfig: LlmConfig): String? {
-        val effort = llmConfig.reasoningEffort?.lowercase()
-        val emitsReasoning = effort != null && effort !in setOf("none", "minimal")
-        return if (emitsReasoning) null
-        else "Think step by step in <think>...</think> tags before acting."
     }
 
     private fun buildLegacyPrompt(llmConfig: LlmConfig): String {
@@ -136,6 +128,14 @@ class Prompter(private val agent: Agent) {
             |- Need exact API signatures or examples? Call scriptApi(topic="bot|tools|world|menu|mods|examples|all").
         """.trimMargin()
 
+        // reasoning models have their own thinking channel, only ask others for <think> tags
+        private fun reasoningInstruction(llmConfig: LlmConfig, compact: Boolean = false): String? {
+            val effort = llmConfig.reasoningEffort?.lowercase()
+            if (compact && effort == "none") return null
+            if (effort != null && effort !in setOf("none", "minimal")) return null
+            return "Think step by step in <think>...</think> tags before acting."
+        }
+
         internal fun formatDirectiveSystemPrompt(
             botName: String,
             navigationTips: String,
@@ -143,8 +143,44 @@ class Prompter(private val agent: Agent) {
             taskRules: String,
             toolDocs: String,
             scriptAvailable: Boolean,
-            reasoningInstruction: String?
+            llmConfig: LlmConfig
         ): String = buildString {
+            val compact = CoreTools.useCompactSchema(llmConfig)
+            if (compact) {
+                appendLine("You are $botName's silent Minecraft executor. Carry out the Brain's first user message.")
+                appendLine("Trust the latest CURRENT STATE over history. Use native tool calls only. Never chat or manage goals.")
+                appendLine("Call taskDone(summary=...) when complete or taskBlocked(reason=...) when genuinely stuck.")
+                appendLine("Use exact names and arguments, snake_case vanilla ids without minecraft: and mod:id for mods.")
+                appendLine("For ${CoreTools.ON_DEMAND_TOOLS.joinToString()} and other missing tools,")
+                appendLine("call findTools(query=...) then useTool(name=..., args='{\"param\": value}').")
+            } else {
+                appendDirectiveIntro(botName)
+            }
+            val brainOnlyList = ToolGrants.BRAIN_ONLY.joinToString(" and ")
+            val verb = if (ToolGrants.BRAIN_ONLY.size == 1) "requires" else "require"
+            appendLine("$brainOnlyList $verb Brain authorization; if needed and not")
+            appendLine("pre-authorized in your current task, call taskBlocked(reason=\"need <tool>: ...\").")
+            appendLine()
+            appendLine(navigationTips)
+            appendLine()
+            appendLine(safety)
+            appendLine()
+            appendLine(taskRules)
+            reasoningInstruction(llmConfig, compact)?.let {
+                appendLine()
+                appendLine(it)
+            }
+            if (!compact) {
+                appendLine()
+                appendLine(toolDocs)
+            }
+            if (scriptAvailable) {
+                appendLine()
+                appendLine(DIRECTIVE_SCRIPTING_CONTRACT)
+            }
+        }.trim()
+
+        private fun StringBuilder.appendDirectiveIntro(botName: String) {
             appendLine("You are $botName's Task executor: a silent, precise Minecraft hands agent.")
             appendLine("A Brain decides plans and speaks to players; you execute your assigned task in the world through tools.")
             appendLine()
@@ -161,27 +197,7 @@ class Prompter(private val agent: Agent) {
             appendLine("Your core schema stays fixed for speed. For any specialist vanilla tool, mod-pack tool, or")
             appendLine("saved skill not in your core schema, call findTools(query=...) to discover its exact parameters")
             appendLine("and invoke it with useTool(name=..., args='{\"param\": value}').")
-            val brainOnlyList = ToolGrants.BRAIN_ONLY.joinToString(" and ")
-            val verb = if (ToolGrants.BRAIN_ONLY.size == 1) "requires" else "require"
-            appendLine("$brainOnlyList $verb Brain authorization; if needed and not")
-            appendLine("pre-authorized in your current task, call taskBlocked(reason=\"need <tool>: ...\").")
-            appendLine()
-            appendLine(navigationTips)
-            appendLine()
-            appendLine(safety)
-            appendLine()
-            appendLine(taskRules)
-            reasoningInstruction?.let {
-                appendLine()
-                appendLine(it)
-            }
-            appendLine()
-            appendLine(toolDocs)
-            if (scriptAvailable) {
-                appendLine()
-                appendLine(DIRECTIVE_SCRIPTING_CONTRACT)
-            }
-        }.trim()
+        }
 
         internal fun formatDirectiveMessage(d: TaskDirective, extraTools: List<Tool> = emptyList()): String = buildString {
             appendLine("=== YOUR CURRENT TASK (assigned by the Brain) ===")

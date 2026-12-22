@@ -110,6 +110,7 @@ import org.mindcraftce.mindcraftUnleashed.core.agent.SocialOutcome
 import org.mindcraftce.mindcraftUnleashed.core.agent.Spoken
 import org.mindcraftce.mindcraftUnleashed.core.agent.TaskDirective
 import org.mindcraftce.mindcraftUnleashed.core.agent.TaskHost
+import org.mindcraftce.mindcraftUnleashed.core.agent.TaskRoutine
 import org.mindcraftce.mindcraftUnleashed.core.agent.TaskLoop
 import org.mindcraftce.mindcraftUnleashed.core.agent.ToolGrants
 import org.mindcraftce.mindcraftUnleashed.core.agent.BudgetDayFile
@@ -1075,7 +1076,9 @@ class Agent(
 
     fun injectTaskNote(sender: String, content: String) = taskLoop.enqueueNote(sender, content)
 
-    fun submitDirective(directive: TaskDirective): String? {
+    fun submitDirective(directive: TaskDirective): String? = submitRoutine(directive, null)
+
+    internal fun submitRoutine(directive: TaskDirective, bind: ((TaskDirective) -> TaskRoutine)?): String? {
         noteReflectionActivity()
         val (prevActive, prevEnded) = synchronized(directiveLock) { currentDirective to lastDirective }
         val (escalated, autoEscNote) = TaskEscalation.resolveAutoEscalation(
@@ -1094,6 +1097,7 @@ class Agent(
         synchronized(directiveLock) {
             hadActiveDirective = currentDirective != null
             previous = currentDirective ?: lastDirective?.directive
+            taskLoop.setRoutine(bind?.invoke(next))
             currentDirective = next
             lastDirective = null
             lastDirectiveAt = System.currentTimeMillis()
@@ -1114,7 +1118,7 @@ class Agent(
         }
         taskLoop.stopRequested = false
         selfPrompter.resetBackoff()
-        injectTaskNote("BRAIN", "Begin the assigned task.")
+        taskLoop.continueDirective("Begin the assigned task.")
         return warning
     }
 
@@ -1275,7 +1279,7 @@ class Agent(
         return status?.takeIf { decisions.isConfident(it) }?.choice
     }
 
-    override fun continueTask(note: String) = injectTaskNote("BRAIN", note)
+    override fun continueTask(note: String) = taskLoop.continueDirective(note)
 
     fun stashVisionFrame(image: ImageAttachment) = pendingVisionFrameRef.set(image)
 
@@ -1355,7 +1359,11 @@ class Agent(
     fun taskCanCaptureView(directive: TaskDirective?): Boolean =
         config.vision.enabled && config.vision.llmAttach != "off" && taskLlmConfigFor(directive).supportsVision
     fun coreSchemaTools(directive: TaskDirective?): Set<String> =
-        CoreTools.frozenCoreTools(scriptAvailable = scriptEngine.available, includeCaptureView = taskCanCaptureView(directive))
+        CoreTools.workerTools(
+            config = directive?.let(::taskLlmConfigFor),
+            scriptAvailable = scriptEngine.available,
+            includeCaptureView = taskCanCaptureView(directive)
+        )
     override fun toolSchemas(directive: TaskDirective?) =
         if (directive == null) ToolRegistry.toSchemas(null) else ToolRegistry.toSchemas(coreSchemaTools(directive))
     override fun availableTools(directive: TaskDirective?): Set<String>? = null

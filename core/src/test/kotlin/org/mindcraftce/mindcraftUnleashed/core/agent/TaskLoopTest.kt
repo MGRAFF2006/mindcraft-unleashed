@@ -15,6 +15,8 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mindcraftce.mindcraftUnleashed.core.api.BrainEvent
 import org.mindcraftce.mindcraftUnleashed.core.api.AgentEvents
+import org.mindcraftce.mindcraftUnleashed.core.api.InterventionAction
+import org.mindcraftce.mindcraftUnleashed.core.api.InterventionResult
 import org.mindcraftce.mindcraftUnleashed.core.config.BehaviorConfig
 import org.mindcraftce.mindcraftUnleashed.core.config.DecisionConfig
 import org.mindcraftce.mindcraftUnleashed.core.config.LlmConfig
@@ -193,6 +195,128 @@ class TaskLoopTest {
     fun unsubscribe() {
         events.unsubscribe(subscriber)
         hosts.forEach { it.scope.cancel() }
+    }
+
+    private fun FakeHost.startRoutine(close: () -> Unit = {}, next: suspend () -> RoutineStep) {
+        val goal = goalManager.addGoal("Get iron_pickaxe")
+        loop.setRoutine(TaskRoutine(directive!!, goal.id, close, advice = { "Check the furnace." }, next = next))
+        runBlocking { loop.run(null, "Begin the assigned task.") }
+    }
+
+    @Test fun routineUsesTheWorkerPipelineWithoutWaitingForTheModel() {
+        val h = host()
+        var closed = false
+        h.startRoutine(close = { closed = true }) {
+            when (h.ran.size) {
+                0 -> RoutineStep.Call("mine", mapOf("block" to "stone"))
+                1 -> RoutineStep.Call("craft", mapOf("item" to "stone_pickaxe"))
+                else -> RoutineStep.Done("Stone pickaxe verified")
+            }
+        }
+        assertEquals(listOf("mine", "craft"), h.ran.map { it.first })
+        assertEquals(2, toolResults.size)
+        assertTrue(h.requests.isEmpty())
+        assertTrue(h.completed!!.contains("Check the furnace."))
+        assertTrue(closed)
+        assertEquals("done", endReason)
+    }
+
+    @Test fun inventoryCheckDuringPickupKeepsTheLastAction() {
+        val h = host()
+        h.onTool = { _, _ ->
+            h.goalManager.completeCurrentGoal()
+            "Mined one stone"
+        }
+        h.startRoutine { RoutineStep.Call("mine", mapOf("block" to "stone")) }
+        assertEquals("mine", h.history.recentOutcomes(1).single().name)
+        assertEquals("1", turnEnds.single().data["commands_run"])
+        assertEquals("done", endReason)
+    }
+
+    @Test fun firstBlockerEndsRoutineAndPreservesTheReason() {
+        val h = host()
+        h.onTypedTool = { _, _ -> ToolResult.blocked("No path", "Lava in route", ToolCodes.BLOCKED) }
+        h.startRoutine { RoutineStep.Call("mine", mapOf("block" to "iron_ore")) }
+        assertEquals(1, h.ran.size)
+        assertTrue(h.blocker!!.contains("Lava in route"))
+        assertEquals("blocked", endReason)
+    }
+
+    @Test fun routineRespectsGrants() {
+        val h = host()
+        h.startRoutine { RoutineStep.Call("trade", emptyMap()) }
+        assertTrue(h.ran.isEmpty())
+        assertEquals("blocked", endReason)
+    }
+
+    @Test fun routineCannotRunAfterAStopOrGoalChange() {
+        val stopped = host()
+        stopped.startRoutine {
+            stopped.loop.stop()
+            RoutineStep.Call("mine", emptyMap())
+        }
+        assertTrue(stopped.ran.isEmpty())
+        val changed = host()
+        changed.startRoutine {
+            changed.goalManager.addGoal("Return home", priority = 10)
+            RoutineStep.Call("mine", emptyMap())
+        }
+        assertTrue(changed.ran.isEmpty())
+        assertNull(changed.completed)
+    }
+
+    @Test fun brainCorrectionInterruptsAutomaticExecution() {
+        val h = host()
+        h.onTool = { name, _ ->
+            if (name == "mine") h.loop.enqueueNote("BRAIN", "Stop mining this vein")
+            "Mined one stone"
+        }
+        h.script = { calls(done) }
+        h.startRoutine { RoutineStep.Call("mine", mapOf("block" to "stone")) }
+        assertEquals(listOf("mine", "taskDone"), h.ran.map { it.first })
+        assertTrue(h.requests.single().any { it.content?.contains("Stop mining this vein") == true })
+    }
+
+    @Test fun correctionWhilePausedPreventsThePendingMine() {
+        val h = host()
+        val finished = CountDownLatch(1)
+        events.isPaused.set(true)
+        events.subscribe {
+            if (it.type == "paused") {
+                h.loop.enqueueNote("BRAIN", "Do not mine")
+                events.isPaused.set(false)
+                events.resolveIntervention(InterventionResult(InterventionAction.RESUME))
+            }
+            if (it.type == "turn_end" && it.data["end_reason"] == "done") finished.countDown()
+        }
+        h.script = { calls(done) }
+        h.startRoutine { RoutineStep.Call("mine", emptyMap()) }
+        assertTrue(finished.await(5, TimeUnit.SECONDS))
+        assertEquals(listOf("taskDone"), h.ran.map { it.first })
+    }
+
+    @Test fun routineRechecksSafetyAfterApproval() {
+        val h = host()
+        val goal = h.goalManager.addGoal("Get iron_pickaxe")
+        events.isPaused.set(true)
+        events.subscribe {
+            if (it.type == "paused") events.resolveIntervention(InterventionResult(InterventionAction.RESUME))
+        }
+        h.loop.setRoutine(TaskRoutine(h.directive!!, goal.id, recheck = { "Player left survival" }) {
+            RoutineStep.Call("mine", emptyMap())
+        })
+        runBlocking { h.loop.run(null, "start") }
+        assertTrue(h.ran.isEmpty())
+        assertTrue(h.blocker!!.contains("Player left survival"))
+    }
+
+    @Test fun routineHonorsDashboardIntervention() {
+        val h = host()
+        events.isPaused.set(true)
+        events.subscribe { if (it.type == "paused") h.loop.stop() }
+        h.startRoutine { RoutineStep.Call("mine", emptyMap()) }
+        assertTrue(h.ran.isEmpty())
+        assertEquals("stopped", endReason)
     }
 
     @Test

@@ -12,6 +12,12 @@ For discussion, open the configured dashboard URL in a modern browser. All dashb
 2. **Review goal** opens an editable draft from your input or a reply. Include any constraints that matter. **Run goal** sends just that reviewed text to the coordinator. It pauses other active goals. Running the same goal again resumes its saved progress. The player's own speech follows its configuration.
 3. Watch the current milestone above the conversation. In helper mode a complex milestone can get a fresh advisory plan before the worker starts. The coordinator can also ask about a blocker with `planStep` or look up recipe chains with `planObtain`. Advice cannot call tools or change the assignment. The worker chooses its actions and checks results.
 
+### Faster survival tasks
+
+With `behavior.fastMacros` enabled, **Run goal** in singleplayer survival can start an inventory-driven routine in helper mode in the Overworld. Try `Obtain an iron_pickaxe`, `Get 3 diamonds` or `Obtain full enchanted diamond equipment in survival`. These routines use the same tools and dashboard controls as the worker. They check the result after every action. Additional constraints, unfamiliar goals and multiplayer go through the coordinator.
+
+For the full set, the routine works through pickaxe upgrades, diamond mining and crafting. While mining diamonds it can request one optional suggestion for the next milestone. It equips armor and can enchant when a table, lapis and levels are available. Missing prerequisites, danger or a failed action can return control to the coordinator. Only verified enchanted equipment counts toward the goal. **Stop** interrupts the current action and cancels pending advice.
+
 ![Reviewing a proposed goal with sample data](handoff.png)
 
 Each browser origin and profile keeps one local conversation per save or server. Anyone with access to that browser profile can read it. Clearing site data removes it. Older plans remain available as archives and stay out of new discussion context. The game stores goals and memory separately in `mindcraft/worlds/<world>/bot-state.json`. Back up this directory before changing versions. An older shared `mindcraft/bot-state.json` has no world identity and is left untouched. A server address identifies a single world for this purpose, including servers that route players between multiple maps.

@@ -43,7 +43,7 @@ internal class OperatorSession(private val agent: Agent) {
         agent.selfPrompter.resetBackoff()
         agent.maybeInferPlaystyle(message)
         BrainEventBus.emit("operator_goal", mapOf("goal" to message))
-        agent.brain.onGoalRequest(message)
+        if (!SurvivalRoutine.start(agent, message)) agent.brain.onGoalRequest(message)
     }
 
     fun stop() {

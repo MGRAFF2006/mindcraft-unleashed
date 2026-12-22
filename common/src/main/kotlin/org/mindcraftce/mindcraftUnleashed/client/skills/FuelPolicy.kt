@@ -1,15 +1,30 @@
 package org.mindcraftce.mindcraftUnleashed.client.skills
 
+import net.minecraft.resources.Identifier
 import kotlin.math.ceil
 
 // picks furnace fuel, converting logs to planks (6 smelts vs 1.5 raw)
 // skips lava buckets so fluid/obsidian chains keep them
 object FuelPolicy {
 
+    // A furnace can access the hotbar and backpack only. Vanilla fuel rules are keyed by path.
+    internal fun available(stacks: List<Triple<Int, Identifier, Int>>): Map<String, Int> {
+        val totals = mutableMapOf<String, Int>()
+        for ((slot, id, count) in stacks) {
+            if (slot in 0 until 36 && id.namespace == "minecraft") totals.merge(id.path, count, Int::plus)
+        }
+        return totals
+    }
+
     data class Choice(
         val item: String,
         val count: Int,
         val craftPlanksFromLogs: Int = 0
+    )
+
+    internal val burnableLogs = listOf(
+        "oak_log", "spruce_log", "birch_log", "jungle_log", "acacia_log",
+        "dark_oak_log", "mangrove_log", "cherry_log", "pale_oak_log"
     )
 
     private val NON_FUEL_WOOD = setOf("crimson_planks", "warped_planks")
@@ -45,32 +60,31 @@ object FuelPolicy {
     fun choose(
         inventory: Map<String, Int>,
         smeltsNeeded: Int,
-        reserved: Map<String, Int> = emptyMap()
+        reserved: Map<String, Int> = emptyMap(),
+        convertLogs: Boolean = true
     ): Choice? {
         fun avail(p: String) = (inventory[p] ?: 0) - (reserved[p] ?: 0)
         val order = preferenceOrder(inventory, reserved)
 
         for (p in order) {
-            if (isLog(p)) continue // logs get turned into planks below, not burned raw
+            if (convertLogs && isLog(p)) continue
             val value = burnValue(p)
             if (avail(p) * value >= smeltsNeeded) {
                 return Choice(p, ceil(smeltsNeeded / value).toInt())
             }
         }
 
-        order.firstOrNull { isLog(it) }?.let { log ->
-            if (avail(log) * 6.0 >= smeltsNeeded) {
-                val logs = ceil(smeltsNeeded / 6.0).toInt()
-                val planksToBurn = ceil(smeltsNeeded / 1.5).toInt().coerceAtMost(logs * 4)
-                return Choice(plankFor(log), planksToBurn, craftPlanksFromLogs = logs)
-            }
+        order.firstOrNull { convertLogs && isLog(it) && avail(it) * 6.0 >= smeltsNeeded }?.let { log ->
+            val logs = ceil(smeltsNeeded / 6.0).toInt()
+            val planksToBurn = ceil(smeltsNeeded / 1.5).toInt().coerceAtMost(logs * 4)
+            return Choice(plankFor(log), planksToBurn, craftPlanksFromLogs = logs)
         }
 
         var best: Choice? = null
         var bestTotal = 0.0
         for (p in order) {
             val a = avail(p)
-            val (choice, total) = if (isLog(p)) {
+            val (choice, total) = if (convertLogs && isLog(p)) {
                 Choice(plankFor(p), a * 4, craftPlanksFromLogs = a) to a * 6.0
             } else {
                 Choice(p, a) to a * burnValue(p)
@@ -80,7 +94,7 @@ object FuelPolicy {
                 best = choice
             }
         }
-        return best
+        return best.takeIf { bestTotal >= 1.0 }
     }
 
     private fun isLog(path: String) = path.endsWith("_log") || path.endsWith("_wood")

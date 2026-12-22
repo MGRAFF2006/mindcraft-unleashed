@@ -24,6 +24,7 @@ import org.mindcraftce.mindcraftUnleashed.client.world.EntityInfo
 import org.mindcraftce.mindcraftUnleashed.core.agent.PromptFiles
 import org.mindcraftce.mindcraftUnleashed.core.agent.TaskDirective
 import org.mindcraftce.mindcraftUnleashed.core.agent.ToolGrants
+import org.mindcraftce.mindcraftUnleashed.core.config.LlmConfig
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolParameter
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
@@ -47,7 +48,7 @@ class PromptAndToolSearchTest {
             taskRules = prompts.load("task-rules"),
             toolDocs = ToolRegistry.nativeDocString(directiveMode = true),
             scriptAvailable = true,
-            reasoningInstruction = null
+            llmConfig = LlmConfig(reasoningEffort = "high")
         )
         val withoutScripts = Prompter.formatDirectiveSystemPrompt(
             botName = "Andy",
@@ -56,7 +57,7 @@ class PromptAndToolSearchTest {
             taskRules = prompts.load("task-rules"),
             toolDocs = ToolRegistry.nativeDocString(directiveMode = true),
             scriptAvailable = false,
-            reasoningInstruction = null
+            llmConfig = LlmConfig(reasoningEffort = "high")
         )
 
         val dynamicSkill = SavedActionTool(SavedActionData("customSmelt", "Smelt fast", emptyList(), "\"ok\""))
@@ -69,7 +70,7 @@ class PromptAndToolSearchTest {
                 taskRules = prompts.load("task-rules"),
                 toolDocs = ToolRegistry.nativeDocString(directiveMode = true),
                 scriptAvailable = true,
-                reasoningInstruction = null
+                llmConfig = LlmConfig(reasoningEffort = "high")
             )
             assertEquals(withScripts, afterSkill)
         } finally {
@@ -86,6 +87,61 @@ class PromptAndToolSearchTest {
         assertFalse("mods.findItems" in withoutScripts, "mods.findItems must not appear when scripting is disabled")
         assertFalse("scriptApi(" in withoutScripts)
         assertTrue(withScripts.length < prompts.load("coding").length, "system prompt should be far smaller than the coding reference")
+    }
+
+    @Test
+    fun localGemmaWorkerKeepsLiveStateAndSafetyGuidanceWithoutRequestingReasoning() {
+        val prompts = PromptFiles(tempDir.resolve("prompts"))
+        val gemma = LlmConfig(provider = "local", model = "gemma4-it:12b", reasoningEffort = "none")
+        fun prompt(config: LlmConfig) = Prompter.formatDirectiveSystemPrompt(
+            botName = "Andy",
+            navigationTips = "custom navigation",
+            safety = "custom safety",
+            taskRules = prompts.load("task-rules"),
+            toolDocs = ToolRegistry.nativeDocString(directiveMode = true),
+            scriptAvailable = false,
+            llmConfig = config
+        )
+
+        val compact = prompt(gemma)
+        val regular = prompt(gemma.copy(provider = "openrouter"))
+        assertTrue(compact.length < regular.length)
+        assertFalse("<think>" in compact)
+        assertTrue("<think>" in regular)
+        assertTrue("CURRENT STATE" in compact && "custom navigation" in compact && "custom safety" in compact)
+        assertTrue(prompts.load("task-rules") in compact)
+        assertTrue("travelToDimension requires Brain authorization" in compact)
+        assertTrue("findTools(" in compact && "useTool(" in compact && "container" in compact)
+    }
+
+    @Test
+    fun localGemmaWorkerCanDiscoverAndRunDeferredTools() = runBlocking {
+        ToolRegistry.registerDefaults()
+        val gemma = LlmConfig(provider = "local", model = "gemma4-it:12b", reasoningEffort = "none")
+        fun core(config: LlmConfig?) = CoreTools.workerTools(config, scriptAvailable = true, includeCaptureView = true)
+        val regular = CoreTools.frozenCoreTools(scriptAvailable = true, includeCaptureView = true)
+        assertEquals(regular, core(null))
+        assertEquals(regular, core(gemma.copy(provider = "openrouter")))
+        assertEquals(regular, core(gemma.copy(model = "other")))
+        assertEquals(regular, core(gemma.copy(nativeToolCalls = false)))
+
+        val compact = core(gemma)
+        val advertised = ToolRegistry.toSchemas(compact).map { it.function.name }.toSet()
+        val deferred = setOf("activateBlock", "container", "farm", "followPlayer", "huntEntity")
+        assertEquals(regular - deferred, advertised)
+        for (name in deferred) {
+            val result = FindToolsTool.search(ToolRegistry.all(), compact, ToolGrants.BRAIN_OWNED, query = name)
+            assertTrue("- $name(" in result, result)
+        }
+        val dispatched = UseToolTool.dispatch(
+            "container", """{"action":"open","x":1,"y":64,"z":2}""",
+            TaskDirective("Check my chest"), ToolRegistry::get
+        ) { tool, args ->
+            assertEquals("container", tool.name)
+            assertEquals("open", args["action"])
+            ToolResult.ok("Chest opened")
+        }
+        assertTrue(dispatched.succeeded, dispatched.text)
     }
 
     @Test
