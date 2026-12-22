@@ -11,6 +11,7 @@ import net.minecraft.world.entity.monster.Monster
 import net.minecraft.world.level.Level
 import net.minecraft.world.level.LightLayer
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
 import org.mindcraftce.mindcraftUnleashed.client.skills.nonEmptyStacks
@@ -73,15 +74,21 @@ internal object NightSchedule {
         return true
     }
 
+    private fun wellGeared(ctx: NightContext) = if (ctx.isHard) {
+        ctx.weaponScore >= 304 && ctx.armor >= 14 && ctx.hasShield && ctx.health >= 16f
+    } else {
+        ctx.weaponScore >= 304 && (ctx.armor >= 8 || ctx.hasShield) && ctx.health >= 14f
+    }
+
+    fun deferDusk(ctx: NightContext, action: String?, food: Int): Boolean =
+        (action == "mine" || action == "obtain") && !ctx.hostileNear && !ctx.isThundering &&
+            food >= 8 && wellGeared(ctx)
+
     fun canStayOut(ctx: NightContext): Boolean {
         if (ctx.safeOrHandling) return true
         if (ctx.health <= 10f) return false
         if (ctx.followingPlayer && (ctx.weaponScore >= 200 || !ctx.hostileNear)) return true
-        val wellGeared = if (ctx.isHard) {
-            ctx.weaponScore >= 304 && ctx.armor >= 14 && ctx.hasShield && ctx.health >= 16f
-        } else {
-            ctx.weaponScore >= 304 && (ctx.armor >= 8 || ctx.hasShield) && ctx.health >= 14f
-        }
+        val wellGeared = wellGeared(ctx)
         if (ctx.playerCompanionNear && (ctx.weaponScore >= 200 || wellGeared)) return true
         if (ctx.playstyle == Playstyle.AGGRESSIVE && ctx.busy && ctx.weaponScore >= 200 && ctx.health >= 14f) return true
         return wellGeared && ctx.busy
@@ -152,6 +159,9 @@ class NightSafetyMode : Mode {
         if (!NightSchedule.needsNightSafety(ctx)) return false
 
         if (NightSchedule.duskDue(ctx.timeOfDay, raisedDay, ctx.isThundering) != null) {
+            // Leave dusk unclaimed. Recheck on each mode tick if the trip ends or danger changes.
+            if (agent.activeSurvivalHelper() &&
+                NightSchedule.deferDusk(ctx, agent.actionManager.currentAction, player.foodData.foodLevel)) return false
             val now = System.currentTimeMillis()
             if (deferredSince == 0L) deferredSince = now
             return NightSchedule.raiseNow(ctx.hostileNear, now - deferredSince)

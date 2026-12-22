@@ -3,10 +3,12 @@ package org.mindcraftce.mindcraftUnleashed.client.tools.impl.brain
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
 import org.mindcraftce.mindcraftUnleashed.client.agent.MilestonePlanning
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.tools.Tool
 import org.mindcraftce.mindcraftUnleashed.client.tools.ToolRegistry
+import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.SleepTool
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.query.AddSubGoalTool
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.query.AskResearcherTool
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.query.EnvironmentTool
@@ -56,6 +58,9 @@ object QuickActionTool : Tool, ToolSpec by BrainToolContracts.QUICK_ACTION {
             rawAction = args.stringArg("action"),
             rawArgs = args.stringArg("args"),
             lookup = ToolRegistry::get,
+            sleepWouldDisruptWork = {
+                onMainThread { agent.activeSurvivalHelper() && !SleepTool.hasBed(agent) }
+            },
             preempt = {
                 agent.noteActivity()
                 if (agent.isProcessing || agent.currentDirective != null || agent.actionManager.isBusy) {
@@ -70,6 +75,7 @@ object QuickActionTool : Tool, ToolSpec by BrainToolContracts.QUICK_ACTION {
         rawArgs: String?,
         lookup: (String) -> Tool?,
         preempt: () -> Unit,
+        sleepWouldDisruptWork: suspend () -> Boolean = { false },
         runner: suspend (Tool, Map<String, Any?>) -> ToolResult
     ): String {
         val action = rawAction?.let(ToolGrants::normalizeToolName)?.takeIf { it.isNotBlank() }
@@ -102,6 +108,9 @@ object QuickActionTool : Tool, ToolSpec by BrainToolContracts.QUICK_ACTION {
                 "(expected args: {$expected})."
         }
 
+        if (action == "sleep" && sleepWouldDisruptWork()) {
+            return "Refused: no bed carried or within 32 blocks. Current task kept. Let it continue if safe."
+        }
         preempt()
         val result = runner(targetTool, parsedArgs)
         return formatResult(result)

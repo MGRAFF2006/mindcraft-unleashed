@@ -50,6 +50,19 @@ class NightScheduleTest {
     )
 
     @Test
+    fun deferOnlySafeSupplyTripsAndReevaluateWhenConditionsChange() {
+        val ctx = nightCtx(timeOfDay = 20_051, weaponScore = 305, armor = 20, busy = true)
+        assertTrue(NightSchedule.deferDusk(ctx, "obtain", 17))
+        assertTrue(NightSchedule.deferDusk(ctx, "mine", 17))
+        assertFalse(NightSchedule.deferDusk(ctx, null, 17))
+        assertFalse(NightSchedule.deferDusk(ctx, "obtain", 7))
+        for (risk in listOf(ctx.copy(hostileNear = true), ctx.copy(isThundering = true),
+            ctx.copy(health = 10f), ctx.copy(isHard = true), ctx.copy(weaponScore = 0), ctx.copy(armor = 0))) {
+            assertFalse(NightSchedule.deferDusk(risk, "obtain", 17))
+        }
+    }
+
+    @Test
     fun duskRaisedOncePerNightAndOnThunderstorm() {
         assertNull(NightSchedule.duskDue(6_000, null))
         assertEquals(0L, NightSchedule.duskDue(6_000, null, isThundering = true))
