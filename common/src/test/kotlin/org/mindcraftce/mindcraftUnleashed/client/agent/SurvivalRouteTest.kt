@@ -121,7 +121,7 @@ class SurvivalRouteTest {
         assertEquals(Call("mine", mapOf("block" to "deepslate_lapis_ore", "count" to 3)), next(2, 0))
         assertEquals(Call("mine", mapOf("block" to "deepslate_lapis_ore", "count" to 2)), next(2, 7))
         val handoff = (next(2, 12) as RoutineStep.ContinueWithWorker).briefing
-        for (detail in listOf("3 obsidian", "1 leather", "1 sugar_cane", "surface"))
+        for (detail in listOf("3 obsidian", "1 leather", "1 sugar_cane", "surface", "4 obsidian", "3 sugar_cane"))
             assertTrue(detail in handoff, handoff)
     }
 

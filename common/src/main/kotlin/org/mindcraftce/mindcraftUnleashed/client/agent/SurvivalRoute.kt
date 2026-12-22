@@ -203,8 +203,14 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
             " Reach the surface safely before searching for livestock or sugar cane." else ""
         val supplies = "Diamond gear assembled. ${remaining.size} unenchanted. Still need ${needs.joinToString(", ")}.$surface"
         if (!needTable) return RoutineStep.Blocked(supplies)
+        val targets = buildList {
+            if (s.count("obsidian") < 4) add("4 obsidian")
+            if (needCane) add("3 sugar_cane")
+            if (needLeather) add("1 leather")
+        }
+        val totals = if (targets.isEmpty()) "" else " For obtain use total inventory targets of ${targets.joinToString()}."
         return RoutineStep.ContinueWithWorker("$supplies Gather the missing supplies safely, then obtain the " +
-            "enchanting_table and enchant each remaining piece. For obtain use total targets (4 obsidian, 3 sugar_cane, 1 leather) only for missing ingredients. " +
-            "Choose the order from current conditions. Report actual blockers with taskBlocked.")
+            "enchanting_table and enchant each remaining piece.$totals" +
+            " Choose the order from current conditions. Report actual blockers with taskBlocked.")
     }
 }
