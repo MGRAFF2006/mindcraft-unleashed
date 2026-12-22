@@ -1,10 +1,11 @@
 package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
 import kotlinx.coroutines.delay
-import net.minecraft.client.player.LocalPlayer
+import kotlinx.coroutines.CancellationException
 import net.minecraft.core.BlockPos
 import net.minecraft.resources.Identifier
 import net.minecraft.world.entity.item.ItemEntity
+import org.mindcraftce.mindcraftUnleashed.client.skills.PickupRoutes
 import net.minecraft.world.phys.Vec3
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.awaitUntil
@@ -36,9 +37,6 @@ object DropPickup {
     private data class Approach(val target: BlockPos, val id: Identifier, val count: Int)
 
     internal data class Report(val result: ToolResult, val picked: Int = 0)
-
-    internal fun hasRoom(player: LocalPlayer, item: ItemEntity) =
-        player.inventory.freeSlot >= 0 || player.inventory.getSlotWithRemainingSpace(item.item) >= 0
 
     internal suspend fun sweep(
         agent: Agent, radius: Double, center: Vec3? = null,
@@ -74,7 +72,7 @@ object DropPickup {
                     val item = remaining.next()
                     if (item.isRemoved || item.position().distanceToSqr(origin) > radius * radius) continue
                     if (!agent.pickups.canApproach(item.blockPosition())) continue
-                    if (!hasRoom(player, item)) {
+                    if (!PickupRoutes.hasRoom(player, item.item)) {
                         full = true
                         continue
                     }
@@ -84,7 +82,13 @@ object DropPickup {
                 null
             } ?: break
             attempted++
-            val nav = agent.navigation.goToOutcome(target, IDLE_MS)
+            val nav = try {
+                agent.navigation.goToOutcome(target, IDLE_MS)
+            } catch (cancelled: CancellationException) {
+                // A higher-priority mode can preempt auto-collection before navigation reports the stop.
+                if (automatic) agent.client.execute { if (connected()) agent.pickups.missed(target) }
+                throw cancelled
+            }
             if (!connected()) return disconnected
             if (nav.result == PathResult.CANCELLED) {
                 val cause = nav.cause

@@ -1,8 +1,10 @@
 package org.mindcraftce.mindcraftUnleashed.client.skills
 
 import net.minecraft.client.Minecraft
+import net.minecraft.client.player.LocalPlayer
 import net.minecraft.core.BlockPos
 import net.minecraft.core.Direction
+import net.minecraft.world.item.ItemStack
 import net.minecraft.world.level.Level
 import java.lang.ref.WeakReference
 
@@ -53,6 +55,10 @@ internal class PickupRoutes(private val client: Minecraft, private val navigatio
     }
 
     companion object {
+        fun hasRoom(player: LocalPlayer, stack: ItemStack) =
+            player.inventory.freeSlot >= 0 || player.inventory.getSlotWithRemainingSpace(stack) >= 0
+
+
         // Baritone can dig out a goal block. Never send it into solid blocks just to pick up a drop.
         fun hasStandingRoom(level: Level, pos: BlockPos): Boolean {
             if (Hazards.isBurnHazard(level, pos) || Hazards.isBurnHazard(level, pos.below())) return false

@@ -197,10 +197,12 @@ class BotState(private val client: Minecraft, private val worldReader: WorldRead
             val drops = entities.filter { it.drop != null }
             if (drops.isNotEmpty()) {
                 val candidates = drops.sortedBy { it.distance }.asSequence()
-                    .filter { canApproach(BlockPos.containing(it.pos)) }
+                    .filter { it.drop?.hasRoom == true && canApproach(BlockPos.containing(it.pos)) }
                     .distinctBy { it.drop?.itemId }
                     .take(4).toList()
-                if (candidates.isEmpty()) {
+                if (drops.none { it.drop?.hasRoom == true }) {
+                    lines += "Drops: no inventory space for nearby items. Free space before collecting."
+                } else if (candidates.isEmpty()) {
                     lines += "Drops: all ${drops.size} stacks blocked or recently missed. Skip collect."
                 } else {
                     lines += "Pickup candidates (path unverified): " + candidates.joinToString(", ") { e ->

@@ -97,6 +97,8 @@ class BrainSightAndStorageTest {
         val blocked = BotState.formatCompactNearby(drops) { false }
         assertTrue("Skip collect" in blocked, blocked)
         assertFalse("radius" in blocked, blocked)
+        val full = BotState.formatCompactNearby(listOf(drops.first().copy(drop = DroppedStack("mud", 2, hasRoom = false))))
+        assertTrue("Free space" in full && "radius" !in full, full)
     }
 
     @Test

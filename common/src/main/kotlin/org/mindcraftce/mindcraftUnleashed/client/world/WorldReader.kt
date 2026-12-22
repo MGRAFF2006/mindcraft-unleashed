@@ -9,6 +9,7 @@ import net.minecraft.resources.Identifier
 import net.minecraft.resources.ResourceKey
 import net.minecraft.world.entity.Entity
 import net.minecraft.world.entity.item.ItemEntity
+import org.mindcraftce.mindcraftUnleashed.client.skills.PickupRoutes
 import net.minecraft.world.entity.LivingEntity
 import net.minecraft.world.entity.MobCategory
 import net.minecraft.world.level.biome.Biome
@@ -24,7 +25,7 @@ fun idString(id: Identifier): String =
     if (id.namespace == Identifier.DEFAULT_NAMESPACE) id.path else id.toString()
 
 data class BlockInfo(val pos: BlockPos, val id: Identifier, val name: String)
-data class DroppedStack(val itemId: String, val count: Int)
+data class DroppedStack(val itemId: String, val count: Int, val hasRoom: Boolean = true)
 data class EntityInfo(
     val name: String,
     val type: String,
@@ -109,7 +110,7 @@ class WorldReader(private val client: Minecraft) {
                     distance = sqrt(entity.distanceToSqr(playerPos)),
                     hostile = entity.type.category == MobCategory.MONSTER,
                     drop = (entity as? ItemEntity)?.item?.let { stack ->
-                        DroppedStack(idString(BuiltInRegistries.ITEM.getKey(stack.item)), stack.count)
+                        DroppedStack(idString(BuiltInRegistries.ITEM.getKey(stack.item)), stack.count, PickupRoutes.hasRoom(player, stack))
                     }
                 )
             }
