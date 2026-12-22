@@ -6,6 +6,8 @@ import org.mindcraftce.mindcraftUnleashed.client.world.idString
 import org.mindcraftce.mindcraftUnleashed.core.tools.stringArg
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.Identifier
+import net.minecraft.world.level.GameType
+import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionRegistry
 import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionStrategy
@@ -38,7 +40,7 @@ object ObtainTool : TypedTool {
         "In creative mode it takes the item straight from the creative inventory."
     override val parameters = listOf(
         ToolParameter("item", "string", "Item to obtain, like 'iron_pickaxe', 'oak_planks'"),
-        ToolParameter("count", "integer", "How many (default 1)", required = false),
+        ToolParameter("count", "integer", "Total wanted in inventory, including items already held (default 1)", required = false),
         ToolParameter("plan", "boolean", "Describe the plan only, do nothing (default false)", required = false)
     )
     override val isAction = true
@@ -211,8 +213,23 @@ object ObtainTool : TypedTool {
         val remaining = n - withdrawFromKnownChests(agent, id, n, log)
         if (remaining <= 0) return null
 
+        // A trip to a shore or lava pool can take minutes. Verify pickup capacity first.
+        if (id.namespace == "minecraft" && id.path in setOf("sugar_cane", "obsidian", "leather")) {
+            val stop = onMainThread {
+                val inventory = agent.client.player?.inventory ?: return@onMainThread "Not connected"
+                if (agent.client.singleplayerServer?.isPublished != false ||
+                    agent.client.gameMode?.playerMode != GameType.SURVIVAL) return@onMainThread null
+                val item = BuiltInRegistries.ITEM.getValue(id).defaultInstance
+                pickupBlocker(id.path, inventory.freeSlot, inventory.getSlotWithRemainingSpace(item))
+            }
+            if (stop != null) return stop
+        }
         return runLeaf(agent, planner, id, strategy, remaining, log, depth, pendingSteps)
     }
+
+    internal fun pickupBlocker(item: String, freeSlot: Int, stackSlot: Int): String? =
+        if (freeSlot >= 0 || stackSlot >= 0) null
+        else "Inventory full. No slot for $item. Store spare blocks or use drop(junk=true) for expendable clutter, then retry."
 
     private suspend fun runLeaf(
         agent: Agent,
@@ -499,6 +516,10 @@ object ObtainTool : TypedTool {
         return r.status == ToolStatus.OK
     }
 
+    // Acquisition asks for additional blocks. Casting stops at a total inventory count.
+    internal fun obsidianTarget(held: Int, missing: Int): Int =
+        (held.toLong() + missing).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+
     private suspend fun interactLeaf(
         agent: Agent,
         id: Identifier,
@@ -509,7 +530,7 @@ object ObtainTool : TypedTool {
         "water_bucket" -> fillBucket(agent, "water", log, depth)
         "lava_bucket" -> fillBucket(agent, "lava", log, depth)
         "milk_bucket" -> milkBucket(agent, log, depth)
-        "obsidian" -> ObsidianCasting.cast(agent, n, log) { itemId, count ->
+        "obsidian" -> ObsidianCasting.cast(agent, obsidianTarget(countOf(agent, id), n), log) { itemId, count ->
             if (depth >= MAX_DEPTH) "skipped: acquisition chain too deep at ${itemId.path}"
             else obtain(agent, itemId, count, depth + 1).text
         }

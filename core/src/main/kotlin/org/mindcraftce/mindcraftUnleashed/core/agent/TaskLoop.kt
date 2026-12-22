@@ -130,6 +130,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
             var iterations = 0
             var selfContinues = 0
             var budget = commandBudget()
+            var routineBriefing: Pair<TaskDirective, String>? = null
             var pendingCapturedFrame: ImageAttachment? = null
             val tracker = TurnTracker()
             val inventoryAtStart = agent.inventoryText()
@@ -178,11 +179,17 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
                 turnDirective = directive
                 val plan = routine.get()?.takeIf { it.directive === directive }
                 if (plan != null) {
-                    when (runRoutineStep(plan, turnStopEpoch)) {
-                        RoutineOutcome.EXECUTED -> commandsRun++
-                        RoutineOutcome.FINISHED -> break
-                        RoutineOutcome.ABORTED -> return
-                        RoutineOutcome.REASSESS -> Unit
+                    when (val result = runRoutineStep(plan, turnStopEpoch)) {
+                        is RoutineOutcome.Handoff -> {
+                            // Internal transition only. Leave the last permitted iteration for the worker.
+                            iterations--
+                            routineBriefing = plan.directive to result.briefing
+                            agent.events.emit("routine_worker_handoff")
+                        }
+                        RoutineOutcome.Executed -> commandsRun++
+                        RoutineOutcome.Finished -> break
+                        RoutineOutcome.Aborted -> return
+                        RoutineOutcome.Reassess -> Unit
                     }
                     if (turnHandoff != null) break
                     continue
@@ -201,6 +208,11 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
                 val messageList = buildList {
                     systemPrompt.forEach { add(ChatMessage("system", it)) }
                     directiveMessage?.let { add(ChatMessage("user", it)) }
+                    // A retask can publish its new directive before clearing shared history.
+                    // Keep the shopping list local to this turn and its original assignment.
+                    routineBriefing?.takeIf { it.first === directive }?.let {
+                        add(ChatMessage("user", "[SYSTEM]: ${it.second}"))
+                    }
                     // strip images for text-only models and demote summary system msgs to user so there's only one system msg
                     val history = agent.history.getMessages().map { m ->
                         val noImg = if (!selectedTaskLlmConfig.supportsVision && m.images != null) m.copy(images = null) else m
@@ -475,7 +487,13 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         }
     }
 
-    private enum class RoutineOutcome { EXECUTED, FINISHED, ABORTED, REASSESS }
+    private sealed interface RoutineOutcome {
+        data object Executed : RoutineOutcome
+        data object Finished : RoutineOutcome
+        data object Aborted : RoutineOutcome
+        data object Reassess : RoutineOutcome
+        data class Handoff(val briefing: String) : RoutineOutcome
+    }
 
     private suspend fun runRoutineStep(plan: TaskRoutine, startEpoch: Int): RoutineOutcome {
         fun assigned() = !stopRequested && startEpoch == stopEpoch.get() &&
@@ -486,7 +504,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
             val verified = completed()
             retireRoutine(plan)
             if (verified) agent.signalTaskComplete("Verified goal in the live world.")
-            return RoutineOutcome.FINISHED
+            return RoutineOutcome.Finished
         }
         if (!current()) return superseded()
         val step = plan.next()
@@ -494,10 +512,16 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         if (step !is RoutineStep.Call) {
             retireRoutine(plan)
             when (step) {
+                is RoutineStep.ContinueWithWorker -> {
+                    // Same assignment, grants and budget. Re-enter the loop for pending stops or corrections.
+                    if (agent.goalManager.getActiveGoal()?.id != plan.goalId) return RoutineOutcome.Finished
+                    if (agent.currentDirective !== plan.directive) return RoutineOutcome.Finished
+                    return RoutineOutcome.Handoff(plan.withAdvice(step.briefing))
+                }
                 is RoutineStep.Done -> agent.signalTaskComplete(plan.withAdvice(step.summary))
                 is RoutineStep.Blocked -> agent.signalTaskBlocked(plan.withAdvice(step.reason))
             }
-            return RoutineOutcome.FINISHED
+            return RoutineOutcome.Finished
         }
 
         // The dashboard, grants, action manager and inventory delta checks are shared with model calls.
@@ -508,7 +532,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         if (outcome == ToolOutcome.Aborted) {
             if (completed()) return superseded()
             retireRoutine(plan)
-            return RoutineOutcome.ABORTED
+            return RoutineOutcome.Aborted
         }
         // The game tick may have already verified the pickup while this tool was finishing.
         val verified = outcome is ToolOutcome.Ran && completed()
@@ -516,7 +540,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         if (outcome is ToolOutcome.Injected) {
             retireRoutine(plan)
             recordDashboardInject(outcome.message)
-            return RoutineOutcome.REASSESS
+            return RoutineOutcome.Reassess
         }
         val result = (outcome as ToolOutcome.Ran).result
         val call = ToolCall(id, function = FunctionCall(step.name, argsToJson(outcome.actualArgs ?: step.args)))
@@ -528,7 +552,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
             retireRoutine(plan)
             agent.signalTaskBlocked(plan.withAdvice("${step.name}: ${result.blocker ?: result.text.take(320)}"))
         }
-        return RoutineOutcome.EXECUTED
+        return RoutineOutcome.Executed
     }
 
     private fun directiveReplaced(directive: TaskDirective?) =

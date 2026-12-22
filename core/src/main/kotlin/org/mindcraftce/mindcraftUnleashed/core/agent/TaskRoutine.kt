@@ -17,6 +17,7 @@ internal class TaskRoutine(
 
 internal sealed interface RoutineStep {
     data class Call(val name: String, val args: Map<String, Any?>) : RoutineStep
+    data class ContinueWithWorker(val briefing: String) : RoutineStep
     data class Done(val summary: String) : RoutineStep
     data class Blocked(val reason: String) : RoutineStep
 }

@@ -58,6 +58,16 @@ class OperatorSessionTest {
     }
 
     @Test
+    fun onlyFullyBriefedLocalWorkersSkipTheExtraPlanner() {
+        val task = TaskDirective("Gather table supplies", "Get 4 obsidian and 3 sugar cane", "Check the shore first")
+        assertTrue(MilestonePlanning.alreadyBriefed(task, true, false))
+        assertFalse(MilestonePlanning.alreadyBriefed(task, true, true))
+        assertFalse(MilestonePlanning.alreadyBriefed(task, false, false))
+        assertFalse(MilestonePlanning.alreadyBriefed(task.copy(briefing = " "), true, false))
+        assertFalse(MilestonePlanning.alreadyBriefed(task.copy(directive = ""), true, false))
+    }
+
+    @Test
     fun adviceCanOnlyChangeBriefingAndFailureLeavesTheOriginalAssignment() {
         val task = TaskDirective("Build shelter", "Rain nearby", "Leave crops untouched", setOf("trade"), "local")
         val advised = MilestonePlanning.withAdvice(task, "Check the roof")

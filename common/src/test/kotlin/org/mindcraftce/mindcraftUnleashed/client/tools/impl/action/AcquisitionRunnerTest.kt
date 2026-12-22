@@ -34,6 +34,33 @@ class AcquisitionRunnerTest {
         RecipeResolver.plan(recipes, inventory, AcquisitionRegistry::isPlannerLeaf, target, count)
 
     @Test
+    fun fullBagsOnlyStopGatheringWhenTheItemCannotStack() {
+        assertNull(ObtainTool.pickupBlocker("leather", 0, -1))
+        assertNull(ObtainTool.pickupBlocker("obsidian", -1, 0))
+        val stop = ObtainTool.pickupBlocker("sugar_cane", -1, -1).orEmpty()
+        assertTrue("Inventory full" in stop && "sugar_cane" in stop)
+    }
+
+    @Test
+    fun partialObsidianRetriesKeepTheOriginalCastingTarget() = runBlocking {
+        val obsidian = Identifier.parse("obsidian")
+        for (start in listOf(0, 2, 3, 4)) {
+            inventory[obsidian] = start
+            val targets = mutableListOf<Int>()
+            val blocker = runAcquisition(obsidian, 4, ::held, { plan(obsidian, it) }, { item, missing, _ ->
+                val target = ObtainTool.obsidianTarget(held(item), missing)
+                targets += target
+                inventory[item] = target
+                null
+            }, { error("obsidian is not crafted") })
+            assertNull(blocker)
+            assertEquals(if (start == 4) emptyList() else listOf(4), targets)
+            assertEquals(4, held(obsidian))
+        }
+        assertEquals(Int.MAX_VALUE, ObtainTool.obsidianTarget(2, Int.MAX_VALUE))
+    }
+
+    @Test
     fun keepsHandlesOutOfTheFurnaceAndOnlyRequestsMissingIron() = runBlocking {
         inventory[stick] = 2
         inventory[iron] = 1

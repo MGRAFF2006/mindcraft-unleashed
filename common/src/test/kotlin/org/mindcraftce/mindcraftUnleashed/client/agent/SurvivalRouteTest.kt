@@ -105,7 +105,7 @@ class SurvivalRouteTest {
         val route = SurvivalRoute.parse(request)!!
         assertEquals("equip", (route.next(s) as Call).name)
         val worn = s.copy(worn = armor)
-        assertTrue(route.next(worn) is RoutineStep.Blocked)
+        assertTrue(route.next(worn) is RoutineStep.ContinueWithWorker)
         val ready = worn.copy(nearbyTable = "1, 65, 2", enchanted = armor + tools - "diamond_axe")
         val call = SurvivalRoute.parse(request)!!.next(ready) as Call
         assertEquals("enchant", call.name)
@@ -120,9 +120,16 @@ class SurvivalRouteTest {
         assertEquals(Call("mine", mapOf("block" to "deepslate_diamond_ore", "count" to 1)), next(1, 0))
         assertEquals(Call("mine", mapOf("block" to "deepslate_lapis_ore", "count" to 3)), next(2, 0))
         assertEquals(Call("mine", mapOf("block" to "deepslate_lapis_ore", "count" to 2)), next(2, 7))
-        val handoff = (next(2, 12) as RoutineStep.Blocked).reason
-        for (detail in listOf("3 obsidian", "1 leather", "1 sugar_cane", "surface"))
+        val handoff = (next(2, 12) as RoutineStep.ContinueWithWorker).briefing
+        for (detail in listOf("3 obsidian", "1 leather", "1 sugar_cane", "surface", "4 obsidian", "3 sugar_cane"))
             assertTrue(detail in handoff, handoff)
+    }
+
+    @Test fun surfaceSuppliesGoToWorkerWithoutReplanningHeldMaterials() {
+        val s = equipped.copy(y = 64, inventory = gear + mapOf("diamond" to 4, "lapis_lazuli" to 19, "leather" to 2))
+        val next = SurvivalRoute.parse(request)!!.next(s) as RoutineStep.ContinueWithWorker
+        assertTrue("4 obsidian, 3 sugar_cane" in next.briefing)
+        assertTrue("leather" !in next.briefing && "lapis" !in next.briefing)
     }
 
     @Test fun rememberAPlacedTableWhenMiningTakesUsOutOfRange() {
@@ -145,8 +152,8 @@ class SurvivalRouteTest {
 
     @Test fun compressedMaterialsAreHandedOffInsteadOfMiningDuplicates() {
         val s = equipped.copy(inventory = gear + mapOf("diamond_block" to 1, "lapis_block" to 1))
-        val handoff = SurvivalRoute.parse(request)!!.next(s) as RoutineStep.Blocked
-        assertTrue("diamond_block" in handoff.reason && "lapis_block" in handoff.reason)
+        val handoff = SurvivalRoute.parse(request)!!.next(s) as RoutineStep.ContinueWithWorker
+        assertTrue("diamond_block" in handoff.briefing && "lapis_block" in handoff.briefing)
     }
 
     @Test fun craftTableWithBookOrItsIngredientsThenUseIt() {
