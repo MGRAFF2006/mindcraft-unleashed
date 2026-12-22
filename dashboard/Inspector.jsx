@@ -3,6 +3,7 @@ import { Backpack, Check, ChevronDown, Circle, Crosshair, Drumstick, Heart, List
 import { usePoll, request, AUTH_TOKEN } from './api.js'
 import { ItemIcon, BEHAVIOR_GROUPS, BEHAVIOR_LABELS, BEHAVIOR_DESCS, PROACTIVENESS_LEVELS,
   PLAYSTYLE_PREFS, TrainingPanel, PackDevPanel } from './Panels.jsx'
+import { WebMap } from './WebMap.jsx'
 import { WorldPanel, PovPanel } from './World.jsx'
 
 function World({ status, visionSeq }) {
@@ -81,13 +82,17 @@ function Landscape({ night }) {
 function Player({ status }) {
   const night = /night|dusk/i.test(status.time)
   const Light = night ? Moon : Sun
+  const activity = status.action && status.action !== 'idle' ? clean(status.action) :
+    status.planning ? 'Planning' : status.is_processing ? 'Working' : 'Idle'
   return <section className="player">
     <Landscape night={night}/>
-    <div className="player-name"><strong>{status.name}</strong><span>{status.connected ? clean(status.action) : 'Out of world'}</span></div>
+    <div className="player-name"><strong>{status.name}</strong><span>{status.connected ? activity : 'Out of world'}</span></div>
     {status.connected && <>
       <div className="vitals">
-        <Heart size={15} fill="currentColor"/>{Math.round(status.health)} / {status.max_health}
-        <Drumstick size={15}/>{status.food} / 20
+        <div><Heart size={15} fill="currentColor"/> Health <b>{Math.round(status.health)} / {status.max_health}</b>
+          <progress aria-label="Health" value={status.health} max={status.max_health || 20}/></div>
+        <div><Drumstick size={15}/> Food <b>{status.food} / 20</b>
+          <progress aria-label="Food" value={status.food} max={20}/></div>
       </div>
       <div className="place"><MapPin size={15}/>{clean(status.biome)} · {clean(status.dimension)}</div>
       <div className="place"><Light size={15}/>{status.time} · {status.weather}</div>
@@ -102,20 +107,24 @@ function Inventory() {
   return <details open className="section">
     <summary role="button" aria-label="Inventory"><Backpack size={16}/>Inventory <small>{items?.length}</small><ChevronDown size={15}/></summary>
     {error ? <p>Inventory unavailable</p> : items?.length === 0 ? <p>Empty inventory</p> :
-      items?.map(item => <div className="item" key={item.slot} title={'Slot ' + item.slot}>
-        <ItemIcon id={item.id} size={22}/>
-        <span>{item.name || clean(item.id)}</span>
-        {item.maxDurability && <small>{item.durability}/{item.maxDurability}</small>}
+      <ul className="inventory">{items?.map(item => <li className="item" key={item.slot} title={'Slot ' + item.slot}>
+        <div className="item-icon"><ItemIcon id={item.id} size={25}/></div>
+        <div className="item-info">
+          <span>{item.name || clean(item.id)}</span>
+          {item.maxDurability > 0 && <small>
+            <progress aria-label="Durability" value={item.durability} max={item.maxDurability}/>
+            {item.durability}/{item.maxDurability}
+          </small>}
+        </div>
         <b>×{item.count}</b>
-      </div>)}
+      </li>)}</ul>}
   </details>
 }
 
-function Tasks({ status }) {
-  const [goals,,error] = usePoll('goals')
-  const tasks = [status.objective, status.goal].filter(Boolean)
+function Tasks({ status, goals, error }) {
   const active = (goals || []).filter(goal => ['ACTIVE','PAUSED'].includes(goal.status))
-  return <details className="section" open>
+  const tasks = [status.objective, status.goal].filter(text => text && !active.some(goal => goal.description === text))
+  return <details className="section">
     <summary><ListChecks size={17}/>Tasks<ChevronDown size={15}/></summary>
     {[...new Set(tasks)].map(task => <div className="task" key={task}><Circle size={12}/>{task}</div>)}
     {active.map(goal => <div key={goal.id}>
@@ -128,7 +137,31 @@ function Tasks({ status }) {
   </details>
 }
 
-export function Inspector({ view, close, status, config, refresh, events, visionSeq, training, setShare, openPack }) {
+function RefreshWorker({ scope, disabled }) {
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+  async function refresh() {
+    setBusy(true)
+    setMessage('')
+    setError('')
+    try {
+      const result = await request('worker/refresh', {}, undefined, { 'X-Operator-Scope': scope })
+      if (result.status !== 'scheduled') throw new Error('Refresh could not be scheduled.')
+      setMessage('Refresh scheduled.')
+    } catch (e) { setError(e.message) }
+    finally { setBusy(false) }
+  }
+  return <section className="section">
+    <strong>Worker memory</strong>
+    <p>Give the player a fresh working context. The goal and your conversation stay intact.</p>
+    <button className="refresh-worker" disabled={busy || disabled || !scope} onClick={refresh}>Refresh worker</button>
+    {message && <p role="status">{message}</p>}
+    {error && <p role="alert">{error}</p>}
+  </section>
+}
+
+export function Inspector({ view, close, status, config, refresh, goals, goalError, disabled, events, visionSeq, training, setShare, openPack }) {
   const [pack] = usePoll(view === 'Session' ? 'packdev' : null, 30000)
   const calls = events.filter(e => e.type === 'llm_response')
   const tokens = calls.reduce((sum,e) => sum + Number(e.data.prompt_tokens || 0) + Number(e.data.completion_tokens || 0), 0)
@@ -137,15 +170,16 @@ export function Inspector({ view, close, status, config, refresh, events, vision
     <div className="inspect-body">
       {view === 'Player' && <>
         {status && <Player status={status}/>}
-        <Tasks status={status || {}}/>
-        <Inventory/>
+        {status?.connected && <Inventory key={status.operatorScope}/>}
+        <Tasks status={status || {}} goals={goals} error={goalError}/>
       </>}
-      {view === 'World' && <World status={status || {}} visionSeq={visionSeq}/>}
+      {view === 'World' && <WebMap status={status || {}} fallback={<World status={status || {}} visionSeq={visionSeq}/>}/>}
       {view === 'Behavior' && <Behavior config={config} refresh={refresh}/>}
       {view === 'Session' && <>
         <strong>Recent model usage</strong>
         <p>{calls.length} requests · {tokens.toLocaleString()} tokens</p>
         <a href={'/api/session' + (AUTH_TOKEN ? '?token=' + encodeURIComponent(AUTH_TOKEN) : '')} target="_blank" rel="noreferrer">Open session log</a>
+        <RefreshWorker key={status?.operatorScope} scope={status?.operatorScope} disabled={disabled}/>
         <TrainingPanel training={training} onOpen={setShare}/>
         <PackDevPanel packDev={pack} onOpen={openPack}/>
       </>}

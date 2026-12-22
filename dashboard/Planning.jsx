@@ -1,12 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
-  ArrowUp, ArrowUpRight, FileText, LoaderCircle, Pencil, Plus, Route, Trash2,
+  Archive, ArrowUp, ChevronDown, FileText, LoaderCircle, MessageCircle, Play, Trash2,
 } from "lucide-react";
 import { apiFetch, request } from "./api.js";
 import "./planning.css";
 
-// One key per plan so two open dashboards never overwrite each other's thread list.
-// Only the profile name scopes these keys. Credentials never enter the store.
+// Archive keys use the original profile name. The operator thread uses [profile, world].
+// Neither the credential nor the selected model is part of the key.
 function planStore(scope) {
   const prefix = "mindcraft.plans.v1:" + JSON.stringify(scope) + ":";
   let snapshot = { threads: [], temporary: false };
@@ -81,24 +81,30 @@ function contextFor(plan) {
     const reply = plan.messages[i + 1];
     remaining -= user.content.length + reply.content.length;
     if (remaining < 0) break;
-    messages.unshift(user, reply);
+    messages.unshift({ role: "user", content: user.content }, { role: "assistant", content: reply.content });
   }
   return messages;
 }
 
-export function usePlans(scope) {
-  const store = useMemo(() => planStore(scope), [scope]);
-  const { threads, temporary } = useSyncExternalStore(store.subscribe, store.getSnapshot);
+const empty = { id: "operator", title: "Conversation", draft: "", messages: [] };
+const GOAL_LIMIT = 4000;
+
+export function usePlans(profile, scope) {
+  const archive = useMemo(() => planStore(profile), [profile]);
+  const { threads } = useSyncExternalStore(archive.subscribe, archive.getSnapshot);
+  const store = useMemo(() => planStore(scope && profile ? [profile, scope] : null), [profile, scope]);
+  const saved = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const [selected, select] = useState(null);
-  const [failure, setFailure] = useState(null);
+  const [error, setError] = useState("");
   const [pending, setPending] = useState(null);
   const inFlight = useRef(null);
-  const active = threads.find(p => p.id === selected) ?? null;
+  const archived = threads.find(p => p.id === selected);
+  const conversation = saved.threads[0] || empty;
 
   useEffect(() => {
     select(null);
     setPending(null);
-    setFailure(null);
+    setError("");
     window.addEventListener("pagehide", cancel);
     return () => {
       window.removeEventListener("pagehide", cancel);
@@ -112,48 +118,42 @@ export function usePlans(scope) {
     inFlight.current = null;
     current.controller.abort();
     setPending(null);
-    // Keepalive lets the request survive navigation. The ID only matches this turn.
     apiFetch("/api/plan/cancel", {
       method: "POST", headers: current.headers, keepalive: true
     }).catch(() => {});
   }
 
-  function create() {
-    const id = crypto.getRandomValues(new Uint32Array(4)).join("-");
-    store.save({ id, title: "Untitled plan", draft: "", messages: [] });
-    select(id);
+  function record(question, reply, clearDraft) {
+    const current = store.getSnapshot().threads[0] || empty;
+    if (current.messages.length !== conversation.messages.length) {
+      throw new Error("Another tab changed the conversation. Check the latest messages.");
+    }
+    store.save({
+      ...current,
+      messages: [...current.messages, question, reply],
+      draft: clearDraft && current.draft === conversation.draft ? "" : current.draft,
+    });
   }
 
   async function ask() {
-    if (pending || !active?.draft.trim()) return;
-    const { id, draft, messages } = active;
-    const context = contextFor(active);
+    if (!profile || !scope || inFlight.current || !conversation.draft.trim()) return;
+    const context = contextFor(conversation);
     const question = context.at(-1);
     const controller = new AbortController();
-    const headers = { "X-Plan-Request": crypto.getRandomValues(new Uint32Array(4)).join("-") };
+    const headers = {
+      "X-Plan-Request": crypto.getRandomValues(new Uint32Array(4)).join("-"),
+      "X-Operator-Scope": scope,
+    };
     inFlight.current = { controller, headers };
-    setPending({ id, question });
-    setFailure(null);
+    setPending(question);
+    setError("");
     try {
-      // The server allows up to two minutes for a model response.
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(130_000)]);
       const result = await request("plan", { messages: context }, signal, headers);
       if (typeof result.reply !== "string" || !result.reply.trim()) throw new Error("The planner returned an empty reply.");
-      if (controller.signal.aborted) return;
-
-      // The user can switch plans, rename one or edit a draft in another tab while waiting.
-      const current = store.getSnapshot().threads.find(p => p.id === id);
-      if (!current) return;
-      if (current.messages.length !== messages.length) throw new Error("Another tab updated this plan. Check the latest reply.");
-      store.save({
-        ...current,
-        title: !messages.length && current.title === "Untitled plan"
-          ? question.content.replace(/\s+/g, " ").slice(0, 64) : current.title,
-        messages: [...messages, question, { role: "assistant", content: result.reply }],
-        draft: current.draft === draft ? "" : current.draft,
-      });
+      if (!controller.signal.aborted) record(question, { role: "assistant", content: result.reply }, true);
     } catch (error) {
-      if (!controller.signal.aborted) setFailure({ id, message: error.message });
+      if (!controller.signal.aborted) setError(error.message);
     } finally {
       if (!controller.signal.aborted) {
         inFlight.current = null;
@@ -163,36 +163,42 @@ export function usePlans(scope) {
   }
 
   return {
-    ready: !!scope, threads, active, temporary, select, create, ask, cancel, pending,
-    error: failure?.id === active?.id ? failure?.message : null,
-    update(fields) { store.save({ ...active, ...fields }); },
-    remove() { store.remove(active.id); select(null); },
+    threads, archived, conversation, temporary: saved.temporary, select, ask, cancel, pending, error,
+    ready: !!scope && !!profile,
+    edit(draft) { setError(""); store.save({ ...conversation, draft }); },
+    remove() {
+      if (archived) archive.remove(archived.id);
+      else store.remove(conversation.id);
+      select(null);
+      setError("");
+    },
+    accepted(message, clearDraft) {
+      record({ role: "user", content: message },
+        { role: "assistant", content: "Goal accepted for planning.", accepted: true }, clearDraft);
+      setError("");
+    },
   };
 }
 
 export function PlansNav({ plans, onSelect }) {
+  if (!plans.threads.length) return null;
   return (
-    <section className="plans-nav" aria-label="Planning threads">
-      <div className="plans-heading">Planning</div>
-      <button className="plans-row" disabled={!plans.ready} onClick={() => { plans.create(); onSelect?.(); }}>
-        <Plus size={16} /> New plan
-      </button>
+    <details className="plans-nav">
+      <summary className="nav-row"><Archive size={16}/>Earlier plans<ChevronDown size={14}/></summary>
       <div className="plans-list">
         {plans.threads.map(plan => (
           <button key={plan.id} className="plans-row" title={plan.title}
-            aria-current={plans.active?.id === plan.id ? "page" : undefined}
-            onClick={() => { plans.select(plan.id); onSelect?.(); }}>
-            {plans.pending?.id === plan.id ? <LoaderCircle className="plan-spin" size={15} /> : <FileText size={15} />}
-            <span>{plan.title}</span>
+            aria-current={plans.archived?.id === plan.id ? "page" : undefined}
+            onClick={() => { plans.select(plan.id); onSelect(); }}>
+            <FileText size={15}/><span>{plan.title}</span>
           </button>
         ))}
       </div>
-      {plans.temporary && <p role="alert">Browser storage unavailable. Changes may be lost on reload.</p>}
-    </section>
+    </details>
   );
 }
 
-function PlanDialog({ plans, action, onClose, onHandoff }) {
+function PlanDialog({ plans, action, onClose, onRun, unavailable, currentGoal }) {
   const dialog = useRef(null);
   const [value, setValue] = useState(action.text);
   const [busy, setBusy] = useState(false);
@@ -203,19 +209,17 @@ function PlanDialog({ plans, action, onClose, onHandoff }) {
     return () => element.close();
   }, []);
 
-  const rename = action.type === "rename";
-  const remove = action.type === "remove";
+  const remove = action.remove;
   async function submit(event) {
     event.preventDefault();
     if (busy) return;
     if (remove) plans.remove();
-    else if (rename) plans.update({ title: value.trim() });
     else {
       setBusy(true);
       try {
-        await onHandoff(value.trim());
+        await onRun(value.trim(), action.fromDraft);
       } catch (e) {
-        setError(e.message || "Could not send this task. Check Main before trying again.");
+        setError(e.message);
         setBusy(false);
         return;
       }
@@ -227,22 +231,24 @@ function PlanDialog({ plans, action, onClose, onHandoff }) {
     <dialog className="plan-modal" ref={dialog} aria-labelledby="plan-dialog-title"
       onCancel={event => busy ? event.preventDefault() : onClose()}>
       <form onSubmit={submit}>
-        <h2 id="plan-dialog-title">{remove ? "Delete this plan?" : rename ? "Rename plan" : "Review handoff"}</h2>
+        <h2 id="plan-dialog-title">{remove ? plans.archived ? "Delete this plan?" : "Clear conversation?" : "Review goal"}</h2>
         {remove ? (
-          <p>“{plans.active.title}” and its messages will be removed from this browser.</p>
-        ) : rename ? (
-          <input aria-label="Plan name" value={value} onChange={event => setValue(event.target.value)} maxLength={100} />
+          <p>Remove these messages and the draft from this browser. The player’s goals and memory stay intact.</p>
         ) : (
           <>
-            <p>Only this text goes to Main. Sending it can interrupt the player’s current task.</p>
-            <textarea aria-label="Main task" value={value} onChange={event => setValue(event.target.value)} disabled={busy} />
+            <p>Only this text goes to the coordinator. It plans the work and lets the player choose how to do it.</p>
+            {currentGoal && value.trim() !== currentGoal && <p>The current goal will pause with its progress saved.</p>}
+            <textarea aria-label="Goal" value={value} onChange={event => setValue(event.target.value)} disabled={busy}/>
+            {value.trim().length > GOAL_LIMIT && <p role="alert">Shorten the goal to {GOAL_LIMIT} characters or fewer.</p>}
+            {unavailable && <p role="alert">{unavailable}</p>}
           </>
         )}
         {error && <p role="alert">{error}</p>}
         <div className="plan-actions">
           <button type="button" onClick={onClose} disabled={busy}>Cancel</button>
-          <button className={remove ? "plan-remove" : "plan-submit"} disabled={busy || (!remove && !value.trim())}>
-            {remove ? "Delete permanently" : rename ? "Save name" : busy ? "Sending…" : "Send to Main"}
+          <button className={remove ? "plan-remove" : "plan-submit"}
+            disabled={busy || (!remove && (!!unavailable || !value.trim() || value.trim().length > GOAL_LIMIT))}>
+            {remove ? "Delete permanently" : busy ? "Sending…" : "Run goal"}
           </button>
         </div>
       </form>
@@ -250,13 +256,14 @@ function PlanDialog({ plans, action, onClose, onHandoff }) {
   );
 }
 
-export function PlanView({ plans, onHandoff }) {
-  const { active, pending, error } = plans;
-  const waiting = pending?.id === active.id;
+export function PlanView({ plans, onRun, unavailable, currentGoal, intervention }) {
+  const { archived, conversation, pending, error } = plans;
+  const active = archived || conversation;
   const [action, setAction] = useState(null);
-  const composer = useRef(null);
   const thread = useRef(null);
   const shortened = contextFor(active).length <= active.messages.length;
+  const waiting = pending && !archived;
+  const emptyThread = !active.messages.length && !waiting;
 
   useEffect(() => {
     const el = thread.current;
@@ -267,68 +274,75 @@ export function PlanView({ plans, onHandoff }) {
       el.scrollTop = el.scrollHeight;
     }
   }, [active.id, active.messages.length, waiting]);
-  useEffect(() => {
-    if (!waiting && window.matchMedia("(pointer:fine)").matches) composer.current.focus();
-  }, [active.id, waiting]);
 
   return (
-    <section className="plan-view" aria-label="Planning">
+    <section className="plan-view" aria-label="Operator conversation">
       <div className="plan-bar">
-        <Route size={16} /> Planning only
-        <button aria-label="Rename plan" title="Rename plan" onClick={() => setAction({ type: "rename", text: active.title })}>
-          <Pencil size={15} />
-        </button>
-        <button aria-label="Delete plan" title="Delete plan" disabled={waiting} onClick={() => setAction({ type: "remove" })}>
-          <Trash2 size={15} />
+        {archived ? <><Archive size={15}/> Archived plan</> :
+          <span>{plans.temporary ? "Browser storage unavailable. Changes may be lost." :
+            plans.ready ? "Saved in this browser" : "Join a world to open its conversation."}</span>}
+        <button aria-label={archived ? "Delete plan" : "Clear conversation"} title={archived ? "Delete plan" : "Clear conversation"}
+          disabled={!!pending || (!archived && emptyThread && !active.draft)} onClick={() => setAction({ remove: true })}>
+          <Trash2 size={15}/>
         </button>
       </div>
-      <div className="plan-history" ref={thread} role="log" aria-label="Planning messages">
-        {!active.messages.length && !waiting && (
+      <div className="plan-history" ref={thread} role="log" aria-label="Conversation messages">
+        {emptyThread && !archived && (
           <div className="plan-start">
-            <Route size={28} strokeWidth={1.6} />
-            <h2>What would you like to plan?</h2>
-            <p>Ask your configured model to think through a task. It can’t see or control the player. You choose what goes to Main.</p>
+            <MessageCircle size={28} strokeWidth={1.6}/>
+            <h2>What should we work on?</h2>
+            <p>Discuss an idea or give the player a goal. You can review and edit the goal before anything starts.</p>
           </div>
         )}
         {active.messages.map((message, index) => message.role === "user" ? (
           <div className="plan-prompt" key={index}>{message.content}</div>
+        ) : message.accepted ? (
+          <div className="plan-byline" key={index}><Play size={14}/>{message.content}</div>
         ) : (
           <article key={index} className="plan-reply">
-            <div className="plan-byline"><Route size={16} /> Planner</div>
+            <div className="plan-byline"><MessageCircle size={16}/> {archived ? "Planner" : "Coordinator"}</div>
             <div>{message.content}</div>
-            <button onClick={() => setAction({ type: "handoff", text: message.content })}>
-              Review handoff <ArrowUpRight size={15} />
+            <button disabled={!!pending} onClick={() => setAction({ text: message.content })}>
+              Review goal <Play size={14}/>
             </button>
           </article>
         ))}
+        {archived && active.draft && <article className="plan-reply">
+          <div className="plan-byline">Saved draft</div><div>{active.draft}</div>
+          <button disabled={!!pending} onClick={() => setAction({ text: active.draft })}>Review goal <Play size={14}/></button>
+        </article>}
         {waiting && <>
-          <div className="plan-prompt">{pending.question.content}</div>
-          <div className="plan-byline"><LoaderCircle className="plan-spin" size={16} /> Planning…</div>
+          <div className="plan-prompt">{pending.content}</div>
+          <div className="plan-byline"><LoaderCircle className="plan-spin" size={16}/> Thinking…</div>
         </>}
       </div>
-      <div className="plan-bottom">
+      {intervention || (!archived && <div className="plan-bottom">
         {error && <p role="alert">{error}</p>}
         <div className="plan-composer">
-          <textarea ref={composer} rows={2} placeholder="Ask the planner…" aria-label="Planning message"
-            maxLength={32000} disabled={waiting} value={waiting ? "" : active.draft}
-            onChange={event => plans.update({ draft: event.target.value })}
+          <textarea rows={2} placeholder="Ask a question or describe a goal…" aria-label="Message"
+            maxLength={32000} disabled={!!waiting || !plans.ready} value={waiting ? "" : active.draft}
+            onChange={event => plans.edit(event.target.value)}
             onKeyDown={event => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
                 event.preventDefault();
                 plans.ask();
               }
-            }} />
+            }}/>
           <div className="plan-actions">
-            <span>{plans.temporary ? "Unsaved changes" : pending && !waiting ? "Planner busy" :
-              shortened ? "Using recent turns only" : "Saved in this browser"}</span>
-            {waiting ? <button onClick={plans.cancel}>Cancel request</button> :
-            <button className="plan-submit" disabled={!!pending || !active.draft.trim()} onClick={plans.ask}>
-              {error ? "Retry" : "Ask planner"} <ArrowUp size={15} />
-            </button>}
+            <span>{shortened ? "Discuss uses recent messages only" : "Discuss won’t start work"}</span>
+            {waiting ? <button onClick={plans.cancel}>Cancel request</button> : <>
+              <button disabled={!active.draft.trim()} onClick={() => setAction({ text: active.draft, fromDraft: true })}>
+                Review goal <Play size={14}/>
+              </button>
+              <button className="plan-submit" disabled={!active.draft.trim() || !plans.ready} onClick={plans.ask}>
+                {error ? "Retry" : "Discuss"} <ArrowUp size={15}/>
+              </button>
+            </>}
           </div>
         </div>
-      </div>
-      {action && <PlanDialog plans={plans} action={action} onClose={() => setAction(null)} onHandoff={onHandoff} />}
+      </div>)}
+      {action && <PlanDialog plans={plans} action={action} onClose={() => setAction(null)} onRun={onRun}
+        unavailable={unavailable} currentGoal={currentGoal}/>}
     </section>
   );
 }
