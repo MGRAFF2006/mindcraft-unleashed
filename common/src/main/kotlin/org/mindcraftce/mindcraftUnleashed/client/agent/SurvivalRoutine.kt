@@ -28,6 +28,9 @@ internal class SurvivalRoutine private constructor(
                 currentDimension() == WorldPos.OVERWORLD && !disconnected && !recoveryInFlight
         }
 
+        internal fun checkSpace(action: String, freeSlot: Int): String? =
+            if (action == "mine" && freeSlot < 0) "Inventory full. Make room safely before mining." else null
+
         fun start(agent: Agent, message: String): Boolean {
             val route = SurvivalRoute.parse(message) ?: return false
             val goal = agent.goalManager.getActiveGoal() ?: return false
@@ -56,7 +59,9 @@ internal class SurvivalRoutine private constructor(
     }
 
     private fun bind(directive: TaskDirective) = TaskRoutine(directive, goalId, close = { planning?.cancel() },
-        advice = { advice }, recheck = { onMainThread { safetyCheck(directive) } }) {
+        advice = { advice }, recheck = { action ->
+            onMainThread { safetyCheck(directive) ?: checkSpace(action, requireNotNull(player).inventory.freeSlot) }
+        }) {
         onMainThread {
             safetyCheck(directive)?.let { return@onMainThread RoutineStep.Blocked(it) }
             val level = requireNotNull(level)
@@ -85,8 +90,7 @@ internal class SurvivalRoutine private constructor(
             val state = SurvivalRoute.State(counts, player.blockPosition().y, log, worn, enchanted, table, player.experienceLevel)
             val next = route.next(state)
             if (next is RoutineStep.Call) {
-                if (next.name == "mine" && player.inventory.freeSlot < 0)
-                    return@onMainThread RoutineStep.Blocked("Inventory full. Make room safely before mining.")
+                checkSpace(next.name, player.inventory.freeSlot)?.let { return@onMainThread RoutineStep.Blocked(it) }
                 if (next.name == "mine" && next.args["block"].toString().contains("diamond_ore") &&
                     planning == null && route.fullSet) prepareNextMilestone(directive)
             }

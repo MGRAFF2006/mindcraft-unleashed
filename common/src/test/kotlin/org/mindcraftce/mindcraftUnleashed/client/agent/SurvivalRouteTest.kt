@@ -14,6 +14,12 @@ class SurvivalRouteTest {
         "Keep an enchanted diamond sword, pickaxe, axe, shovel and hoe. " +
         "Each of the nine pieces must have at least one enchantment."
 
+    @Test fun miningNeedsSpaceAtApprovalAsWellAsProposal() {
+        assertNull(SurvivalRoutine.checkSpace("mine", 0))
+        assertTrue(SurvivalRoutine.checkSpace("mine", -1)!!.contains("full"))
+        assertNull(SurvivalRoutine.checkSpace("equip", -1))
+    }
+
     @Test fun onlyUnambiguousGoalsCanStart() {
         assertTrue(SurvivalRoute.parse(request)!!.fullSet)
         assertTrue(SurvivalRoute.parse("Get fully enchanted diamond gear")!!.fullSet)

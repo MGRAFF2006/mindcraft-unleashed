@@ -503,7 +503,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         // The dashboard, grants, action manager and inventory delta checks are shared with model calls.
         val id = "routine_" + java.util.UUID.randomUUID().toString()
         val outcome = executeToolCallWithIntervention(
-            step.name, step.args, id, startEpoch = startEpoch, stillCurrent = ::current, recheck = plan.recheck
+            step.name, step.args, id, startEpoch = startEpoch, stillCurrent = ::current, recheck = { plan.recheck(step.name) }
         )
         if (outcome == ToolOutcome.Aborted) {
             retireRoutine(plan)
@@ -701,7 +701,11 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
             }
         }
 
+        // A correction may have arrived while awaiting approval. The queued note
+        // starts a replacement worker turn in finally, without running the stale action.
         if (stopped()) return ToolOutcome.Aborted
+        if (routine.get()?.directive === turnDirective && turnDirective != null &&
+            synchronized(pendingSystemNotes) { pendingSystemNotes.any { !it.continuation } }) return ToolOutcome.Aborted
         agent.events.emit("tool_call", mapOf(
             "tool_name" to name,
             "arguments" to argsToJson(actualArgs),

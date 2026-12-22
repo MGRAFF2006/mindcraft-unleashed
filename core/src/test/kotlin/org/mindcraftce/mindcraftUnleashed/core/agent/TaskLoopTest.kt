@@ -265,6 +265,24 @@ class TaskLoopTest {
         assertTrue(h.requests.single().any { it.content?.contains("Stop mining this vein") == true })
     }
 
+    @Test fun correctionWhilePausedPreventsThePendingMine() {
+        val h = host()
+        val finished = CountDownLatch(1)
+        events.isPaused.set(true)
+        events.subscribe {
+            if (it.type == "paused") {
+                h.loop.enqueueNote("BRAIN", "Do not mine")
+                events.isPaused.set(false)
+                events.resolveIntervention(InterventionResult(InterventionAction.RESUME))
+            }
+            if (it.type == "turn_end" && it.data["end_reason"] == "done") finished.countDown()
+        }
+        h.script = { calls(done) }
+        h.startRoutine { RoutineStep.Call("mine", emptyMap()) }
+        assertTrue(finished.await(5, TimeUnit.SECONDS))
+        assertEquals(listOf("taskDone"), h.ran.map { it.first })
+    }
+
     @Test fun routineRechecksSafetyAfterApproval() {
         val h = host()
         val goal = h.goalManager.addGoal("Get iron_pickaxe")
