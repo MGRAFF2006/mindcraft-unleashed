@@ -386,12 +386,15 @@ test('world map uses scoped private tiles, signed regions, pan, zoom and live fo
   const player = page.getByRole('img', { name:'Player Birch' });
   const marker = await player.boundingBox();
   expect(marker.x + marker.width / 2).toBeCloseTo(bounds.x + bounds.width / 2, 0);
-  await button(page, 'Nearby & POV').click();
-  await expect(button(page, 'SNAP')).toBeVisible();
-  await expect(viewport).toHaveCount(0);
+  await expect(page.getByRole('group', {name:'World view'}).getByRole('button')).toHaveText(['BlueMap','JourneyMap']);
+  await expect(button(page, 'BlueMap')).toBeDisabled();
 });
 
-test('world switches discard old tiles and a missing map automatically opens nearby view', async ({ page, deck }) => {
+test('world switches discard old tiles and a missing map can be retried without loading a camera', async ({ page, deck }) => {
+  const legacy = [];
+  page.on('request', request => {
+    if (/\/api\/(vision\/|world\/(surface|volume))/.test(request.url())) legacy.push(request.url());
+  });
   const calls = await mapTiles(page, deck);
   const viewport = page.getByRole('region', { name:/World map/ });
   await expect(viewport.locator('img')).toHaveCount(1);
@@ -407,14 +410,15 @@ test('world switches discard old tiles and a missing map automatically opens nea
   deck.status.dimension = 'the_end';
   deck.emit('resumed', {});
   await expect(page.getByText(/No map tiles available/)).toBeVisible();
-  await expect(button(page, 'SNAP')).toBeVisible();
+  await expect(page.getByText('Waiting for terrain')).toBeVisible();
   deck.noTiles = false;
   await button(page, 'JourneyMap').click();
   await expect(viewport.locator('img')).toHaveCount(1);
   deck.status.journeyMap = false;
   deck.emit('resumed', {});
-  await expect(button(page, 'JourneyMap')).toHaveCount(0);
-  await expect(button(page, 'SNAP')).toBeVisible();
+  await expect(button(page, 'JourneyMap')).toBeDisabled();
+  await expect(page.getByText('No map available')).toBeVisible();
+  expect(legacy).toEqual([]);
 });
 
 test('the mobile world map limits loaded regions and fits the available screen', async ({ page, deck }) => {
@@ -539,14 +543,17 @@ test('BlueMap follows on the local map without resetting the camera and leaves o
     requests.push(route.request().headers());
     return route.fulfill({ contentType:'text/html', body:`<script>
       const controls = {
-        data: {},
+        data: {}, mouseZoom:{deltaZoom:0},
         followPlayerMarker(marker) { this.data.followingPlayer = marker.data },
         stopFollowingPlayerMarker() { this.data.followingPlayer = null },
       };
-      const map = { data:{id:'woods'}, hiresTileManager:{tiles:new Map()},
+      const map = { data:{id:'woods', flatView:true, perspectiveView:true}, hiresTileManager:{tiles:new Map()},
         lowresTileManager:[{tiles:new Map([[0,{loaded:true}]])}] };
       window.bluemap = {
-        mapViewer:{ map, controlsManager:{controls} },
+        appState:{controls:{state:'perspective'}, menu:{isOpen:false, reOpenPage() { this.isOpen = true }}},
+        mapViewer:{ map, controlsManager:{controls, rotation:0.6}, data:{uniforms:{sunlightStrength:{value:1}}}, redraw() {} },
+        setFlatView() { this.appState.controls.state = 'flat'; controls.stopFollowingPlayerMarker() },
+        setPerspectiveView() { this.appState.controls.state = 'perspective' },
         playerMarkerManager:{
           marker:{data:{playerUuid:'player-a'}},
           getPlayerMarker(playerUuid) { return this.marker?.data.playerUuid === playerUuid ? this.marker : null },
@@ -567,6 +574,18 @@ test('BlueMap follows on the local map without resetting the camera and leaves o
   expect(src).toContain('#woods:216:74:-129:');
   expect(src).toMatch(/:perspective$/);
   const frame = page.frames().find(frame => frame.url().startsWith('http://127.0.0.1:8100/'));
+  await button(page, 'Zoom in').click();
+  await expect.poll(() => frame.evaluate(() => window.bluemap.mapViewer.controlsManager.controls.mouseZoom.deltaZoom)).toBeLessThan(0);
+  await button(page, 'Face north').click();
+  await expect.poll(() => frame.evaluate(() => window.bluemap.mapViewer.controlsManager.rotation)).toBe(0);
+  await button(page, 'Top-down view').click();
+  await button(page, 'Perspective view').click();
+  await expect(button(page, 'Following')).toBeVisible();
+  await button(page, 'Night lighting').click();
+  await button(page, 'Day lighting').click();
+  await button(page, 'BlueMap menu').click();
+  await expect(button(page, 'Zoom in')).toHaveCount(0);
+  await frame.evaluate(() => { window.bluemap.appState.menu.isOpen = false });
   await frame.evaluate(() => window.bluemap.mapViewer.map.lowresTileManager[0].tiles.clear());
   await button(page, 'Following').click();
   await button(page, 'Follow player').click();
@@ -644,10 +663,11 @@ test('server BlueMap links are opt-in, scoped, removable and receive no private 
   await button(page, 'Edit BlueMap link').click();
   await button(page, 'Remove link').click();
   await expect(map).toHaveCount(0);
-  await expect(button(page, 'SNAP')).toBeVisible();
+  await expect(page.getByText('No map available')).toBeVisible();
+  await expect(button(page, 'Link BlueMap')).toBeEnabled();
 });
 
-test('late local map availability supersedes missing tiles but respects an explicit nearby selection', async ({ page, deck }) => {
+test('late local map availability supersedes missing tiles but respects an explicit JourneyMap selection', async ({ page, deck }) => {
   await page.route('http://127.0.0.1:8100/**', route => route.fulfill({ contentType:'text/html', body:'Rendering' }));
   deck.noTiles = true;
   await mapTiles(page, deck);
@@ -656,12 +676,14 @@ test('late local map availability supersedes missing tiles but respects an expli
   deck.emit('resumed', {});
   await expect(button(page, 'BlueMap')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByText(/No map tiles available/)).toHaveCount(0);
-  await button(page, 'Nearby & POV').click();
+  deck.noTiles = false;
+  await button(page, 'JourneyMap').click();
+  await expect(page.locator('.journey-viewport img')).toHaveCount(1);
   delete deck.status.blueMap;
   deck.emit('resumed', {});
-  await expect(button(page, 'BlueMap')).toHaveCount(0);
+  await expect(button(page, 'BlueMap')).toBeDisabled();
   deck.status.blueMap = { id:'woods', player:'player-a' };
   deck.emit('resumed', {});
   await expect(button(page, 'BlueMap')).toHaveAttribute('aria-pressed', 'false');
-  await expect(button(page, 'SNAP')).toBeVisible();
+  await expect(button(page, 'JourneyMap')).toHaveAttribute('aria-pressed', 'true');
 });

@@ -14,14 +14,60 @@ if (window.parent !== window) {
     return false
   }
 
+  // Leave standalone BlueMap and older dashboards with the native toolbar.
+  let integrated = false
+  function integrate() {
+    const style = document.createElement('style')
+    style.textContent = `
+      #app .control-bar, #app #zoom-buttons { display: none }
+      #app .side-menu {
+        --theme-bg: #1d201f; --theme-bg-light: #303430; --theme-bg-hover: #292d2a;
+        --theme-fg: #f0f1ed; --theme-fg-light: #a2deb3;
+        font-family: system-ui, sans-serif;
+      }
+      #map-container .bm-marker-player .bm-player-name {
+        background: #121916e8; border: 1px solid #ffffff24; border-radius: 7px;
+        padding: 3px 8px; font: 550 12px/1.5 system-ui, sans-serif;
+      }
+    `
+    document.head.append(style)
+    integrated = true
+  }
+
+  function adjustCamera(app, action, player) {
+    const viewer = app.mapViewer
+    const camera = viewer.controlsManager
+    const zoom = camera.controls?.mouseZoom
+    const light = viewer.data.uniforms.sunlightStrength
+    switch (action) {
+      case 'in': if (zoom) zoom.deltaZoom -= 3; break
+      case 'out': if (zoom) zoom.deltaZoom += 3; break
+      case 'north': camera.rotation = 0; break
+      case 'light': light.value = light.value > 0.6 ? 0.25 : 1; viewer.redraw(); break
+      case 'menu': app.appState.menu.reOpenPage(); break
+      case 'flat':
+      case 'perspective':
+        // BlueMap detaches the active controls during a projection change.
+        follow = follow || camera.controls?.data?.followingPlayer?.playerUuid === player
+        if (action === 'flat') app.setFlatView(250)
+        else {
+          camera.angle = 0.65
+          app.setPerspectiveView(250)
+        }
+        break
+    }
+  }
+
   window.addEventListener('message', event => {
     if (event.source !== window.parent || !/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(event.origin)) return
-    const { type, id, player } = event.data || {}
+    const { type, id, player, action, toolbar } = event.data || {}
     if (!['mindcraft:status', 'mindcraft:follow', 'mindcraft:stop'].includes(type)) return
     const app = window.bluemap
     const viewer = app?.mapViewer
     const map = viewer?.map
     if (!map) return
+    if (toolbar && !integrated && app.appState?.menu && viewer.data?.uniforms?.sunlightStrength) integrate()
+    if (integrated && action) adjustCamera(app, action, player)
     const here = map.data.id === id
     if (type === 'mindcraft:follow') {
       follow = true
@@ -47,6 +93,12 @@ if (window.parent !== window) {
     }
     if (!ready && here) ready = hasTerrain(map)
     if (ready) window.parent.postMessage({
+      camera: integrated ? {
+        mode: app.appState.controls.state, menu: app.appState.menu.isOpen,
+        day: viewer.data.uniforms.sunlightStrength.value > 0.6,
+        rotation: viewer.controlsManager.rotation,
+        flat: map.data.flatView, perspective: map.data.perspectiveView,
+      } : null,
       type: 'mindcraft:ready', id, following: !!marker && controls?.data?.followingPlayer === marker.data,
     }, event.origin)
   })

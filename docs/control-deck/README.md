@@ -26,7 +26,7 @@ Planning shares the gameplay model budget. A discussion request can include up t
 
 ## World map
 
-**World** opens BlueMap when available. Choose JourneyMap for a surface view or Nearby & POV for a close look. Inventory stays under **Player**.
+**World** opens BlueMap when available. Choose JourneyMap for a surface view. The two map buttons show which options are available for this world. Inventory stays under **Player**.
 
 ### Singleplayer
 
@@ -34,7 +34,7 @@ The local 3D view uses [BlueMap](https://bluemap.bluecolored.de/wiki/getting-sta
 
 1. Install the matching BlueMap mod. Follow its resource setup instructions. Before opening a world, configure the built-in server in `config/bluemap/webserver.conf` with `ip: "127.0.0.1"`, `port: 8100` and `enabled: true`. The map has no login. Keep it on loopback.
 2. Copy [mindcraft.js](../../dashboard/mindcraft.js) into `bluemap/web/` and add `"mindcraft.js"` to the `scripts` list in `config/bluemap/webapp.conf`. Keep live player markers enabled. One render thread in `core.conf` limits the initial render load on laptops.
-3. Restart the game and join the save. Open the deck over HTTP on localhost or 127.0.0.1. The deck asks BlueMap for the current level's map ID. Drag to explore and choose **Follow player** to return. If no terrain tile loads within 15 seconds, the deck falls back. Select **BlueMap** to retry once the initial render has caught up.
+3. Restart the game and join the save. Open the deck over HTTP on localhost or 127.0.0.1. The deck asks BlueMap for the current level's map ID. Drag to explore and choose **Follow player** to return. Switch between 2D and 3D, change the lighting, or open the BlueMap menu from the top right. Use the arrow above the zoom buttons to face north. These controls need the current copy of `mindcraft.js`. Standalone BlueMap and external sites keep their own controls. If no terrain tile loads within 15 seconds, the deck falls back. Select **BlueMap** to retry once the initial render has caught up.
 
 ### Multiplayer
 
@@ -42,7 +42,7 @@ Use **Link BlueMap** in World and paste the server's published HTTPS map link, i
 
 ### Client map
 
-Install [JourneyMap](https://modrinth.com/mod/journeymap) for your client version to use its full-screen map (J by default) and surface tiles in **World**. The optional integration targets JourneyMap 6 and needs no server mod, Web Map add-on or second port. It uses areas mapped by this client and respects JourneyMap's surface mapping permission. Drag to pan, zoom with the controls or choose **Follow player**. If the map is missing, restricted or still filling in, the nearby view and POV remain available. Follow the server's rules for client mods and automation.
+Install [JourneyMap](https://modrinth.com/mod/journeymap) for your client version to use its full-screen map (J by default) and surface tiles in **World**. The optional integration targets JourneyMap 6 and needs no server mod, Web Map add-on or second port. It uses areas mapped by this client and respects JourneyMap's surface mapping permission. Drag to pan, zoom with the controls or choose **Follow player**. If tiles are still filling in, select JourneyMap again to retry. Follow the server's rules for client mods and automation.
 
 ## Build and install
 

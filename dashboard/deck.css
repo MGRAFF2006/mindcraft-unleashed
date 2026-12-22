@@ -142,7 +142,6 @@ pre { margin: 5px 0; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12
 .inspector { width: clamp(300px, 25vw, 384px); border-left: 1px solid var(--border) }
 .inspector[aria-label="World"] { width: min(50vw, 920px) }
 .inspector[aria-label="World"] .inspect-body { display: flex; flex-direction: column; padding: 14px; gap: 14px; flex: 1 }
-.inspector[aria-label="World"] .inspect-body .pnl { margin: 0; flex-shrink: 0 }
 .inspector-head { padding: 0 14px 0 20px; border-bottom: 1px solid var(--border) }
 .inspect-body { overflow: auto; padding: 18px; font-size: 13px; overflow-wrap: anywhere }
 .inspect-body .pnl { margin: 14px 0 }

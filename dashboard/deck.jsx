@@ -62,7 +62,7 @@ function App() {
   const [status, refresh, statusError] = usePoll('status')
   const [config, loadConfig] = usePoll('config', 30000)
   const [training, loadTraining] = usePoll('training', 30000)
-  const { events, online, historyError, visionSeq } = useStream(refresh)
+  const { events, online, historyError } = useStream(refresh)
   const scope = status?.connected ? status.operatorScope : null
   const plans = usePlans(status?.name, scope)
   const goal = status?.openGoals?.find(g => g.status === 'ACTIVE')
@@ -184,7 +184,7 @@ function App() {
       </>}
     </main>
     {view && <Inspector view={view} close={() => setView(null)} status={status} config={config} refresh={loadConfig}
-      goalError={statusError} disabled={disabled} events={events} visionSeq={visionSeq} training={training} setShare={setShare} openPack={() => setPack(true)}/>}
+      goalError={statusError} disabled={disabled} events={events} training={training} setShare={setShare} openPack={() => setPack(true)}/>}
     <SettingsModal open={settings} onClose={() => setSettings(false)} onSaved={loadConfig}/>
     {share && <ShareModal mode={share} onClose={() => setShare(null)} onChanged={loadTraining}/>}
     {pack && <PackDevModal onClose={() => setPack(false)} onChanged={() => {}}/>}

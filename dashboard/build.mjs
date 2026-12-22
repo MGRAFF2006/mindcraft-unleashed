@@ -12,6 +12,6 @@ await build({
   target: 'es2022',
 })
 for (const name of ['index.html', 'panel.css']) await copyFile('dashboard/' + name, out + '/' + name)
-const notices = await Promise.all(['react', 'react-dom', 'scheduler', 'lucide-react', 'three'].map(async name =>
+const notices = await Promise.all(['react', 'react-dom', 'scheduler', 'lucide-react'].map(async name =>
   name + '\n' + await readFile('node_modules/' + name + '/LICENSE', 'utf8')))
 await writeFile(out + '/LICENSES.txt', notices.join('\n\n'))
