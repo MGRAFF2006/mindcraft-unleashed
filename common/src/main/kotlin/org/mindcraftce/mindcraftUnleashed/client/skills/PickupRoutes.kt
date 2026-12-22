@@ -38,24 +38,27 @@ internal class PickupMisses {
 
 // Suppress generic collection near a deliberate toss. A later request for that material still works.
 internal class DiscardedPiles {
-    private data class Pile(val origin: BlockPos, val id: String, val until: Long)
+    // Keep the 90-second site cooldown separate from ignoring a helper's discarded stacks.
+    // Vanilla item entities live for 6000 ticks. Allow one second for the server to process the throw.
+    private data class Pile(val origin: BlockPos, val id: String, val until: Long, val ignoreUntilTick: Long)
     private var world = WeakReference<Any>(null)
     private val piles = mutableSetOf<Pile>()
 
     @Synchronized
-    fun remember(level: Any, origin: BlockPos, id: String, now: Long) {
+    fun remember(level: Any, origin: BlockPos, id: String, now: Long, tick: Long, helper: Boolean) {
         if (world.get() !== level) {
             piles.clear()
             world = WeakReference(level)
         }
-        piles.removeIf { now >= it.until }
-        piles += Pile(origin, id, now + 90_000L)
+        piles.removeIf { now >= it.until && tick >= it.ignoreUntilTick }
+        piles += Pile(origin, id, now + 90_000L, if (helper) tick + 6020L else Long.MIN_VALUE)
     }
 
     @Synchronized
-    fun near(level: Any, pos: BlockPos, id: String?, now: Long): Boolean =
+    fun near(level: Any, pos: BlockPos, id: String?, now: Long, tick: Long): Boolean =
         world.get() === level && piles.any {
-            now < it.until && (id == null || it.id == id) && pos.distSqr(it.origin) <= 36.0
+            val recent = now < it.until || (id != null && tick < it.ignoreUntilTick)
+            recent && (id == null || it.id == id) && pos.distSqr(it.origin) <= 36.0
         }
 
     @Synchronized
@@ -72,12 +75,14 @@ internal class PickupRoutes(private val client: Minecraft, private val navigatio
         piles.clear()
     }
 
-    fun discarded(origin: BlockPos, id: String) {
-        piles.remember(client.level ?: return, origin, id, System.currentTimeMillis())
+    fun discarded(origin: BlockPos, id: String, helper: Boolean) {
+        val level = client.level ?: return
+        piles.remember(level, origin, id, System.currentTimeMillis(), level.levelData.gameTime, helper)
     }
 
     fun recentDump(pos: BlockPos, id: String? = null): Boolean {
-        return piles.near(client.level ?: return false, pos, id, System.currentTimeMillis())
+        val level = client.level ?: return false
+        return piles.near(level, pos, id, System.currentTimeMillis(), level.levelData.gameTime)
     }
 
     // Called on the client thread by the task, auto-collection and the nearby state snapshot.

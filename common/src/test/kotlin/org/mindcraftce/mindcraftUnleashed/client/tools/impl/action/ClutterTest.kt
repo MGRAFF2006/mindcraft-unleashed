@@ -94,14 +94,30 @@ class ClutterTest {
         val level = Any()
         val piles = DiscardedPiles()
         val point = BlockPos(277, -54, -633)
-        piles.remember(level, point, rock, 1000)
-        assertTrue(piles.near(level, point, null, 1500))
-        assertTrue(piles.near(level, point.north(4), rock, 2000))
-        assertFalse(piles.near(level, point.north(4), "obsidian", 2000))
-        assertFalse(piles.near(level, point.north(7), rock, 2000))
-        assertFalse(piles.near(Any(), point, rock, 2000))
-        assertFalse(piles.near(level, point, rock, 91000))
+        piles.remember(level, point, rock, 1000, tick = 100, helper = false)
+        assertTrue(piles.near(level, point, null, 1500, tick = 200))
+        assertTrue(piles.near(level, point.north(4), rock, 2000, tick = 200))
+        assertFalse(piles.near(level, point.north(4), "obsidian", 2000, tick = 200))
+        assertFalse(piles.near(level, point.north(7), rock, 2000, tick = 200))
+        assertFalse(piles.near(Any(), point, rock, 2000, tick = 200))
+        assertFalse(piles.near(level, point, rock, 91000, tick = 200))
         piles.clear()
-        assertFalse(piles.near(level, point, rock, 2500))
+        assertFalse(piles.near(level, point, rock, 2500, tick = 200))
+    }
+
+    @Test
+    fun helperStillIgnoresClutterAfterFishingWithoutBlockingAnotherTossOrOtherItems() {
+        val level = Any()
+        val piles = DiscardedPiles()
+        val point = BlockPos(297, 64, -597)
+        piles.remember(level, point, rock, 0, tick = 100, helper = true)
+        val pile = point.north(3)
+        assertFalse(piles.near(level, point, null, 271000, tick = 5520))
+        assertFalse(piles.near(level, pile, "cod", 271000, tick = 5520))
+        piles.remember(level, point, "dirt", 271000, tick = 5520, helper = true)
+        assertTrue(piles.near(level, pile, rock, 271000, tick = 5520))
+        // Paused game time does not age dropped items.
+        assertTrue(piles.near(level, pile, rock, 500000, tick = 5520))
+        assertFalse(piles.near(level, pile, rock, 510000, tick = 6200))
     }
 }
