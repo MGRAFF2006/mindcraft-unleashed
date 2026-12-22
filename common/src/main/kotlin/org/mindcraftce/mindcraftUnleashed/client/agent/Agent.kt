@@ -26,6 +26,8 @@ import org.mindcraftce.mindcraftUnleashed.client.knowledge.Knowledge
 import org.mindcraftce.mindcraftUnleashed.client.knowledge.packdev.PackDevLane
 import org.mindcraftce.mindcraftUnleashed.client.knowledge.research.ResearchBot
 import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
+import org.mindcraftce.mindcraftUnleashed.core.api.PlanningService
+import org.mindcraftce.mindcraftUnleashed.client.llm.LlmProvider
 import org.mindcraftce.mindcraftUnleashed.client.awaitUntil
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.core.config.AgentMode
@@ -131,6 +133,8 @@ class Agent(
     val dataDir: Path = gameDir.resolve("mindcraft")
 
     val budget = BudgetGuard({ config.llm.budget }, store = BudgetDayFile(dataDir.resolve("budget.json")), onChange = ::onBudgetChange)
+    internal val planner = PlanningService(budget) { LlmProvider.create(it) }
+    internal val operator = OperatorSession(this)
     override val llmPaused: Boolean get() = budget.paused
 
     // has to exist before llms since it wraps every role's client
@@ -529,6 +533,7 @@ class Agent(
     override fun madeProgressWithin(ms: Long) = navigation.madeProgressWithin(ms)
 
     fun start() {
+        worldPulse = null
         navigation.forgetFailedTargets()
         pickups.reset()
         ConfigValidation.warningsFor(config, configRefs.warnings).forEach { logger.warn("Config: {}", it) }
@@ -1117,6 +1122,7 @@ class Agent(
     }
 
     fun stopTask() {
+        planner.cancelBrief()
         taskLoop.stop()
         retireDirective(currentDirective, "stopped")
         lastBlockedReason = null

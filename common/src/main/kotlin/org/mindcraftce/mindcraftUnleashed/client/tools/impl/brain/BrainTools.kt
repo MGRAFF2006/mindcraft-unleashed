@@ -3,6 +3,7 @@ package org.mindcraftce.mindcraftUnleashed.client.tools.impl.brain
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.agent.MilestonePlanning
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.tools.Tool
 import org.mindcraftce.mindcraftUnleashed.client.tools.ToolRegistry
@@ -43,11 +44,7 @@ import org.mindcraftce.mindcraftUnleashed.core.vision.CaptureViewSpec
 object DirectTaskTool : Tool, ToolSpec by BrainToolContracts.DIRECT_TASK {
     override suspend fun execute(agent: Agent, args: Map<String, Any?>): String {
         val directive = BrainToolContracts.directive(args) ?: return "directTask needs an 'objective'"
-        val warning = agent.submitDirective(directive)
-        return (warning?.let { "WARNING: $it\n" } ?: "") +
-            "Task assigned: ${directive.objective}" +
-            " (model: ${agent.taskModelLabelFor(agent.currentDirective)})" +
-            (directive.allowedTools?.let { " (tools: ${it.joinToString()})" } ?: "")
+        return MilestonePlanning.dispatch(agent, directive)
     }
 }
 
@@ -264,7 +261,7 @@ object BrainToolRegistry {
             SetPlaystyleTool, BasePlanTool,
             SetGoalTool, AddSubGoalTool, GoalCompleteTool, GoalProgressTool, PauseGoalTool, ResumeGoalTool,
             EnvironmentTool, WebSearchTool, ScanAreaTool, InspectNetworkTool,
-            ReportGapTool, KnowledgeTool, AskResearcherTool, RecipeTool, RememberTool, RecallTool, ForgetTool, PlanObtainTool,
+            ReportGapTool, KnowledgeTool, AskResearcherTool, RecipeTool, RememberTool, RecallTool, ForgetTool, PlanObtainTool, PlanStepTool,
             BrainCaptureViewTool
         ).forEach { tools[it.name] = it }
     }

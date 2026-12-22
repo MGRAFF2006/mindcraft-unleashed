@@ -192,7 +192,7 @@ class Prompter(private val agent: Agent) {
             }
             if (d.briefing.isNotBlank()) {
                 appendLine()
-                appendLine("What you need to know for this task (looked up by the Brain; trust it):")
+                appendLine("Briefing and suggestions. Follow the objective and constraints. Adapt to observed facts:")
                 appendLine(d.briefing)
             }
             if (extraTools.isNotEmpty()) {

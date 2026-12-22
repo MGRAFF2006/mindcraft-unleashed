@@ -1446,6 +1446,7 @@ public final class org/mindcraftce/mindcraftUnleashed/core/agent/TaskLoop {
 	public final fun getTurnHandoff ()Ljava/lang/String;
 	public final fun isProcessing ()Z
 	public final fun removeQueuedNotesFrom (Ljava/lang/String;)V
+	public final fun requestContextRefresh ()Z
 	public final fun reset ()V
 	public final fun run (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun runExternalToolCall (Ljava/lang/String;Ljava/util/Map;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;

@@ -24,7 +24,8 @@ import org.mindcraftce.mindcraftUnleashed.client.knowledge.research.ResearchQues
 import org.mindcraftce.mindcraftUnleashed.client.knowledge.research.ResearchState
 import org.mindcraftce.mindcraftUnleashed.client.knowledge.research.ResearchStatus
 import org.mindcraftce.mindcraftUnleashed.client.llm.EndpointProbe
-import org.mindcraftce.mindcraftUnleashed.client.llm.LlmProvider
+import org.mindcraftce.mindcraftUnleashed.client.agent.OperatorSession
+import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.platform.BuildInfo
 import org.mindcraftce.mindcraftUnleashed.client.platform.Platform
 import org.mindcraftce.mindcraftUnleashed.client.scripting.LayerChange
@@ -111,6 +112,11 @@ object ApiRoutes {
                 put("version", BuildInfo.version)
                 put("commit", BuildInfo.commit)
                 put("connected", player != null)
+                agent.operator.scope?.let { scope ->
+                    put("operatorScope", scope)
+                    put("journeyMap", runBlocking { onMainThread { JourneyMapTiles.source(agent.client) != null } })
+                }
+                put("planning", agent.brain.isThinking)
                 put("paused", BrainEventBus.isPaused.get())
                 BrainEventBus.pendingIntervention?.let { request ->
                     putJsonObject("intervention") {
@@ -150,6 +156,23 @@ object ApiRoutes {
             })
         }
 
+        route("/api/world/tile", authKey, "GET") { ex ->
+            val scope = ex.requestHeaders.getFirst("X-Operator-Scope") ?: throw BadRequest("Missing world scope")
+            val dimension = ex.query("dimension") ?: throw BadRequest("Missing dimension")
+            fun region(key: String) = ex.query(key)?.toIntOrNull()?.takeIf { it in -58594..58593 }
+                ?: throw BadRequest("Invalid region coordinate")
+            val x = region("x")
+            val z = region("z")
+            fun matches() = scope == agent.operator.scope && dimension == agent.client.level?.dimension()?.identifier()?.path
+            val source = runBlocking { onMainThread { if (matches()) JourneyMapTiles.source(agent.client) else null } }
+            val tile = source?.let { JourneyMapTiles.tile(it, x, z) }
+            ex.responseHeaders.set("Cache-Control", "no-store")
+            if (tile == null || !matches()) return@route sendError(ex, 404, "Surface tile unavailable")
+            ex.responseHeaders.set("Content-Type", "image/png")
+            ex.sendResponseHeaders(200, tile.size.toLong())
+            ex.responseBody.use { it.write(tile) }
+        }
+
         route("/api/inventory", authKey, "GET") { ex -> sendText(ex, 200, agent.botState.getInventoryText()) }
 
         route("/api/inventory.json", authKey, "GET") { ex ->
@@ -185,7 +208,7 @@ object ApiRoutes {
             })
         }
 
-        val planner = PlanningService(agent.budget) { LlmProvider.create(it) }
+        val planner = agent.planner
         route("/api/plan", authKey, "POST") { ex ->
             val type = ex.requestHeaders.getFirst("Content-Type")?.substringBefore(';')?.trim()
             if (!type.equals("application/json", ignoreCase = true)) {
@@ -193,13 +216,47 @@ object ApiRoutes {
             }
             val body = ex.requestBody.readNBytes(PlanningService.MAX_BYTES + 1)
             val requestId = ex.requestHeaders.getFirst("X-Plan-Request")
-            val result = runBlocking { planner.plan(agent.llmConfig, body, requestId) }
+            val scope = ex.requestHeaders.getFirst("X-Operator-Scope")
+            val snapshot = if (scope == null) null else {
+                runBlocking { onMainThread { if (agent.operator.scope == scope) agent.operator.snapshot() else null } }
+                    ?: return@route sendError(ex, 409, "World changed. Review your draft before sending.")
+            }
+            val result = runBlocking { planner.plan(agent.llmConfig, body, requestId, snapshot) }
             sendJson(ex, result.status, result.body)
         }
 
         route("/api/plan/cancel", authKey, "POST") { ex ->
             val requestId = ex.requestHeaders.getFirst("X-Plan-Request") ?: throw BadRequest("Missing request ID")
             sendJson(ex, 200, buildJsonObject { put("cancelled", planner.cancel(requestId)) })
+        }
+
+        route("/api/operator", authKey, "POST") { ex ->
+            val scope = ex.requestHeaders.getFirst("X-Operator-Scope") ?: throw BadRequest("Missing world scope")
+            val message = ex.jsonBody().required("message").trim()
+            if (message.isEmpty() || message.length > OperatorSession.MAX_GOAL_LENGTH)
+                throw BadRequest("Enter a goal of 1 to ${OperatorSession.MAX_GOAL_LENGTH} characters.")
+            val error = runBlocking {
+                onMainThread {
+                    when {
+                        scope != agent.operator.scope -> "World changed. Review your goal before sending."
+                        !config.behavior.brainEnabled -> "Enable the Brain to coordinate a goal."
+                        agent.llmPaused -> "The model budget is exhausted."
+                        BrainEventBus.pendingIntervention != null -> "Review the pending action first."
+                        else -> { agent.operator.runGoal(message); null }
+                    }
+                }
+            }
+            if (error != null) return@route sendError(ex, 409, error)
+            sendJson(ex, 202, buildJsonObject { put("status", "accepted"); put("goal", message) })
+        }
+
+        route("/api/worker/refresh", authKey, "POST") { ex ->
+            val scope = ex.requestHeaders.getFirst("X-Operator-Scope") ?: throw BadRequest("Missing world scope")
+            val scheduled = runBlocking {
+                onMainThread { scope == agent.operator.scope && agent.taskLoop.requestContextRefresh() }
+            }
+            if (!scheduled) return@route sendError(ex, 409, "No active worker in this world.")
+            sendJson(ex, 202, """{"status":"scheduled"}""")
         }
 
         route("/api/chat", authKey, "POST") { ex ->
@@ -252,8 +309,7 @@ object ApiRoutes {
         }
 
         route("/api/stop", authKey) { ex ->
-            agent.stopTask()
-            agent.selfPrompter.stop()
+            runBlocking { onMainThread { agent.operator.stop() } }
             sendJson(ex, 200, """{"status":"stopped"}""")
         }
 
