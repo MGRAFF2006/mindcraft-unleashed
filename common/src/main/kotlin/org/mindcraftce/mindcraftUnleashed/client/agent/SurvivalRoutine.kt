@@ -24,7 +24,7 @@ internal class SurvivalRoutine private constructor(
     companion object {
         private fun eligible(agent: Agent) = with(agent) {
             config.behavior.fastMacros && config.behavior.agentMode == AgentMode.HELPER &&
-                client.singleplayerServer != null && client.gameMode?.playerMode == GameType.SURVIVAL &&
+                client.singleplayerServer?.isPublished == false && client.gameMode?.playerMode == GameType.SURVIVAL &&
                 currentDimension() == WorldPos.OVERWORLD && !disconnected && !recoveryInFlight
         }
 
