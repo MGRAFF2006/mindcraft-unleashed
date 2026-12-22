@@ -6,6 +6,7 @@ import net.minecraft.core.BlockPos
 import net.minecraft.core.Direction
 import net.minecraft.world.item.ItemStack
 import net.minecraft.world.level.Level
+import net.minecraft.world.level.block.Blocks
 import java.lang.ref.WeakReference
 
 // A pile can contain many entities. Remember the failed approach to the cell, not each stack.
@@ -61,14 +62,23 @@ internal class PickupRoutes(private val client: Minecraft, private val navigatio
 
         // Baritone can dig out a goal block. Never send it into solid blocks just to pick up a drop.
         fun hasStandingRoom(level: Level, pos: BlockPos): Boolean {
-            if (Hazards.isBurnHazard(level, pos) || Hazards.isBurnHazard(level, pos.below())) return false
-            val shape = level.getBlockState(pos).getCollisionShape(level, pos)
+            val state = level.getBlockState(pos)
+            // A drop can share a chest's cell because its lid is below a full block.
+            if (state.hasBlockEntity() || dangerous(level, pos) || dangerous(level, pos.below())) return false
+            val shape = state.getCollisionShape(level, pos)
             val height = if (shape.isEmpty) 0.0 else shape.max(Direction.Axis.Y)
             return fits(
                 height, supported = Hazards.holds(level, pos.below()) || Hazards.isWater(level, pos),
                 clearAbove = Hazards.isPassable(level, pos.above()),
                 clearHigher = Hazards.isPassable(level, pos.above(2))
             )
+        }
+
+        private fun dangerous(level: Level, pos: BlockPos): Boolean {
+            val block = level.getBlockState(pos).block
+            return Hazards.isBurnHazard(level, pos) || block === Blocks.CAMPFIRE || block === Blocks.SOUL_CAMPFIRE ||
+                block === Blocks.MAGMA_BLOCK || block === Blocks.CACTUS || block === Blocks.SWEET_BERRY_BUSH ||
+                block === Blocks.POWDER_SNOW || block === Blocks.WITHER_ROSE
         }
 
         // Carpet or a bottom slab can be the floor, provided a standing player still fits.
