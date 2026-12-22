@@ -1,6 +1,8 @@
 package org.mindcraftce.mindcraftUnleashed.client.agent
 
+import net.minecraft.resources.Identifier
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -26,6 +28,17 @@ class SupplyCheckTest {
             ready.copy(inventory = inputs + ("coal" to 1)), ready.copy(inventory = inputs + ("torch" to 2)))) {
             assertEquals("goToYLevel", (requireNotNull(SurvivalRoute.parse(request)).next(s) as Call).name)
         }
+    }
+
+    @Test fun guardLavaAndObsidianRoutesWithoutBlockingWaterOrUnrelatedBlocks() {
+        for (name in listOf("lava", ":lava", "minecraft:lava", "obsidian", "minecraft:obsidian")) {
+            assertTrue(ObtainTool.lavaDestination(Identifier.parse(name)))
+        }
+        for (name in listOf("water", "mod:lava", "mod:obsidian", "crying_obsidian", "chest")) {
+            assertFalse(ObtainTool.lavaDestination(Identifier.parse(name)))
+        }
+        val shelter = requireNotNull(ObtainTool.lavaTripBlocker(10, 5.29f, 61, canEat = false, full = true))
+        assertTrue("open ground" in shelter && "fish" in shelter)
     }
 
     @Test fun prioritizesRecoveryWhenTableWouldStartAnotherLavaTrip() {

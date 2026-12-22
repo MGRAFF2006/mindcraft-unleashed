@@ -63,6 +63,7 @@ object ExploreTool : TypedTool {
 
         val startMs = System.currentTimeMillis()
         val blockId = findBlock?.let { Identifier.parse(it) }
+        if (blockId != null) ObtainTool.lavaTravelBlocker(agent, blockId)?.let { return it }
         val nav = if (findBlock == null && targets.isEmpty()) agent.navigation.exploreOutcome(targetX, targetZ)
         else agent.navigation.exploreUntilFoundOutcome(targetX, targetZ) {
             sightingAt(SCAN_ENTITY_RADIUS) != null ||
