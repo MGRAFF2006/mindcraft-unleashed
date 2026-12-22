@@ -76,6 +76,18 @@ class ToolResultTest {
     }
 
     @Test
+    fun pickupStopsOverrideFailedMiningRoutesAndRetainVerifiedGains() {
+        val hazard = ToolResult.blocked("Stopped", "lava", ToolCodes.BLOCKED)
+        val stop = MiningOutcome.pickupStop("stone", 0, "nothing", hazard)!!
+        assertEquals(ToolStatus.BLOCKED, stop.status)
+        assertEquals("lava", stop.blocker)
+        assertEquals(ToolStatus.PARTIAL, MiningOutcome.pickupStop("stone", 1, "1 cobblestone", hazard)!!.status)
+        val cancelled = ToolResult.cancelled("manual")
+        assertEquals(ToolStatus.CANCELLED, MiningOutcome.pickupStop("stone", 1, "1 cobblestone", cancelled)!!.status)
+        assertEquals(ToolStatus.PARTIAL, mined(PathResult.FAILED, got = 3).status)
+    }
+
+    @Test
     fun miningOutcomesAreTyped() {
         assertEquals(ToolResult.ok("Mined from stone: 3 cobblestone"), mined(PathResult.SUCCESS, got = 3))
         assertEquals(ToolCodes.NO_TARGET_DROPS, mined(PathResult.SUCCESS, got = 0).code)

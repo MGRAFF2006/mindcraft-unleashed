@@ -7,6 +7,7 @@ import net.minecraft.world.level.block.Blocks
 import org.mindcraftce.mindcraftUnleashed.client.skills.PathResult
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
 
 // target drops vs stuff dug while tunneling
 object MiningOutcome {
@@ -98,13 +99,22 @@ object MiningOutcome {
             knowsDrops -> ToolResult.failed(zeroTargetMessage(label, gains, timedOut = true), ToolCodes.NO_TARGET_DROPS)
             else -> ToolResult.partial("Mining timed out ($gains so far)", ToolCodes.TIMEOUT)
         }
-        PathResult.FAILED -> failure(PathResult.FAILED)
+        PathResult.FAILED -> if (got > 0) ToolResult.partial("Mining route failed ($gains so far)", ToolCodes.INCOMPLETE)
+            else failure(PathResult.FAILED)
         PathResult.CANCELLED -> interrupted(label, got, gains, hazard)
         PathResult.TOO_FAR -> if (got > 0) {
             val stop = failure(PathResult.TOO_FAR)
             ToolResult.partial("Mined $gains, then ${stop.text.replaceFirstChar { it.lowercase() }}", ToolCodes.TOO_FAR)
         } else failure(PathResult.TOO_FAR)
         PathResult.NO_BARITONE -> ToolResult.failed("Baritone not available", ToolCodes.NO_BARITONE)
+    }
+
+    internal fun pickupStop(label: String, got: Int, gains: String, pickup: ToolResult?): ToolResult? = when {
+        pickup == null -> null
+        pickup.status == ToolStatus.CANCELLED -> interrupted(label, got, gains, null)
+        pickup.code == ToolCodes.BLOCKED -> interrupted(label, got, gains, pickup.blocker ?: pickup.text)
+        pickup.status == ToolStatus.BLOCKED && got == 0 -> pickup
+        else -> null
     }
 
     internal fun interrupted(label: String, got: Int, gains: String, hazard: String?): ToolResult = when {

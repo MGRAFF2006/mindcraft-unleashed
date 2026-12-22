@@ -10,12 +10,25 @@ import org.junit.jupiter.api.Test
 class HazardAbortGuardTest {
 
     @Test
+    fun ordinaryMiningTimeoutEnablesOneStationaryAttemptButManualStopDoesNot() {
+        val guard = HazardAbortGuard()
+        val pos = BlockPos(4, 68, 11)
+        val names = listOf("oak_log")
+        guard.recordMineOutcome(names, "overworld", pos, PathOutcome(PathResult.CANCELLED, StopCause(StopKind.STOPPED, "stop", pos)))
+        assertNull(guard.recentMineAbort(names, "overworld", pos))
+        guard.recordMineOutcome(names, "overworld", pos, PathOutcome(PathResult.TIMEOUT))
+        val cause = guard.recentMineAbort(names, "overworld", pos)!!
+        assertTrue(guard.tryInPlaceOnce(cause, pos))
+        assertFalse(guard.tryInPlaceOnce(cause, pos))
+    }
+
+    @Test
     fun miningRecoveryFollowsTheActualStallAndExpiresAfterMovementOrWorldChange() {
         val guard = HazardAbortGuard()
         val start = BlockPos(4, 68, 11)
         val names = listOf("minecraft:mangrove_log", "oak_log")
         val cause = StopCause(StopKind.HAZARD, "No new ground", start, atMs = 1_000L)
-        guard.recordMineAbort(names, "overworld", start, cause)
+        guard.recordMineOutcome(names, "overworld", start, PathOutcome(PathResult.CANCELLED, cause))
         assertFalse(guard.tryInPlaceOnce(cause, start.east()))
         assertTrue(guard.tryInPlaceOnce(cause, start))
         assertFalse(guard.tryInPlaceOnce(cause, start))

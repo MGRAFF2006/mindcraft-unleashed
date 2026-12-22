@@ -22,9 +22,14 @@ object DropPickup {
     private const val IDLE_MS = 4_000L
     private const val MAX_DROPS = 6
 
-    suspend fun collect(agent: Agent, radius: Double, center: Vec3? = null, match: (ItemEntity) -> Boolean = { true }): Int {
+    suspend fun collect(agent: Agent, radius: Double, center: Vec3? = null, match: (ItemEntity) -> Boolean = { true }): Int =
+        afterSettling(agent, radius, center, match).picked
+
+    internal suspend fun afterSettling(
+        agent: Agent, radius: Double, center: Vec3? = null, match: (ItemEntity) -> Boolean
+    ): Report {
         delay(SETTLE_MS)
-        return sweep(agent, radius, center, match = match).picked
+        return sweep(agent, radius, center, match = match)
     }
 
     private data class Scan(

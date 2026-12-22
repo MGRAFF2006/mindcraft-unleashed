@@ -41,7 +41,7 @@ enum class PathResult {
     TOO_FAR
 }
 
-enum class StopKind { HAZARD, STOPPED, REPLACED, DISCONNECT }
+enum class StopKind { HAZARD, STOPPED, REPLACED, DISCONNECT, STALLED }
 
 data class StopCause(
     val kind: StopKind,
@@ -878,9 +878,18 @@ class HazardAbortGuard(
     // Baritone picks the vein. Changing only the quantity or order still asks for the same route.
     private fun mineTargets(names: List<String>) = names.map { it.removePrefix("minecraft:") }.toSet()
 
+    internal fun recordMineOutcome(names: List<String>, dimension: String, from: BlockPos, outcome: PathOutcome) {
+        val cause = when (outcome.result) {
+            PathResult.TIMEOUT -> StopCause(StopKind.STALLED, "Mining timed out. Move to another source.", from)
+            PathResult.CANCELLED -> outcome.cause ?: return
+            else -> return
+        }
+        recordMineAbort(names, dimension, from, cause)
+    }
+
     @Synchronized
     internal fun recordMineAbort(names: List<String>, dimension: String, from: BlockPos, cause: StopCause) {
-        if (cause.kind != StopKind.HAZARD || cause.pos == null) return
+        if (cause.pos == null || (cause.kind != StopKind.HAZARD && cause.kind != StopKind.STALLED)) return
         prune(cause.atMs)
         mineAborts.add(MineAbort(mineTargets(names), dimension, from.immutable(), cause))
     }
