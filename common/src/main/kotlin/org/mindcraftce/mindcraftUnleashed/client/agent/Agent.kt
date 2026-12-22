@@ -618,7 +618,6 @@ class Agent(
     }
 
     fun tick() {
-        inventoryOps.tickMeal()
         deathWatcher.tick()
         modeRunner.tick()
         idleLook.tick(client)

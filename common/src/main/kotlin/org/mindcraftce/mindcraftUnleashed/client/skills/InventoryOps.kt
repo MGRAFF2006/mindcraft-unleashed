@@ -86,6 +86,7 @@ class InventoryOps @JvmOverloads constructor(
     // Release on the client tick, before vanilla processes the next right click.
     private val meal = MealHold { client.options.keyUse.isDown = it }
     internal fun tickMeal() = meal.tick()
+    internal fun releaseMeal() = meal.release()
 
     internal fun canStartMeal(): Boolean {
         val p = client.player ?: return false

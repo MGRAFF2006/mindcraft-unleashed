@@ -97,6 +97,11 @@ object ClientHooks {
         }
     }
 
+    // Apply server-side item completion before vanilla processes held use this tick.
+    fun onClientTickStart() {
+        agent?.inventoryOps?.tickMeal()
+    }
+
     fun onClientTickEnd(client: Minecraft) {
         watchForExit()
         agent?.tick()
@@ -160,6 +165,7 @@ object ClientHooks {
         // Retire the entire session, including its coroutine scopes and HTTP handlers.
         // Reconnecting creates a fresh agent and restores only the joined world's memory.
         val previous = agent
+        previous?.inventoryOps?.releaseMeal()
         agent = null
         apiServer?.stop()
         apiServer = null
