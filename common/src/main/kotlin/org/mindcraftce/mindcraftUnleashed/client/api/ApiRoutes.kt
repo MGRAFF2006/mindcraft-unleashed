@@ -133,9 +133,22 @@ object ApiRoutes {
                 put("version", BuildInfo.version)
                 put("commit", BuildInfo.commit)
                 put("connected", player != null)
-                agent.operator.scope?.let { scope ->
-                    put("operatorScope", scope)
-                    put("journeyMap", runBlocking { onMainThread { JourneyMapTiles.source(agent.client) != null } })
+                runBlocking {
+                    onMainThread {
+                        val client = agent.client
+                        put("dimension", client.level?.dimension()?.identifier()?.toString() ?: "unknown")
+                        agent.operator.scope?.let { scope ->
+                            put("operatorScope", scope)
+                            put("journeyMap", JourneyMapTiles.source(client) != null)
+                            put("multiplayer", client.currentServer != null && !client.hasSingleplayerServer())
+                            BlueMap.mapId(client)?.let { id ->
+                                putJsonObject("blueMap") {
+                                    put("id", id)
+                                    put("player", client.player?.uuid?.toString())
+                                }
+                            }
+                        }
+                    }
                 }
                 put("planning", agent.brain.isThinking)
                 put("paused", BrainEventBus.isPaused.get())
@@ -165,7 +178,6 @@ object ApiRoutes {
                 put("objective", agent.currentDirective?.objective ?: "")
                 put("taskModel", agent.taskModelLabelFor(agent.currentDirective))
                 put("brain_enabled", config.behavior.brainEnabled)
-                put("dimension", agent.client.level?.dimension()?.identifier()?.toString() ?: "unknown")
                 put("biome", agent.worldReader.getBiome())
                 put("time", agent.worldReader.getTimeOfDayName())
                 put("weather", agent.worldReader.getWeather())
