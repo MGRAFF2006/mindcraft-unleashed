@@ -1143,11 +1143,15 @@ class Agent(
     }
 
     fun stopTask() {
+        stopWorker()
+        actionManager.interrupt()
+    }
+
+    internal fun stopWorker() {
         planner.cancelBrief()
         taskLoop.stop()
         retireDirective(currentDirective, "stopped")
         lastBlockedReason = null
-        actionManager.interrupt()
     }
 
     private fun retireDirective(directive: TaskDirective?, outcome: String) {

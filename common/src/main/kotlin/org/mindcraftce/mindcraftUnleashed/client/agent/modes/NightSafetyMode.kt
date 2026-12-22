@@ -222,15 +222,16 @@ class NightSafetyMode : Mode {
         if (!reflexPending) {
             // Try only the new site once. Discard a pending worker reply before it can cancel shelter.
             val context = currentCoroutineContext()
-            val retry = onMainThread {
-                val current = readContext(agent) ?: return@onMainThread false
+            val ticket = onMainThread {
+                val current = readContext(agent) ?: return@onMainThread null
                 val processing = agent.isProcessing
-                if (!context.isActive || !retryDue(agent, current, processing)) return@onMainThread false
-                if (processing) agent.stopTask()
+                if (!context.isActive || !retryDue(agent, current, processing)) return@onMainThread null
+                val reserved = agent.actionManager.reserveIdle() ?: return@onMainThread null
+                if (processing) agent.stopWorker()
                 failedShelter = null
-                true
+                reserved
             }
-            if (retry) agent.actionManager.execute(ShelterTool, emptyMap())
+            if (ticket != null) agent.actionManager.executeReserved(ShelterTool, ticket)
             return
         }
         if (NightSchedule.canStayOut(ctx)) return

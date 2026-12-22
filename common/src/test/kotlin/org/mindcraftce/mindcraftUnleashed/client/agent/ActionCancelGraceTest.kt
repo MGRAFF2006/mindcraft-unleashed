@@ -24,6 +24,32 @@ class ActionCancelGraceTest {
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
     @Test
+    fun idleRetryYieldsToQueuedAndRunningActionsAndStop() = runBlocking {
+        val gate = ActionGate()
+        val retry = checkNotNull(gate.reserveIdle())
+        val meal = gate.ticket()
+        assertEquals(null, gate.reserveIdle())
+        val eating = async(start = CoroutineStart.LAZY) { "ate" }
+        assertTrue(gate.register(meal, eating))
+        val stale = async(start = CoroutineStart.LAZY) { error("retry replaced meal") }
+        assertTrue(!gate.register(retry, stale))
+        assertTrue(stale.isCancelled)
+        assertEquals(null, gate.reserveIdle())
+        assertEquals("ate", eating.await())
+        gate.clear(eating)
+        gate.finish(meal)
+
+        val stopped = checkNotNull(gate.reserveIdle())
+        gate.interrupt()
+        val blocked = async(start = CoroutineStart.LAZY) { error("retry ran after stop") }
+        assertTrue(!gate.register(stopped, blocked))
+        assertTrue(blocked.isCancelled)
+        val allowed = async(start = CoroutineStart.LAZY) { "safe" }
+        assertTrue(gate.register(checkNotNull(gate.reserveIdle()), allowed))
+        assertEquals("safe", allowed.await())
+    }
+
+    @Test
     fun interruptInvalidatesSafetyWaitLockWaitAndRegisteredJobs() = runBlocking {
         val gate = ActionGate()
         val safety = gate.ticket()
