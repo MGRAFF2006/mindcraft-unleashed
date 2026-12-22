@@ -88,6 +88,7 @@ class TaskLoopTest {
         private val tools = listOf(
             FakeTool("mine", true, "block", "count"),
             FakeTool("craft", true, "item", "count"),
+            FakeTool("obtain", true, "item", "count"),
             FakeTool("look", false),
             FakeTool("taskDone", false, "summary"),
             FakeTool("requestTools", false, "names", "reason"),
@@ -1120,6 +1121,59 @@ class TaskLoopTest {
         assertEquals("No pickaxe.\n[Δ inv: no change]", results[1])
         assertEquals("mine: need iron_pickaxe", h.blocker)
         assertTrue(h.goalManager.getActiveGoal()!!.progressLog.any { it.startsWith("trade: Traded for 6 bread.") })
+    }
+
+    private val oneObsidian = "obtain" to """{"item":"obsidian","count":1}"""
+    private val heldObsidian = ToolResult.ok("Already holding 3. For one more use count=4.", ToolCodes.NO_PROGRESS)
+
+    @Test
+    fun repeatedSatisfiedTotalsReturnTheCorrectionToTheBrainWithoutLoggingProgress() {
+        val h = host(BehaviorConfig(maxRepeatedToolFailures = 3))
+        h.restrictTools = false
+        h.goalManager.addGoal("Craft enchanting table")
+        h.inventory = "obsidian x3"
+        h.onTypedTool = { _, _ -> heldObsidian }
+        val wrapped = "useTool" to """{"name":"obtain","args":"{\"count\":1,\"item\":\"obsidian\"}"}"""
+        h.script = { listOf(calls(oneObsidian), calls(wrapped), calls(oneObsidian), calls(done))[it] }
+        h.run()
+
+        assertEquals(3, h.requests.size)
+        assertEquals("blocked", endReason)
+        assertEquals("already_held", circuitBreakers.single().data["trigger"])
+        assertTrue("count=4" in h.blocker!!)
+        assertTrue(h.historyText().any { "Do not repeat" in it && "count=4" in it })
+        assertTrue(h.goalManager.getActiveGoal()!!.progressLog.none { "Already holding" in it })
+    }
+
+    @Test
+    fun aCorrectedTotalResetsTheAlreadyHeldLoop() {
+        val h = host(BehaviorConfig(maxRepeatedToolFailures = 2))
+        h.restrictTools = false
+        h.inventory = "obsidian x3"
+        h.onTypedTool = { _, args ->
+            if (args["count"].toString() == "4") {
+                h.inventory = "obsidian x4"
+                ToolResult.ok("Gathered one obsidian")
+            } else heldObsidian
+        }
+        val four = "obtain" to """{"item":"obsidian","count":4}"""
+        h.script = { listOf(calls(oneObsidian), calls(four), calls(oneObsidian), calls(done))[it] }
+        h.run()
+        assertEquals("done", endReason)
+        assertTrue(circuitBreakers.isEmpty())
+    }
+
+    @Test
+    fun unmarkedSuccessAndDisabledRepeatLimitAllowRepeatedTotals() {
+        for (limit in listOf(0, 2)) {
+            val h = host(BehaviorConfig(maxRepeatedToolFailures = limit))
+            h.restrictTools = false
+            h.onTypedTool = { _, _ -> if (limit == 0) heldObsidian else ToolResult.ok(heldObsidian.text) }
+            h.script = { if (it < 3) calls(oneObsidian) else calls(done) }
+            h.run()
+            assertEquals("done", turnEnds.last().data["end_reason"])
+        }
+        assertTrue(circuitBreakers.isEmpty())
     }
 
     @Test

@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test
 import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionRegistry
 import org.mindcraftce.mindcraftUnleashed.client.skills.CraftPlanner
 import org.mindcraftce.mindcraftUnleashed.client.skills.RecipeResolver
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
 
 class AcquisitionRunnerTest {
     private val iron = Identifier.parse("iron_ingot")
@@ -35,11 +36,13 @@ class AcquisitionRunnerTest {
 
     @Test
     fun distinguishAnAlreadyMetTargetFromAnAdditionalAmount() {
-        val more = ObtainTool.alreadyHeldMessage("obsidian", have = 3, count = 1)
-        assertTrue("No obsidian gathered" in more && "Already holding 3" in more)
-        assertTrue("""obtain(item="obsidian", count=4)""" in more)
-        val exact = ObtainTool.alreadyHeldMessage("diamond_pickaxe", have = 1, count = 1)
-        assertTrue("Already holding 1" in exact && "obtain(" !in exact)
+        val more = ObtainTool.alreadyHeldResult("obsidian", have = 3, count = 1)
+        assertTrue(more.succeeded)
+        assertEquals(ToolCodes.NO_PROGRESS, more.code)
+        assertTrue("No obsidian gathered" in more.text && "Already holding 3" in more.text)
+        assertTrue("""obtain(item="obsidian", count=4)""" in more.text)
+        val exact = ObtainTool.alreadyHeldResult("diamond_pickaxe", have = 1, count = 1)
+        assertTrue("Already holding 1" in exact.text && "obtain(" !in exact.text)
     }
 
     @Test
