@@ -37,6 +37,10 @@ internal class PlanningService(private val budget: BudgetGuard, private val crea
     private val active = AtomicReference<Active?>()
     private var cached: Pair<LlmConfig, LlmClient>? = null
 
+    fun cancelBrief() {
+        active.get()?.takeIf { it.background }?.job?.cancel()
+    }
+
     fun cancel(requestId: String): Boolean {
         val request = active.get() ?: return false
         if (requestId.isBlank() || request.id != requestId || !request.job.isActive) return false

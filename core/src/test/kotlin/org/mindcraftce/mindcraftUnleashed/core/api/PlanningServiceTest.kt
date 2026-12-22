@@ -103,6 +103,19 @@ class PlanningServiceTest {
     }
 
     @Test
+    fun stoppingPlayerWorkCancelsOnlyTheCurrentBrief() = runBlocking {
+        val waiting = CompletableDeferred<Unit>()
+        respond = { waiting.await(); answer }
+        val step = async(start = CoroutineStart.UNDISPATCHED) { service.brief(config, "Camp", "", "") }
+        service.cancelBrief()
+        withTimeout(3_000) { assertNull(step.await()) }
+        val conversation = async(start = CoroutineStart.UNDISPATCHED) { service.plan(config, request) }
+        service.cancelBrief()
+        waiting.complete(Unit)
+        assertEquals(200, conversation.await().status)
+    }
+
+    @Test
     fun adviceFailsClosedForUnsafeProvidersAndInvalidResponses() = runBlocking {
         for (provider in listOf("acp", "replay")) {
             assertNull(service.brief(config.copy(provider = provider), "Camp", "", ""))
