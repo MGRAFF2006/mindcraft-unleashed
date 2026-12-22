@@ -23,9 +23,13 @@ data class Goal(
     var waitingOn: String? = null
 )
 
-class GoalManager internal constructor(private val enchantedGear: (() -> EnchantedGear?)?) {
+class GoalManager {
     // External hosts without Minecraft inventory access retain manual goal completion.
-    constructor() : this(null)
+    private val enchantedGear: (() -> EnchantedGear?)?
+
+    constructor() { enchantedGear = null }
+
+    internal constructor(readGear: () -> EnchantedGear?) { enchantedGear = readGear }
 
     private val goals = mutableListOf<Goal>()
 
