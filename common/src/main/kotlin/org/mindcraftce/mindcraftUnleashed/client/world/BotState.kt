@@ -177,8 +177,11 @@ class BotState(private val client: Minecraft, private val worldReader: WorldRead
         return "Nearby entities:\n${lines.joinToString("\n")}"
     }
 
-    fun getCompactNearbyText(radius: Double = 32.0, canApproach: (BlockPos) -> Boolean): String =
-        formatCompactNearby(worldReader.getNearbyEntities(radius), canApproach)
+    fun getCompactNearbyText(
+        radius: Double = 32.0, discarded: (BlockPos, String) -> Boolean, canApproach: (BlockPos) -> Boolean
+    ): String = formatCompactNearby(worldReader.getNearbyEntities(radius).filterNot { entity ->
+        entity.drop?.let { discarded(BlockPos.containing(entity.pos), it.itemId) } == true
+    }, canApproach)
 
     fun getActionText(currentAction: String?): String = "Currently: ${currentAction ?: "idle"}"
 

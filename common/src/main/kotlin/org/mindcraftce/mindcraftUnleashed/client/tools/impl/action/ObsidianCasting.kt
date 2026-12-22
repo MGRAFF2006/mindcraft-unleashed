@@ -281,6 +281,9 @@ object ObsidianCasting {
     private val EMPTY_BUCKET = Identifier.parse("minecraft:bucket")
     private val IRON_INGOT = Identifier.parse("minecraft:iron_ingot")
 
+    // Tunnelling or crossing a discarded pile can fill a slot after obtain's initial check.
+    private suspend fun noRoom(agent: Agent) = ObtainTool.pickupBlocker(agent, OBSIDIAN)
+
     suspend fun cast(
         agent: Agent,
         n: Int,
@@ -301,16 +304,19 @@ object ObsidianCasting {
         mineExistingSafe(agent, n - have(), setOf(ObsidianTier.DRY_SOLID, ObsidianTier.SHALLOW_DROP), log)
         if (have() >= n) return null
 
+        noRoom(agent)?.let { return it }
         ensureFilledBucket(agent, "water_bucket", log, obtainSub)?.let { return it }
 
         mineExistingSafe(agent, n - have(), setOf(ObsidianTier.LAVA_CRUST_WET, ObsidianTier.LAVA_CRUST_DRY), log)
         if (have() >= n) return null
 
+        noRoom(agent)?.let { return it }
         if (agent.inventoryOps.countItem(LAVA_BUCKET) == 0 || n - have() >= 2) {
             castFromPool(agent, n, log, ::have)
             if (have() >= n) return null
         }
 
+        noRoom(agent)?.let { return it }
         return castInTroughMold(agent, n, log, obtainSub, ::have)
     }
 
@@ -324,6 +330,7 @@ object ObsidianCasting {
             mineExistingSafe(agent, n - have(), setOf(ObsidianTier.DRY_SOLID, ObsidianTier.SHALLOW_DROP), log)
             if (have() >= n) return null
         }
+        noRoom(agent)?.let { return it }
         val gold = agent.inventoryOps.countItem(Identifier.parse("gold_ingot"))
         val blocks = agent.inventoryOps.countItem(Identifier.parse("gold_block"))
         val nuggets = agent.inventoryOps.countItem(Identifier.parse("gold_nugget"))
@@ -407,7 +414,7 @@ object ObsidianCasting {
 
         var gained = 0
         for ((pos, tier) in candidates) {
-            if (gained >= needed) break
+            if (gained >= needed || noRoom(agent) != null) break
             if (onMainThread { !world.getBlockState(pos).`is`(Blocks.OBSIDIAN) }) continue
             val stand = onMainThread { findDryMiningStand(agent, world, pos, avoidTop = tier == ObsidianTier.SHALLOW_DROP || tier == ObsidianTier.LAVA_CRUST_DRY) }
                 ?: continue
@@ -415,6 +422,7 @@ object ObsidianCasting {
                 onMainThread { agent.client.player?.blockPosition()?.distManhattan(stand) ?: 99 } > 1
             ) continue
 
+            if (noRoom(agent) != null) break
             val before = agent.inventoryOps.countItem(OBSIDIAN)
             val waterPlaced = if (tier == ObsidianTier.LAVA_CRUST_DRY) placeCrustWater(agent, world, pos) else null
             if (tier == ObsidianTier.LAVA_CRUST_DRY && waterPlaced == null) continue
@@ -462,7 +470,7 @@ object ObsidianCasting {
         if (pools.isEmpty()) return
 
         for (pool in pools.take(2)) {
-            if (have() >= n) return
+            if (have() >= n || noRoom(agent) != null) return
             val rimPour = onMainThread {
                 val player = agent.client.player ?: return@onMainThread null
                 val lavaCells = collectPoolSurface(world, pool.spots.first().source)
@@ -510,7 +518,7 @@ object ObsidianCasting {
                 if (nav.result != PathResult.SUCCESS && onMainThread { agent.client.player?.blockPosition() } != rimPour.stand) return@preservingFluids
                 agent.building.centerOn(rimPour.stand)
 
-                if (!agent.inventoryOps.equip(WATER_BUCKET)) return@preservingFluids
+                if (noRoom(agent) != null || !agent.inventoryOps.equip(WATER_BUCKET)) return@preservingFluids
                 val poured = agent.blockInteraction.useBucketAt(WATER_BUCKET, rimPour.aim, ClipContext.Fluid.NONE) { hit ->
                     hit.blockPos == rimPour.rim && hit.direction == Direction.UP
                 }
@@ -601,7 +609,7 @@ object ObsidianCasting {
 
         var mined = 0
         for (target in ordered) {
-            if (have() >= goalTotal) break
+            if (have() >= goalTotal || noRoom(agent) != null) break
             val ready = onMainThread {
                 if (!world.getBlockState(target).`is`(Blocks.OBSIDIAN)) return@onMainThread false
                 if (Direction.Plane.HORIZONTAL.any { Hazards.isLava(world, target.relative(it)) }) return@onMainThread false
@@ -622,6 +630,7 @@ object ObsidianCasting {
             }
             agent.building.centerOn(stand)
 
+            if (noRoom(agent) != null) break
             val lavaBelow = onMainThread { Hazards.isLava(world, target.below()) }
             val before = have()
             if (!digObsidianSafe(agent, target)) continue
@@ -724,6 +733,7 @@ object ObsidianCasting {
 
         try {
             while (have() < n && attempts++ < maxAttempts) {
+                noRoom(agent)?.let { return it }
                 val currentSite = site?.takeIf { (c, f) -> onMainThread { isMoldIntact(world, c, f) } }
                     ?: run {
                         val prev = site
@@ -790,6 +800,7 @@ object ObsidianCasting {
                 }
 
                 while (have() < n && agent.inventoryOps.countItem(LAVA_BUCKET) > 0) {
+                    noRoom(agent)?.let { return it }
                     if (!onMainThread { world.getBlockState(cast).`is`(Blocks.OBSIDIAN) }) {
                         if (!pourMoldLava(agent, world, cast, facing)) {
                             lastBlocker = "lava pour missed the mold cell"

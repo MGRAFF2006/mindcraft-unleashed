@@ -215,16 +215,17 @@ object ObtainTool : TypedTool {
 
         // A trip to a shore or lava pool can take minutes. Verify pickup capacity first.
         if (id.namespace == "minecraft" && id.path in setOf("sugar_cane", "obsidian", "leather")) {
-            val stop = onMainThread {
-                val inventory = agent.client.player?.inventory ?: return@onMainThread "Not connected"
-                if (agent.client.singleplayerServer?.isPublished != false ||
-                    agent.client.gameMode?.playerMode != GameType.SURVIVAL) return@onMainThread null
-                val item = BuiltInRegistries.ITEM.getValue(id).defaultInstance
-                pickupBlocker(id.path, inventory.freeSlot, inventory.getSlotWithRemainingSpace(item))
-            }
-            if (stop != null) return stop
+            pickupBlocker(agent, id)?.let { return it }
         }
         return runLeaf(agent, planner, id, strategy, remaining, log, depth, pendingSteps)
+    }
+
+    internal suspend fun pickupBlocker(agent: Agent, id: Identifier): String? = onMainThread {
+        val inventory = agent.client.player?.inventory ?: return@onMainThread "Not connected"
+        if (agent.client.singleplayerServer?.isPublished != false ||
+            agent.client.gameMode?.playerMode != GameType.SURVIVAL) return@onMainThread null
+        val item = BuiltInRegistries.ITEM.getValue(id).defaultInstance
+        pickupBlocker(id.path, inventory.freeSlot, inventory.getSlotWithRemainingSpace(item))
     }
 
     internal fun pickupBlocker(item: String, freeSlot: Int, stackSlot: Int): String? =

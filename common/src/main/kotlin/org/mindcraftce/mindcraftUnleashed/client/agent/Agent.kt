@@ -395,7 +395,7 @@ class Agent(
             val stats = botState.getCompactStatsText()
             if (stats == "Not connected") null
             else WorldPulseSnapshot(stats, botState.getEquipmentText(), botState.getInventoryText(),
-                botState.getCompactNearbyText(canApproach = pickups::canApproach), assessWorldSenseOnMainThread(),
+                botState.getCompactNearbyText(discarded = pickups::recentDump, canApproach = pickups::canApproach), assessWorldSenseOnMainThread(),
                 goalManager.getActiveGoal()?.let { goal ->
                     EnchantedGearGoal.parse(goal.description)?.let { requirement ->
                         val owned = player.inventory.nonEmptyStacks().mapTo(mutableSetOf()) { it.value.itemId.toString() }
