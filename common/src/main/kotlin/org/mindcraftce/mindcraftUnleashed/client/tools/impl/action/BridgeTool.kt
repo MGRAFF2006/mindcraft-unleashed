@@ -38,7 +38,11 @@ object BridgeTool : Tool {
             else -> return "Invalid direction '$directionName'"
         }
 
-        args.stringArg("lavaOre")?.let { return LavaBridge.build(agent, block, dir, length, it) }
+        if ("lavaOre" in args) {
+            val ore = args.stringArg("lavaOre")?.takeIf { it.endsWith("_ore") }
+                ?: return "Blocker: Expected an exposed ore name for a lava bridge."
+            return LavaBridge.build(agent, block, dir, length, ore)
+        }
         if (agent.inventoryOps.findItem(Identifier.parse(block)) == null) return "No '$block' in inventory"
         val placed = agent.building.bridge(Identifier.parse(block), dir, length)
         return "Bridged $placed/$length blocks ${dir.serializedName} with $block"
