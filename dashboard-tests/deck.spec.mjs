@@ -472,3 +472,25 @@ test('accepting a reviewed goal preserves a newer draft from another tab', async
   await other.reload();
   await expect(textbox(other, 'Message')).toHaveValue(next);
 });
+
+test('typing before a storage event preserves latest messages and respects deletion', async ({ page, deck }) => {
+  const box = textbox(page, 'Message');
+  await box.fill('First draft');
+  // Simulate another tab writing before this tab receives its queued storage event.
+  const key = await page.evaluate(() => {
+    const key = Object.keys(localStorage).find(k => k.endsWith(':operator'));
+    const record = JSON.parse(localStorage.getItem(key));
+    record.revision = 'newer';
+    record.messages = [{ role: 'user', content: 'New goal' }, { role: 'assistant', content: 'Confirmed' }];
+    localStorage.setItem(key, JSON.stringify(record));
+    return key;
+  });
+  await box.fill('Second draft');
+  await expect(page.getByText('Confirmed', { exact: true })).toBeVisible();
+  await page.evaluate(key => localStorage.removeItem(key), key);
+  await box.fill('Third draft');
+  await expect(page.getByText('Confirmed', { exact: true })).toHaveCount(0);
+  await page.reload();
+  await expect(box).toHaveValue('Third draft');
+  await expect(page.getByText('Confirmed', { exact: true })).toHaveCount(0);
+});

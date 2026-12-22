@@ -177,7 +177,8 @@ export function usePlans(profile, scope) {
     ready: !!scope && !!profile,
     edit(draft) {
       setError("");
-      store.save({ ...conversation, draft, revision: conversation === empty ? newId() : conversation.revision });
+      const current = store.latest(conversation.id) || empty;
+      store.save({ ...current, draft, revision: current === empty ? newId() : current.revision });
     },
     remove() {
       if (archived) archive.remove(archived.id);
