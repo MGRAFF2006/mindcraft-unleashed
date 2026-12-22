@@ -38,7 +38,7 @@ object ObtainTool : TypedTool {
         "In creative mode it takes the item straight from the creative inventory."
     override val parameters = listOf(
         ToolParameter("item", "string", "Item to obtain, like 'iron_pickaxe', 'oak_planks'"),
-        ToolParameter("count", "integer", "How many (default 1)", required = false),
+        ToolParameter("count", "integer", "Total wanted in inventory, including items already held (default 1)", required = false),
         ToolParameter("plan", "boolean", "Describe the plan only, do nothing (default false)", required = false)
     )
     override val isAction = true
@@ -499,6 +499,10 @@ object ObtainTool : TypedTool {
         return r.status == ToolStatus.OK
     }
 
+    // Acquisition asks for additional blocks. Casting stops at a total inventory count.
+    internal fun obsidianTarget(held: Int, missing: Int): Int =
+        (held.toLong() + missing).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+
     private suspend fun interactLeaf(
         agent: Agent,
         id: Identifier,
@@ -509,7 +513,7 @@ object ObtainTool : TypedTool {
         "water_bucket" -> fillBucket(agent, "water", log, depth)
         "lava_bucket" -> fillBucket(agent, "lava", log, depth)
         "milk_bucket" -> milkBucket(agent, log, depth)
-        "obsidian" -> ObsidianCasting.cast(agent, n, log) { itemId, count ->
+        "obsidian" -> ObsidianCasting.cast(agent, obsidianTarget(countOf(agent, id), n), log) { itemId, count ->
             if (depth >= MAX_DEPTH) "skipped: acquisition chain too deep at ${itemId.path}"
             else obtain(agent, itemId, count, depth + 1).text
         }
