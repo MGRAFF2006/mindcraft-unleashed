@@ -48,6 +48,12 @@ class History(
         synchronized(lock) { messages.add(ChatMessage("user", "[$sender]: $content", images = images)) }
     }
 
+    // A replacement assignment clears this history under the same lock.
+    internal fun addRoutineBriefing(content: String, stillCurrent: () -> Boolean): Boolean = synchronized(lock) {
+        if (!stillCurrent()) return false
+        messages.add(ChatMessage("user", "[SYSTEM]: $content"))
+    }
+
     fun addAssistantMessage(content: String) {
         synchronized(lock) { messages.add(ChatMessage("assistant", content)) }
     }

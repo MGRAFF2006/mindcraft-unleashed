@@ -237,6 +237,16 @@ class TaskLoopTest {
         assertEquals("done", endReason)
     }
 
+    @Test fun retaskDuringCloseDoesNotLeakSuppliesIntoNewHistory() {
+        val h = host()
+        h.startRoutine(close = {
+            h.directive = TaskDirective("Return home")
+            h.history.compactForRetask("Gather supplies")
+        }) { RoutineStep.ContinueWithWorker("Find cane.") }
+        assertTrue(h.requests.isEmpty())
+        assertTrue(h.history.getMessages().none { it.content.orEmpty().contains("Find cane.") })
+    }
+
     @Test fun staleRoutineCannotHandOffToTheWorker() {
         val stopped = host()
         stopped.startRoutine {

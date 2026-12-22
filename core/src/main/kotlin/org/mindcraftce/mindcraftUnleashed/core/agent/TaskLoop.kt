@@ -496,7 +496,12 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
             when (step) {
                 is RoutineStep.ContinueWithWorker -> {
                     // Same assignment, grants and budget. Re-enter the loop for pending stops or corrections.
-                    agent.history.addUserMessage("SYSTEM", plan.withAdvice(step.briefing))
+                    if (agent.goalManager.getActiveGoal()?.id != plan.goalId) return RoutineOutcome.FINISHED
+                    val accepted = agent.history.addRoutineBriefing(plan.withAdvice(step.briefing)) {
+                        !stopRequested && startEpoch == stopEpoch.get() && !agent.llmPaused &&
+                            agent.currentDirective === plan.directive
+                    }
+                    if (!accepted) return RoutineOutcome.FINISHED
                     agent.events.emit("routine_worker_handoff")
                     return RoutineOutcome.REASSESS
                 }
