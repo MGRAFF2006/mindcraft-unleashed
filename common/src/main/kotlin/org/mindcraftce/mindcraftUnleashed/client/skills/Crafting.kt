@@ -140,6 +140,19 @@ class Crafting(
                 "you are ~${dist.fixed(0)} blocks away. The path may be blocked; move next to it and try again.")
         }
 
+        // Making the station can spend planks reserved by the original plan. Refill from
+        // held materials before opening the table, while the player's 2x2 grid is available.
+        if (placedTable) {
+            val steps = CraftGrid.refillAfterPlacement(planner.plan(itemId, count), planner::recipeFor)
+            for (step in steps) {
+                val result = craftDirect(step.item, step.count)
+                if (!result.success) {
+                    cleanupTable(tablePos)
+                    return CraftResult(false, 0, "Restocking ${step.item.path} for $itemName failed. ${result.message}")
+                }
+            }
+        }
+
         val handler = blockInteraction.interactAndAwait(tablePos) as? CraftingMenu
         if (handler == null) {
             if (placedTable) cleanupTable(tablePos)
@@ -363,7 +376,7 @@ class Crafting(
         return recipe.ingredients.mapNotNull { ing ->
             val have = ing.accepted.sumOf { inventoryOps.countItem(it) }
             if (have >= ing.perCraft) null
-            else "${ing.accepted.first().path} x${ing.perCraft - have} more (have $have, need ${ing.perCraft})"
+            else "${CraftGrid.ingredientLabel(ing)} x${ing.perCraft - have} more (have $have, need ${ing.perCraft})"
         }.ifEmpty { null }?.joinToString("; ")
     }
 

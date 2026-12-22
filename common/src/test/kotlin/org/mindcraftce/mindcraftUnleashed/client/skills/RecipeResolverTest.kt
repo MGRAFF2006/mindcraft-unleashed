@@ -37,6 +37,27 @@ class RecipeResolverTest {
         )
 
     @Test
+    fun craftingATableSpendsPlanksNeededForTheAxe() {
+        val planks = ing("oak_planks", "mangrove_planks", per = 3)
+        val recipes = index + mapOf(
+            id("wooden_axe") to CraftPlanner.Recipe(1, listOf(planks, ing("stick", per = 2))),
+            id("mangrove_planks") to CraftPlanner.Recipe(4, listOf(ing("mangrove_log")))
+        )
+        fun refill(held: Int, logs: Int): List<CraftStep> {
+            val inventory = mapOf(id("stick") to 4, id("mangrove_planks") to held, id("mangrove_log") to logs)
+            val plan = RecipeResolver.plan(recipes, inventory, AcquisitionRegistry::isPlannerLeaf, id("wooden_axe"), 1)
+            return CraftGrid.refillAfterPlacement(plan, recipes::get)
+        }
+        assertTrue(refill(6, 5).isEmpty())
+        assertEquals(listOf(CraftStep(id("mangrove_planks"), 1)), refill(2, 5))
+        assertTrue(refill(2, 0).isEmpty())
+        assertEquals("compatible planks", CraftGrid.ingredientLabel(planks))
+        assertEquals("oak_planks", CraftGrid.ingredientLabel(ing("oak_planks")))
+        val nested = CraftPlanner.Plan.Ready(listOf(CraftStep(id("stick"), 1), CraftStep(id("chest"), 1)))
+        assertTrue(CraftGrid.refillAfterPlacement(nested, recipes::get).isEmpty())
+    }
+
+    @Test
     fun ironPickaxeIsReadyWhenIngots() {
         val plan = plan("iron_pickaxe", 1, mapOf("iron_ingot" to 3, "stick" to 2))
         assertTrue(plan is CraftPlanner.Plan.Ready)
