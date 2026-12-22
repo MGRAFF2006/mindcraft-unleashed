@@ -13,6 +13,7 @@ import net.minecraft.world.inventory.AbstractContainerMenu
 import net.minecraft.world.inventory.AbstractFurnaceMenu
 import net.minecraft.world.inventory.CraftingMenu
 import net.minecraft.world.inventory.ContainerInput
+import net.minecraft.world.item.ItemStack
 import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.state.properties.BlockStateProperties
 import net.minecraft.resources.Identifier
@@ -23,8 +24,42 @@ import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.world.WorldReader
 import org.mindcraftce.mindcraftUnleashed.client.world.idString
 
-data class CraftResult(val success: Boolean, val amountCrafted: Int, val message: String)
+data class CraftResult @JvmOverloads constructor(
+    val success: Boolean,
+    val amountCrafted: Int,
+    val message: String,
+    val outputBlocked: Boolean = false
+)
 data class SmeltResult(val success: Boolean, val amountSmelted: Int, val message: String, val needsFuel: Boolean = false)
+
+private fun outputFailure(item: String, total: Int, full: Boolean): CraftResult {
+    val progress = if (total > 0) "Collected $total $item so far. " else ""
+    val reason = if (full) "Inventory full. No room for $item. Free slots by stashing spare stacks " +
+        "or use drop(junk=true,count=5) on safe open ground, then retry."
+    else "Could not collect $item from the crafting grid. Check inventory before retrying."
+    return CraftResult(false, total, progress + reason, outputBlocked = true)
+}
+
+internal data class CraftSpace(val held: Int, val room: Int)
+
+// Check after the ingredients have moved to the grid. A recipe can free a slot itself.
+internal suspend fun collectCraftOutput(
+    item: String, preview: Int, total: Int, space: CraftSpace?, quickMove: suspend () -> Int
+): CraftResult {
+    if (space != null && space.room < preview) return outputFailure(item, total, full = true)
+    val after = quickMove()
+    val gained = if (space == null) preview else (after - space.held).coerceAtLeast(0)
+    val collected = total + gained
+    if (gained < preview) return outputFailure(item, collected, full = false)
+    return CraftResult(true, collected, "Crafted $collected $item")
+}
+
+// Keep the original blocker through nested setup (e.g. a table needed to craft a furnace).
+internal fun CraftResult.stationBlocker(station: String, full: Boolean): CraftResult? = when {
+    outputBlocked -> this
+    !success && full -> outputFailure(station, 0, full = true)
+    else -> null
+}
 
 // Craft reports deficits, but obtain takes an inventory total. Lead with the next
 // call so even a shortened tool result carries the prerequisite into the next task.
@@ -53,7 +88,9 @@ private data class Station(val pos: BlockPos, val placed: Boolean)
 
 private sealed class StationResult {
     data class Ready(val station: Station) : StationResult()
-    data class Failed(val reason: String) : StationResult()
+    data class Failed(val failure: CraftResult) : StationResult() {
+        constructor(reason: String) : this(CraftResult(false, 0, reason))
+    }
 }
 
 class Crafting(
@@ -89,9 +126,11 @@ class Crafting(
             is CraftPlanner.Plan.Ready -> {
                 for (step in plan.steps) {
                     val sub = craftDirect(step.item, step.count)
-                    if (!sub.success) return CraftResult(false, 0,
-                        "Crafting '$itemName' first needs ${step.count}x ${step.item.path}, " +
-                            "but making that failed: ${sub.message}")
+                    if (!sub.success) return sub.copy(
+                        amountCrafted = 0,
+                        message = "Crafting '$itemName' first needs ${step.count}x ${step.item.path}, " +
+                            "but making that failed: ${sub.message}"
+                    )
                     made.add("${step.count}x ${step.item.path}")
                 }
             }
@@ -152,7 +191,7 @@ class Crafting(
     ): CraftResult {
         val (tablePos, placedTable) = when (val s = ensureCraftingTable(player)) {
             is StationResult.Ready -> s.station.pos to s.station.placed
-            is StationResult.Failed -> return CraftResult(false, 0, s.reason)
+            is StationResult.Failed -> return s.failure
         }
 
         navigation.goToGetBlock(tablePos)
@@ -171,7 +210,8 @@ class Crafting(
                 val result = craftDirect(step.item, step.count)
                 if (!result.success) {
                     cleanupTable(tablePos)
-                    return CraftResult(false, 0, "Restocking ${step.item.path} for $itemName failed. ${result.message}")
+                    return result.copy(amountCrafted = 0,
+                        message = "Restocking ${step.item.path} for $itemName failed. ${result.message}")
                 }
             }
         }
@@ -212,34 +252,52 @@ class Crafting(
         if (booked == null && cells == null)
             return CraftResult(false, 0, "No recipe found for '$itemName'")
 
-        var totalCrafted = 0
+        val verify = onMainThread { inventoryOps.privateSurvivalHelper() }
+        var result = CraftResult(false, 0, "Failed to craft '$itemName'")
         for (round in 1..craftsNeeded) {
             if (booked != null) {
                 onMainThread { client.gameMode?.handlePlaceRecipe(syncId, booked.entry.id(), false) }
                 delay(150)
             } else if (!fillGridManually(syncId, player, handler, cells!!, invStart, invEnd)) {
                 clearGrid(syncId, player, 1, gridEnd)
-                if (totalCrafted == 0) return CraftResult(false, 0, missingMsg(itemName, itemId))
+                if (result.amountCrafted == 0) return CraftResult(false, 0, missingMsg(itemName, itemId))
                 break
             }
 
             val outputStack = onMainThread { handler.slots[0].item.copy() }
             if (outputStack.isEmpty || outputStack.itemId != itemId) {
                 clearGrid(syncId, player, 1, gridEnd)
-                if (totalCrafted == 0) return CraftResult(false, 0, missingMsg(itemName, itemId))
+                if (result.amountCrafted == 0) return CraftResult(false, 0, missingMsg(itemName, itemId))
                 break
             }
 
-            totalCrafted += outputStack.count
-            onMainThread { client.gameMode?.handleContainerInput(syncId, 0, 0, ContainerInput.QUICK_MOVE, player) }
-            delay(100)
+            val space = if (verify) onMainThread {
+                val room = (invStart..invEnd).sumOf { slot ->
+                    val stack = handler.slots[slot].item
+                    when {
+                        stack.isEmpty -> outputStack.maxStackSize
+                        stack.item == outputStack.item && ItemStack.matches(stack, outputStack.copyWithCount(stack.count)) ->
+                            (outputStack.maxStackSize - stack.count).coerceAtLeast(0)
+                        else -> 0
+                    }
+                }
+                CraftSpace(inventoryOps.countItem(itemId), room)
+            } else null
+            result = collectCraftOutput(itemName, outputStack.count, result.amountCrafted, space) {
+                onMainThread { client.gameMode?.handleContainerInput(syncId, 0, 0, ContainerInput.QUICK_MOVE, player) }
+                delay(100)
+                if (verify) onMainThread { inventoryOps.countItem(itemId) } else 0
+            }
+            if (!result.success || (verify && result.amountCrafted >= count)) break
             // manual filling can leave leftovers in the grid, clear before the next round
             if (booked == null) clearGrid(syncId, player, 1, gridEnd)
         }
 
         clearGrid(syncId, player, 1, gridEnd)
-        return if (totalCrafted > 0) CraftResult(true, totalCrafted, "Crafted $totalCrafted $itemName")
-        else CraftResult(false, 0, "Failed to craft '$itemName'")
+        if (verify && result.success && result.amountCrafted < count)
+            return result.copy(success = false, message = "Collected ${result.amountCrafted} of $count $itemName. " +
+                "Check the recipe and inventory before retrying.")
+        return result
     }
 
     private suspend fun fillGridManually(
@@ -322,30 +380,34 @@ class Crafting(
         gatherStone: (suspend () -> String?)? = null
     ): StationResult {
         if (inventoryOps.countItem(blockId) > 0) return placeStation(blockId)
-        if (craft(blockId, 1).success) return placeStation(blockId)
+        val first = craft(blockId, 1)
+        if (first.success) return placeStation(blockId)
+        val full = onMainThread { inventoryOps.privateSurvivalHelper() && player.inventory.freeSlot < 0 }
+        first.stationBlocker(blockId.path, full)?.let { return StationResult.Failed(it) }
 
         val origin = player.blockPosition()
         if (blockId == FURNACE && gatherStone != null) {
             gatherStone()?.let { return StationResult.Failed("Couldn't get stone for a furnace: $it") }
-        } else if (!gatherMaterialsFor(blockId)) return StationResult.Failed(cannotMakeMsg(blockId))
+        } else {
+            gatherMaterialsFor(blockId)?.let { return it }
+        }
         val crafted = craft(blockId, 1)
+        if (crafted.outputBlocked) return StationResult.Failed(crafted)
         if (!crafted.success) return StationResult.Failed("${cannotMakeMsg(blockId)} (${crafted.message})")
         navigation.goNear(origin, 2)
         return placeStation(blockId)
     }
 
-    private suspend fun gatherMaterialsFor(blockId: Identifier): Boolean = when (blockId.path) {
-        "crafting_table" -> gatherPlanks(4)
-        "furnace" -> gatherCobblestone(8)
-        else -> false
-    }
-
-    private suspend fun gatherPlanks(need: Int): Boolean {
-        if (countAny(PLANK_ITEMS) >= need) return true
-        if (countAny(LOG_BLOCKS) == 0) navigation.mineMultiple(LOG_BLOCKS, 1)
-        val log = firstHeld(LOG_BLOCKS) ?: return false
-        craft(plankFor(log), 4)
-        return countAny(PLANK_ITEMS) >= need
+    private suspend fun gatherMaterialsFor(blockId: Identifier): StationResult.Failed? {
+        if (blockId == CRAFTING_TABLE) {
+            if (countAny(PLANK_ITEMS) >= 4) return null
+            if (countAny(LOG_BLOCKS) == 0) navigation.mineMultiple(LOG_BLOCKS, 1)
+            val log = firstHeld(LOG_BLOCKS) ?: return StationResult.Failed(cannotMakeMsg(blockId))
+            val planks = craft(plankFor(log), 4)
+            if (planks.outputBlocked) return StationResult.Failed(planks.copy(amountCrafted = 0))
+            if (countAny(PLANK_ITEMS) >= 4) return null
+        } else if (blockId == FURNACE && gatherCobblestone(8)) return null
+        return StationResult.Failed(cannotMakeMsg(blockId))
     }
 
     private suspend fun gatherCobblestone(need: Int): Boolean {
@@ -450,7 +512,10 @@ class Crafting(
         // logs burn better as planks (1.5 vs 6 smelts) and the 2x2 grid is unavailable once the furnace opens
         FuelPolicy.choose(onMainThread { InventorySnapshot.furnaceInventory(player) }, batch, reserved)
             ?.takeIf { it.craftPlanksFromLogs > 0 }
-            ?.let { craft(Identifier.parse(it.item), it.count) }
+            ?.let {
+                val planks = craft(Identifier.parse(it.item), it.count)
+                if (planks.outputBlocked) return SmeltResult(false, 0, planks.message)
+            }
 
         val candidates = furnacesWorthReusing(findFurnaces(itemId, 16, 8))
 
@@ -501,7 +566,7 @@ class Crafting(
             is StationResult.Failed -> {
                 val prior = busyNote ?: reachNote
                 val lead = if (prior != null) "No furnace was free ($prior). " else ""
-                SmeltResult(false, 0, "$lead${ensured.reason}")
+                SmeltResult(false, 0, "$lead${ensured.failure.message}")
             }
         }
     }
