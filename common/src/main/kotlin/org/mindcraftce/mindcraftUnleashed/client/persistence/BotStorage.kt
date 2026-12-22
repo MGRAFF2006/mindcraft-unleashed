@@ -23,10 +23,12 @@ class BotStorage(private val agent: Agent) {
         agent.client.singleplayerServer?.getWorldPath(LevelResource.ROOT)?.normalize()?.fileName?.toString(),
         agent.client.currentServer?.ip
     )
-    private val stateFile: Path
-        get() = agent.dataDir.resolve("worlds").resolve(directory).resolve("bot-state.json")
+    private val stateFile = statePath(agent.dataDir, directory, agent.config.server.persistAgentState)
 
     companion object {
+        internal fun statePath(root: Path, directory: String, persist: Boolean): Path? =
+            if (persist) root.resolve("worlds").resolve(directory).resolve("bot-state.json") else null
+
         // Match existing per-world saves. Never import an unscoped save into an arbitrary server.
         internal fun worldDirectory(save: String?, server: String?): String {
             val identity = when {
@@ -40,6 +42,7 @@ class BotStorage(private val agent: Agent) {
     }
 
     fun save() {
+        if (stateFile == null) return
         try {
             val state = BotStateData(
                 version = 7,
@@ -63,7 +66,7 @@ class BotStorage(private val agent: Agent) {
     }
 
     fun loadIfExists() {
-        if (!stateFile.exists()) return
+        if (stateFile == null || !stateFile.exists()) return
         try {
             val state = FileJson.decodeFromString(BotStateData.serializer(), stateFile.readText())
             agent.memoryBank.loadFromJson(state.memoryBank)

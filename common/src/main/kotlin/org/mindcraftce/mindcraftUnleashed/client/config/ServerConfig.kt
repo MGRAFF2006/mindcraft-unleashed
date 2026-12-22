@@ -9,5 +9,6 @@ data class ServerConfig(
     val autoConnect: Boolean = true,
     val autoReconnect: Boolean = true,
     val reconnectDelaySeconds: Int = 5,
-    val agentWithoutAutoConnect: Boolean = false
+    val agentWithoutAutoConnect: Boolean = false,
+    val persistAgentState: Boolean = true
 )

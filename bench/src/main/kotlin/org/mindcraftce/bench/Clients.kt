@@ -68,7 +68,9 @@ object ConfigPatch {
             for (agent in listOf("taskLlm", "rpLlm")) if (c[agent] is JsonObject) c = c.set("$agent.model", JsonPrimitive(model))
         }
         for ((path, value) in overrides) c = c.set(path, scalar(value))
-        return c
+        // The loopback server can share an address with a real save in the Prism profile.
+        // Leave legacy file backups in place for clients predating per-world storage.
+        return c.set("server.persistAgentState", JsonPrimitive(false))
     }
 
     fun JsonObject.set(path: String, value: JsonElement): JsonObject {

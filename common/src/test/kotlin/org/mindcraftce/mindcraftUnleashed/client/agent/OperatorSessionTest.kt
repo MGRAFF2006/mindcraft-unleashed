@@ -31,6 +31,16 @@ class OperatorSessionTest {
     }
 
     @Test
+    fun benchmarkClientsHaveNoPathToTheLoopbackServerSave(@org.junit.jupiter.api.io.TempDir dir: java.nio.file.Path) {
+        val key = BotStorage.worldDirectory(null, "127.0.0.1:25565")
+        val normal = BotStorage.statePath(dir, key, true)!!
+        java.nio.file.Files.createDirectories(normal.parent)
+        java.nio.file.Files.writeString(normal, "saved progress")
+        assertNull(BotStorage.statePath(dir, key, false))
+        assertEquals("saved progress", java.nio.file.Files.readString(normal))
+    }
+
+    @Test
     fun selectingAnExistingGoalKeepsCompletedMilestonesAndPausesOtherWork() {
         val goals = GoalManager()
         val camp = goals.addGoal("camp")
