@@ -12,6 +12,11 @@ object FuelPolicy {
         val craftPlanksFromLogs: Int = 0
     )
 
+    internal val burnableLogs = listOf(
+        "oak_log", "spruce_log", "birch_log", "jungle_log", "acacia_log",
+        "dark_oak_log", "mangrove_log", "cherry_log", "pale_oak_log"
+    )
+
     private val NON_FUEL_WOOD = setOf("crimson_planks", "warped_planks")
 
     private val EXPLICIT_ORDER = listOf("coal", "charcoal", "coal_block", "blaze_rod")
@@ -45,32 +50,31 @@ object FuelPolicy {
     fun choose(
         inventory: Map<String, Int>,
         smeltsNeeded: Int,
-        reserved: Map<String, Int> = emptyMap()
+        reserved: Map<String, Int> = emptyMap(),
+        convertLogs: Boolean = true
     ): Choice? {
         fun avail(p: String) = (inventory[p] ?: 0) - (reserved[p] ?: 0)
         val order = preferenceOrder(inventory, reserved)
 
         for (p in order) {
-            if (isLog(p)) continue // logs get turned into planks below, not burned raw
+            if (convertLogs && isLog(p)) continue
             val value = burnValue(p)
             if (avail(p) * value >= smeltsNeeded) {
                 return Choice(p, ceil(smeltsNeeded / value).toInt())
             }
         }
 
-        order.firstOrNull { isLog(it) }?.let { log ->
-            if (avail(log) * 6.0 >= smeltsNeeded) {
-                val logs = ceil(smeltsNeeded / 6.0).toInt()
-                val planksToBurn = ceil(smeltsNeeded / 1.5).toInt().coerceAtMost(logs * 4)
-                return Choice(plankFor(log), planksToBurn, craftPlanksFromLogs = logs)
-            }
+        order.firstOrNull { convertLogs && isLog(it) && avail(it) * 6.0 >= smeltsNeeded }?.let { log ->
+            val logs = ceil(smeltsNeeded / 6.0).toInt()
+            val planksToBurn = ceil(smeltsNeeded / 1.5).toInt().coerceAtMost(logs * 4)
+            return Choice(plankFor(log), planksToBurn, craftPlanksFromLogs = logs)
         }
 
         var best: Choice? = null
         var bestTotal = 0.0
         for (p in order) {
             val a = avail(p)
-            val (choice, total) = if (isLog(p)) {
+            val (choice, total) = if (convertLogs && isLog(p)) {
                 Choice(plankFor(p), a * 4, craftPlanksFromLogs = a) to a * 6.0
             } else {
                 Choice(p, a) to a * burnValue(p)
@@ -80,7 +84,7 @@ object FuelPolicy {
                 best = choice
             }
         }
-        return best
+        return best.takeIf { bestTotal >= 1.0 }
     }
 
     private fun isLog(path: String) = path.endsWith("_log") || path.endsWith("_wood")

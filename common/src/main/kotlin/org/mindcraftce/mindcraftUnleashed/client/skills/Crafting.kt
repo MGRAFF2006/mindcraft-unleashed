@@ -24,7 +24,7 @@ import org.mindcraftce.mindcraftUnleashed.client.world.WorldReader
 import org.mindcraftce.mindcraftUnleashed.client.world.idString
 
 data class CraftResult(val success: Boolean, val amountCrafted: Int, val message: String)
-data class SmeltResult(val success: Boolean, val amountSmelted: Int, val message: String)
+data class SmeltResult(val success: Boolean, val amountSmelted: Int, val message: String, val needsFuel: Boolean = false)
 
 private data class FoundRecipe(
     val entry: RecipeDisplayEntry,
@@ -271,11 +271,7 @@ class Crafting(
         delay(500)
     }
 
-    private val LOG_BLOCKS = listOf(
-        "oak_log", "spruce_log", "birch_log", "jungle_log", "acacia_log",
-        "dark_oak_log", "mangrove_log", "cherry_log", "pale_oak_log",
-        "crimson_stem", "warped_stem"
-    )
+    private val LOG_BLOCKS = FuelPolicy.burnableLogs + listOf("crimson_stem", "warped_stem")
     private val PLANK_ITEMS = listOf(
         "oak_planks", "spruce_planks", "birch_planks", "jungle_planks", "acacia_planks",
         "dark_oak_planks", "mangrove_planks", "cherry_planks", "pale_oak_planks",
@@ -297,12 +293,18 @@ class Crafting(
         return acquireStation(player, CRAFTING_TABLE)
     }
 
-    private suspend fun acquireStation(player: LocalPlayer, blockId: Identifier): StationResult {
+    private suspend fun acquireStation(
+        player: LocalPlayer,
+        blockId: Identifier,
+        gatherStone: (suspend () -> String?)? = null
+    ): StationResult {
         if (inventoryOps.countItem(blockId) > 0) return placeStation(blockId)
         if (craft(blockId, 1).success) return placeStation(blockId)
 
         val origin = player.blockPosition()
-        if (!gatherMaterialsFor(blockId)) return StationResult.Failed(cannotMakeMsg(blockId))
+        if (blockId == FURNACE && gatherStone != null) {
+            gatherStone()?.let { return StationResult.Failed("Couldn't get stone for a furnace: $it") }
+        } else if (!gatherMaterialsFor(blockId)) return StationResult.Failed(cannotMakeMsg(blockId))
         val crafted = craft(blockId, 1)
         if (!crafted.success) return StationResult.Failed("${cannotMakeMsg(blockId)} (${crafted.message})")
         navigation.goNear(origin, 2)
@@ -405,7 +407,8 @@ class Crafting(
     suspend fun smelt(
         itemId: Identifier,
         count: Int,
-        reservedFuel: Map<String, Int> = emptyMap()
+        reservedFuel: Map<String, Int> = emptyMap(),
+        gatherStone: (suspend () -> String?)? = null
     ): SmeltResult {
         val player = client.player ?: return SmeltResult(false, 0, "Not connected")
 
@@ -447,7 +450,7 @@ class Crafting(
         }
 
         // leave placed furnaces behind since they're reusable and breaking one mid-smelt drops items
-        return when (val ensured = acquireStation(player, FURNACE)) {
+        return when (val ensured = acquireStation(player, FURNACE, gatherStone)) {
             is StationResult.Ready -> {
                 val furnacePos = ensured.station.pos
                 navigation.goToGetBlock(furnacePos)

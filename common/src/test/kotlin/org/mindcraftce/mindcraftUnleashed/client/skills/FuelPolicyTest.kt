@@ -80,4 +80,19 @@ class FuelPolicyTest {
         assertEquals("spruce_planks", c.item)
         assertTrue(c.craftPlanksFromLogs > 0)
     }
+
+    @Test
+    fun openFurnaceOnlyLoadsSpareFuelThatCanFinishAnItem() {
+        val inventory = mapOf("stick" to 3, "birch_log" to 1)
+        val reserved = mapOf("stick" to 2, "birch_log" to 1)
+        assertNull(FuelPolicy.choose(inventory, 1, reserved, convertLogs = false))
+        val spare = inventory + ("birch_log" to 2)
+        assertEquals(FuelPolicy.Choice("birch_log", 1), FuelPolicy.choose(spare, 1, reserved, convertLogs = false))
+    }
+
+    @Test
+    fun selectsEnoughFuelForTheWholeBatchBeforeLoadingTheFurnace() {
+        val inventory = mapOf("coal" to 1, "oak_planks" to 20)
+        assertEquals(FuelPolicy.Choice("oak_planks", 6), FuelPolicy.choose(inventory, 9, convertLogs = false))
+    }
 }
