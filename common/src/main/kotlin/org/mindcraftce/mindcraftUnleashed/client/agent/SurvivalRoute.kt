@@ -116,7 +116,8 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
         val ingots = if (target == "iron_ingot") quantity else 3
         val rawNeeded = (if (target == "raw_iron") quantity else ingots - s.count("iron_ingot")) - s.count("raw_iron")
         if (needsIron && rawNeeded <= 0)
-            return if (target == "iron_ingot") obtain(target, quantity) else obtain("iron_pickaxe")
+            return if (target == "iron_ingot") obtain(target, minOf(quantity, s.count("iron_ingot") + 32))
+                else obtain("iron_pickaxe")
         if (target == "stone_pickaxe" || target == "cobblestone" || needsIron && !stone) {
             val n = if (target == "cobblestone") quantity else 11
             if (s.count("cobblestone") >= 3 && target != "cobblestone") return obtain("stone_pickaxe")
@@ -136,6 +137,6 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
             ?: return RoutineStep.Done("Verified enchanted diamond armor and tools.")
         if ((s.tableNearby || s.has("enchanting_table")) && s.has("lapis_lazuli") && s.level > 0)
             return Call("enchant", mapOf("item" to next))
-        return RoutineStep.Done("Diamond equipment assembled. Check table, lapis, XP and remaining enchantments.")
+        return RoutineStep.Blocked("Diamond equipment assembled. Need a nearby enchanting table, lapis and XP for $next.")
     }
 }

@@ -44,6 +44,14 @@ class SurvivalRouteTest {
         assertTrue(plan.next(State(inv, 17)) is RoutineStep.Done)
     }
 
+    @Test fun longSmeltsStayWithinOneActionTimeout() {
+        val plan = SurvivalRoute.parse("Get 64 iron")!!
+        val inventory = mapOf("raw_iron" to 64, "coal" to 8)
+        assertEquals(32, (plan.next(State(inventory, 20)) as Call).args["count"])
+        val second = inventory + mapOf("iron_ingot" to 32, "raw_iron" to 32)
+        assertEquals(64, (plan.next(State(second, 20)) as Call).args["count"])
+    }
+
     @Test fun unrelatedGainsCannotTriggerAnotherMine() {
         val plan = SurvivalRoute.parse(request)!!
         val s = State(mapOf("iron_pickaxe" to 1, "diamond" to 1), -54)
@@ -67,7 +75,7 @@ class SurvivalRouteTest {
         val route = SurvivalRoute.parse(request)!!
         assertEquals("equip", (route.next(s) as Call).name)
         val equipped = s.copy(worn = armor)
-        assertTrue(route.next(equipped) is RoutineStep.Done)
+        assertTrue(route.next(equipped) is RoutineStep.Blocked)
         val ready = equipped.copy(tableNearby = true, enchanted = armor + tools - "diamond_axe")
         val call = SurvivalRoute.parse(request)!!.next(ready) as Call
         assertEquals("enchant", call.name)

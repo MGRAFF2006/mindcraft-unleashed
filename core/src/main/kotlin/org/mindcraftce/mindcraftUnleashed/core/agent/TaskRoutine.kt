@@ -6,6 +6,7 @@ internal class TaskRoutine(
     val goalId: String,
     val close: () -> Unit = {},
     val advice: () -> String? = { null },
+    val recheck: suspend () -> String? = { null },
     val next: suspend () -> RoutineStep
 ) {
     fun withAdvice(message: String): String {

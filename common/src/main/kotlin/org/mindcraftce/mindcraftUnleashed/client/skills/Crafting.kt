@@ -437,10 +437,10 @@ class Crafting(
                 continue
             }
 
-            val existingInput = onMainThread { handler.slots[0].item.copy() }
-            if (!existingInput.isEmpty && existingInput.itemId != itemId) {
+            // Output may belong to a different recipe. Never count it or clear someone else's input.
+            if (onMainThread { handler.slots[0].hasItem() || handler.slots[2].hasItem() }) {
                 val kind = client.level?.getBlockState(furnacePos)?.block?.name?.string ?: "furnace"
-                busyNote = "a $kind at (${furnacePos.x}, ${furnacePos.y}, ${furnacePos.z}) is busy smelting ${existingInput.itemId.path}"
+                busyNote = "a $kind at (${furnacePos.x}, ${furnacePos.y}, ${furnacePos.z}) already has input or output"
                 onMainThread { player.closeContainer() }
                 delay(50)
                 continue

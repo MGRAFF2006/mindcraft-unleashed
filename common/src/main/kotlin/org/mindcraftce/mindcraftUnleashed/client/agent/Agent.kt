@@ -1118,7 +1118,7 @@ class Agent(
         }
         taskLoop.stopRequested = false
         selfPrompter.resetBackoff()
-        injectTaskNote("BRAIN", "Begin the assigned task.")
+        taskLoop.continueDirective("Begin the assigned task.")
         return warning
     }
 
@@ -1279,7 +1279,7 @@ class Agent(
         return status?.takeIf { decisions.isConfident(it) }?.choice
     }
 
-    override fun continueTask(note: String) = injectTaskNote("BRAIN", note)
+    override fun continueTask(note: String) = taskLoop.continueDirective(note)
 
     fun stashVisionFrame(image: ImageAttachment) = pendingVisionFrameRef.set(image)
 

@@ -44,26 +44,35 @@ internal class SurvivalRoutine private constructor(
     private var planning: Job? = null
     @Volatile private var advice: String? = null
 
-    private fun bind(directive: TaskDirective) = TaskRoutine(directive, goalId, close = { planning?.cancel() },
-        advice = { advice }) {
-        onMainThread {
-            if (!eligible(agent) || generation != agent.brain.currentGeneration() || level == null ||
-                level !== agent.client.level || player == null || player !== agent.client.player || !player.isAlive ||
-                agent.currentDirective !== directive || agent.goalManager.getActiveGoal()?.id != goalId)
-                return@onMainThread RoutineStep.Blocked("World, goal, player or automation settings changed. Reassess.")
-            if (player.health < 14 || player.foodData.foodLevel < 8 || player.isInLava || player.isOnFire ||
-                player.containerMenu !== player.inventoryMenu || !player.inventoryMenu.carried.isEmpty)
-                return@onMainThread RoutineStep.Blocked("Check health, food, danger and open menus before continuing.")
+    private fun safetyCheck(directive: TaskDirective): String? {
+        if (!eligible(agent) || generation != agent.brain.currentGeneration() || level == null ||
+            level !== agent.client.level || player == null || player !== agent.client.player || !player.isAlive ||
+            agent.currentDirective !== directive || agent.goalManager.getActiveGoal()?.id != goalId)
+            return "World, goal, player or automation settings changed. Reassess."
+        if (player.health < 14 || player.foodData.foodLevel < 8 || player.isInLava || player.isOnFire ||
+            player.containerMenu !== player.inventoryMenu || !player.inventoryMenu.carried.isEmpty)
+            return "Check health, food, danger and open menus before continuing."
+        return null
+    }
 
+    private fun bind(directive: TaskDirective) = TaskRoutine(directive, goalId, close = { planning?.cancel() },
+        advice = { advice }, recheck = { onMainThread { safetyCheck(directive) } }) {
+        onMainThread {
+            safetyCheck(directive)?.let { return@onMainThread RoutineStep.Blocked(it) }
+            val level = requireNotNull(level)
+            val player = requireNotNull(player)
             val stacks = player.inventory.nonEmptyStacks()
             val counts = mutableMapOf<String, Int>()
-            val enchanted = mutableSetOf<String>()
+            val gear = agent.botState.enchantedGear()
+                ?: return@onMainThread RoutineStep.Blocked("Cannot verify equipment.")
+            val enchanted = (gear.worn.values + gear.carried.filterNot { id ->
+                id.endsWith("_helmet") || id.endsWith("_chestplate") || id.endsWith("_leggings") || id.endsWith("_boots")
+            }).filter { it.startsWith("minecraft:") }.mapTo(mutableSetOf()) { it.substringAfter(':') }
             val worn = mutableSetOf<String>()
             for ((slot, stack) in stacks) {
                 val id = stack.itemId
                 if (id.namespace != "minecraft") continue
                 counts[id.path] = counts.getOrDefault(id.path, 0) + stack.count
-                if (stack.isEnchanted) enchanted += id.path
                 if (slot in 36..39) worn += id.path
             }
             val log = if (counts.keys.none { it.endsWith("_pickaxe") || it.endsWith("_log") || it.endsWith("_planks") })

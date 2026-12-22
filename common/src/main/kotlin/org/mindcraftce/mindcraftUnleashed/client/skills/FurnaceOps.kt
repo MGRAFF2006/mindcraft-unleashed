@@ -28,10 +28,11 @@ class FurnaceOps(private val client: Minecraft) {
             onMainThread { client.gameMode?.handleContainerInput(syncId, slot, 0, action, player) }
         }
 
+        val hadFuel = onMainThread { handler.slots[FUEL].hasItem() }
         try {
             // Quick move sends a whole stack (and routes logs to the input slot).
             // Load just the chosen fuel so reserved sticks and planks stay available.
-            if (onMainThread { handler.slots[FUEL].item.isEmpty }) {
+            if (!hadFuel) {
                 val fuel = FuelPolicy.choose(InventorySnapshot.takeByPath(player), count, reservedFuel, convertLogs = false)
                 if (fuel != null) {
                     val loaded = menu.deposit(handler, Identifier.parse(fuel.item), fuel.count, listOf(FUEL))
@@ -76,7 +77,7 @@ class FurnaceOps(private val client: Minecraft) {
             cleanup {
                 // skip cleanup if disconnected or another menu replaced this one
                 if (onMainThread { client.player === player && player.containerMenu === handler }) {
-                    for (slot in listOf(INPUT, FUEL)) {
+                    for (slot in if (hadFuel) listOf(INPUT) else listOf(INPUT, FUEL)) {
                         if (onMainThread { !handler.slots[slot].item.isEmpty }) {
                             click(slot, ContainerInput.QUICK_MOVE)
                             delay(50)

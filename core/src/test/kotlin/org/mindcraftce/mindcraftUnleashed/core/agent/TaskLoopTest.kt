@@ -15,6 +15,8 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mindcraftce.mindcraftUnleashed.core.api.BrainEvent
 import org.mindcraftce.mindcraftUnleashed.core.api.AgentEvents
+import org.mindcraftce.mindcraftUnleashed.core.api.InterventionAction
+import org.mindcraftce.mindcraftUnleashed.core.api.InterventionResult
 import org.mindcraftce.mindcraftUnleashed.core.config.BehaviorConfig
 import org.mindcraftce.mindcraftUnleashed.core.config.DecisionConfig
 import org.mindcraftce.mindcraftUnleashed.core.config.LlmConfig
@@ -198,7 +200,7 @@ class TaskLoopTest {
     private fun FakeHost.startRoutine(close: () -> Unit = {}, next: suspend () -> RoutineStep) {
         val goal = goalManager.addGoal("Get iron_pickaxe")
         loop.setRoutine(TaskRoutine(directive!!, goal.id, close, advice = { "Check the furnace." }, next = next))
-        runBlocking { loop.run("BRAIN", "Begin the assigned task.") }
+        runBlocking { loop.run(null, "Begin the assigned task.") }
     }
 
     @Test fun routineUsesTheWorkerPipelineWithoutWaitingForTheModel() {
@@ -249,6 +251,33 @@ class TaskLoopTest {
         }
         assertTrue(changed.ran.isEmpty())
         assertNull(changed.completed)
+    }
+
+    @Test fun brainCorrectionInterruptsAutomaticExecution() {
+        val h = host()
+        h.onTool = { _, _ ->
+            h.loop.enqueueNote("BRAIN", "Stop mining this vein")
+            "Mined one stone"
+        }
+        h.script = { calls(done) }
+        h.startRoutine { RoutineStep.Call("mine", mapOf("block" to "stone")) }
+        assertEquals(listOf("mine", "taskDone"), h.ran.map { it.first })
+        assertTrue(h.requests.single().any { it.content?.contains("Stop mining this vein") == true })
+    }
+
+    @Test fun routineRechecksSafetyAfterApproval() {
+        val h = host()
+        val goal = h.goalManager.addGoal("Get iron_pickaxe")
+        events.isPaused.set(true)
+        events.subscribe {
+            if (it.type == "paused") events.resolveIntervention(InterventionResult(InterventionAction.RESUME))
+        }
+        h.loop.setRoutine(TaskRoutine(h.directive!!, goal.id, recheck = { "Player left survival" }) {
+            RoutineStep.Call("mine", emptyMap())
+        })
+        runBlocking { h.loop.run(null, "start") }
+        assertTrue(h.ran.isEmpty())
+        assertTrue(h.blocker!!.contains("Player left survival"))
     }
 
     @Test fun routineHonorsDashboardIntervention() {
