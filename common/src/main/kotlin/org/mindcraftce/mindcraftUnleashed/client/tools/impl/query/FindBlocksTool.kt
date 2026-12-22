@@ -1,5 +1,6 @@
 package org.mindcraftce.mindcraftUnleashed.client.tools.impl.query
 
+import org.mindcraftce.mindcraftUnleashed.client.world.invalidBlock
 import net.minecraft.resources.Identifier
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.tools.Tool
@@ -25,6 +26,7 @@ object FindBlocksTool : Tool {
     override suspend fun execute(agent: Agent, args: Map<String, Any?>): String {
         val blockNames = args.listArg("block")
             ?: return agent.botState.getNearbyBlocksText(args.intArg("radius") ?: 16)
+        blockNames.firstNotNullOfOrNull { invalidBlock(it) }?.let { return "Error: $it" }
         val maxCount = args.intArg("maxCount") ?: 10
         val radius = args.intArg("radius") ?: 128
         val label = blockNames.joinToString("/")

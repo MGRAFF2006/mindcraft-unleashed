@@ -150,6 +150,7 @@ class WorldReader(private val client: Minecraft) {
         scanShells(radius, 1, predicate).firstOrNull()
 
     suspend fun findBlocksFast(blockId: Identifier, maxCount: Int = 64, radius: Int = 128): List<BlockPos> {
+        if (!BuiltInRegistries.BLOCK.containsKey(blockId)) return emptyList()
         // baritone scans whole chunk columns, so small radii use shell search
         if (radius > EXACT_SCAN_RADIUS && worldScanner != null && baritone != null) {
             try {

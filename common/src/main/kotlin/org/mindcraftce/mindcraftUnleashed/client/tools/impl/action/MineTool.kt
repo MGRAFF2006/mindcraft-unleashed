@@ -1,5 +1,6 @@
 package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
+import org.mindcraftce.mindcraftUnleashed.client.world.invalidBlock
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.core.BlockPos
 import net.minecraft.resources.Identifier
@@ -39,6 +40,7 @@ object MineTool : TypedTool {
         val asked = args.listArg("block") ?: return ToolResult.failed("No block type provided", ToolCodes.BAD_ARGS)
         val isBlock = { name: String -> runCatching { BuiltInRegistries.BLOCK.containsKey(Identifier.parse(name)) }.getOrDefault(false) }
         val blocks = sourceBlocks(asked, isBlock)
+        blocks.firstNotNullOfOrNull { invalidBlock(it) }?.let { return ToolResult.failed(it, ToolCodes.BAD_ARGS) }
         val result = mine(agent, blocks, args.intArg("count") ?: 1, args.boolArg("breakPlaced"))
         val mapped = asked.filter { sourceBlocks(listOf(it), isBlock) != listOf(it) }
         return if (mapped.isEmpty()) result
