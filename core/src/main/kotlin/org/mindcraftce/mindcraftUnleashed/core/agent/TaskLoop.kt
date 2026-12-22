@@ -632,12 +632,16 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
     private class TurnTracker {
         val failureRepeats = HashMap<FailureKey, Int>()
         var consecutiveFailedActions = 0
+        var heldTarget: Pair<String, String>? = null
+        var heldCount = 0
         val seenActions = HashSet<Pair<String, String>>()
 
         fun reset() {
             failureRepeats.clear()
             consecutiveFailedActions = 0
             seenActions.clear()
+            heldTarget = null
+            heldCount = 0
         }
     }
 
@@ -786,6 +790,30 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         explicitGoalProgressed: Boolean,
         pendingNudges: MutableList<String>?
     ) {
+        // A satisfied inventory target is a valid success. Repeating it cannot collect more.
+        if (isAction) {
+            val held = directive != null && result.alreadyHeld(effectiveName) && !invChanged && !explicitGoalProgressed
+            val target = if (held) canonicalArgs to result.firstLine() else null
+            tracker.heldCount = when {
+                target == null -> 0
+                tracker.heldTarget == target -> tracker.heldCount + 1
+                else -> 1
+            }
+            tracker.heldTarget = target
+            val limit = agent.behavior.maxRepeatedToolFailures
+            if (held && limit > 0 && tracker.heldCount >= 2) {
+                val reason = "Do not repeat this obtain call. ${result.firstLine()} Use the total required or move to the next step."
+                if (tracker.heldCount >= limit) {
+                    agent.events.emit("task_circuit_breaker", mapOf(
+                        "trigger" to "already_held", "tool_name" to effectiveName, "code" to ToolCodes.NO_PROGRESS,
+                        "repeat_count" to tracker.heldCount.toString(), "reason" to reason
+                    ))
+                    agent.signalTaskBlocked(reason)
+                    return
+                }
+                if (tracker.heldCount == 2) pendingNudges?.add(reason)
+            }
+        }
         if (isAction && result.succeeded) {
             if (invChanged || explicitGoalProgressed) {
                 tracker.failureRepeats.clear()
@@ -843,6 +871,9 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         }
     }
 
+    private fun ToolResult.alreadyHeld(name: String) =
+        name == "obtain" && status == ToolStatus.OK && code == ToolCodes.NO_PROGRESS
+
     private data class ExecutionResult(val result: ToolResult, val explicitGoalProgressed: Boolean = false)
 
     private fun emitToolResult(name: String, result: ToolResult, toolCallId: String?) {
@@ -898,7 +929,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
             val explicitGoalProgressed = agent.goalManager.lastProgressAtMs > goalProgressBefore
             if (isAction && stopEpoch.get() == startEpoch && !stopRequested &&
                 goalId == agent.goalManager.getActiveGoal()?.id && directive === agent.currentDirective) {
-                if (result.succeeded && goalId != null) {
+                if (result.succeeded && !result.alreadyHeld(label) && goalId != null) {
                     agent.goalManager.updateProgress(goalId, "$label: ${result.text.lineSequence().first().take(160)}")
                 }
                 result.blocker?.let { agent.noteBlocker("$label: $it") }

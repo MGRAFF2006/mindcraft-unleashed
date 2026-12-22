@@ -142,7 +142,7 @@ object ObtainTool : TypedTool {
         )
         if (depth == 0 && log.isEmpty() && before[target] == have && have >= count &&
             onMainThread { agent.activeSurvivalHelper() }) {
-            return ToolResult.ok(alreadyHeldMessage(idString(target), have, count))
+            return alreadyHeldResult(idString(target), have, count)
         }
         val status = if (have >= count) "SUCCESS" else "INCOMPLETE ($have/$count)"
         val text = buildString {
@@ -166,10 +166,10 @@ object ObtainTool : TypedTool {
     }
 
     // Keep an already-satisfied target successful without implying that we picked anything up.
-    internal fun alreadyHeldMessage(item: String, have: Int, count: Int): String {
+    internal fun alreadyHeldResult(item: String, have: Int, count: Int): ToolResult {
         val message = "No $item gathered. Already holding $have. Count is the total to hold."
-        if (have == count) return message
-        return "$message If you meant $count more, use obtain(item=\"$item\", count=${have + count})."
+        val hint = if (have == count) "" else " If you meant $count more, use obtain(item=\"$item\", count=${have + count})."
+        return ToolResult.ok(message + hint, ToolCodes.NO_PROGRESS)
     }
 
     private suspend fun fromCreative(agent: Agent, target: Identifier, count: Int): ToolResult {
