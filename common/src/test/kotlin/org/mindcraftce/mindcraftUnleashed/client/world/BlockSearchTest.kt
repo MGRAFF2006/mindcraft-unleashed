@@ -6,8 +6,10 @@ import org.junit.jupiter.api.Test
 
 class BlockSearchTest {
     @Test fun unknownNamesCannotTurnIntoAirTargets() {
-        fun check(name: String) = invalidBlock(name) { it.toString() in setOf("minecraft:air", "example:book") }
+        fun check(name: String) = invalidBlock(name, entity = { it.path == "sheep" }) { it.toString() in setOf("minecraft:air", "example:book") }
         assertNull(check("air"))
+        assertTrue(check("sheep")!!.contains("huntEntity(entityType='sheep', attack=false)"))
+        assertTrue(check("minecraft:sheep")!!.contains("attack=false"))
         assertNull(check("example:book"))
         assertTrue(check("village")!!.contains("bell"))
         assertTrue(check("minecraft:book")!!.contains("leather"))

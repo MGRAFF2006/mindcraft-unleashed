@@ -127,7 +127,8 @@ class PromptAndToolSearchTest {
 
         val compact = core(gemma)
         val advertised = ToolRegistry.toSchemas(compact).map { it.function.name }.toSet()
-        val deferred = setOf("activateBlock", "container", "farm", "followPlayer", "huntEntity")
+        val deferred = setOf("activateBlock", "container", "farm", "followPlayer")
+        assertTrue("huntEntity" in advertised)
         assertEquals(regular - deferred, advertised)
         for (name in deferred) {
             val result = FindToolsTool.search(ToolRegistry.all(), compact, ToolGrants.BRAIN_OWNED, query = name)

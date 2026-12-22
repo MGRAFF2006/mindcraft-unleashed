@@ -24,7 +24,7 @@ object CoreTools {
 
     // A Brain turn can evict the worker prefix on local Gemma. Keep these
     // specialist schemas out of each cold request and discover them via findTools.
-    internal val ON_DEMAND_TOOLS = setOf("activateBlock", "container", "farm", "followPlayer", "huntEntity")
+    internal val ON_DEMAND_TOOLS = setOf("activateBlock", "container", "farm", "followPlayer")
 
     internal fun useCompactSchema(config: LlmConfig): Boolean =
         config.nativeToolCalls && config.provider.equals("local", ignoreCase = true) &&

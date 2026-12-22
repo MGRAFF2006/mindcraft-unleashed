@@ -23,11 +23,8 @@ import org.mindcraftce.mindcraftUnleashed.client.tools.failureResult
 
 object HuntEntityTool : TypedTool {
     override val name = "huntEntity"
-    override val description = "Find and engage the nearest entity of a type: walk to it, and kill it " +
-        "(melee by default, or ranged with a bow/crossbow if ranged=true) when attack=true. " +
-        "Re-scans while walking and gives up after a bounded search instead of wandering forever. " +
-        "Use this for finding/attacking any mob, animal or player (like 'zombie', 'cow', 'skeleton') " +
-        "rather than looping explore+attack yourself."
+    override val description = "Find a mob, animal or player. Set attack=false to approach peacefully. " +
+        "Defaults to attacking. Rescans while walking. Use maxLegs=0 to target only nearby entities."
     override val parameters = listOf(
         ToolParameter("entityType", "string", "Entity type to find, like 'zombie', 'cow', 'sheep', or a player name"),
         ToolParameter("count", "integer", "How many to kill when attack=true (default 1)", required = false),
