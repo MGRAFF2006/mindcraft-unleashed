@@ -137,7 +137,7 @@ class NightScheduleTest {
         val bank = BlockPos(20, 64, 20)
         val hurt = nightCtx(health = 4f)
         fun retry(ctx: NightContext = hurt, here: BlockPos = bank, helper: Boolean = true, dry: Boolean = true) =
-            NightSchedule.retryShelter(ctx, 0L, river, here, helper, dry)
+            NightSchedule.retryShelter(ctx, 0L, river, here, helper, dry, processing = false, actionActive = false)
 
         assertTrue(retry())
         assertFalse(retry(here = river))
@@ -150,6 +150,23 @@ class NightScheduleTest {
         assertFalse(retry(hurt.copy(timeOfDay = 6_000, isThundering = true)))
         assertFalse(retry(hurt.copy(timeOfDay = 24_000 + 14_000L)))
         assertFalse(retry(nightCtx(weaponScore = 304, armor = 10, busy = true)))
+    }
+
+    @Test
+    fun criticalHelperCanPreemptAWorkerReplyButNeverAnAction() {
+        val river = BlockPos(10, 61, 20)
+        fun retry(ctx: NightContext, actionActive: Boolean = false) =
+            NightSchedule.retryShelter(
+                ctx, 0L, river, river.east(10), activeHelper = true, dryGround = true,
+                processing = true, actionActive = actionActive,
+            )
+
+        val critical = nightCtx(health = 6f, busy = true)
+        assertTrue(retry(critical))
+        assertFalse(retry(critical.copy(health = 7f)))
+        assertFalse(retry(critical, actionActive = true))
+        assertFalse(retry(critical.copy(hostileNear = true)))
+        assertFalse(retry(critical.copy(safeOrHandling = true)))
     }
 
     @Test
