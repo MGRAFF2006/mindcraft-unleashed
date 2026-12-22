@@ -179,6 +179,7 @@ object ConfigSchema {
             bool("autoReconnect", "Rejoin after a disconnect", true)
             int("reconnectDelaySeconds", "Rejoin delay (s)", 5, 1, 600)
             bool("agentWithoutAutoConnect", "Run the agent in any world", false, "with join on start off: still act in a world joined by hand")
+            bool("persistAgentState", "Save agent memory per world", true, "turn off to start fresh without reading or overwriting saved goals and memory")
         },
         section("llm", "Brain model", "the main endpoint; the Task and RP agents use it unless they have their own") { llm(main = true) },
         section("taskLlm", "Task model", "the agent that carries out directives; blank inherits the Brain") { llm(main = false) },
