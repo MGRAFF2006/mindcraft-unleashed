@@ -44,7 +44,8 @@ class GoToYLevelOutcomeTest {
     fun surfacesHazardCancelCause() {
         val cause = StopCause(StopKind.HAZARD, "hazard: lava near (-62, 29, 121)", BlockPos(-62, 29, 121))
         val r = GoToYLevelTool.outcome(PathResult.CANCELLED, targetY = -59, startY = 64, finalY = 29, cause = cause)
-        assertEquals(ToolStatus.CANCELLED, r.status)
+        assertEquals(ToolStatus.BLOCKED, r.status)
+        assertEquals(cause.detail, r.blocker)
         assertTrue(r.text.contains("lava"), r.text)
         assertTrue(r.text.contains("Y=29"), r.text)
         assertTrue(r.text.contains("horizontally"), r.text)

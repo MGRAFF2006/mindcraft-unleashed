@@ -169,6 +169,7 @@ class Agent(
     val worldReader = WorldReader(client)
     val botState = BotState(client, worldReader)
     val navigation = Navigation(client)
+    internal val pickups = PickupRoutes(client, navigation)
     val blockInteraction = BlockInteraction(client)
     val menuOps = MenuOps(client)
     val inventoryOps = InventoryOps(client)
@@ -388,7 +389,7 @@ class Agent(
             val stats = botState.getCompactStatsText()
             if (stats == "Not connected") null
             else WorldPulseSnapshot(stats, botState.getEquipmentText(), botState.getInventoryText(),
-                botState.getCompactNearbyText(), assessWorldSenseOnMainThread())
+                botState.getCompactNearbyText(canApproach = pickups::canApproach), assessWorldSenseOnMainThread())
         } catch (e: RuntimeException) {
             logger.warn("World pulse refresh failed: {}", e.toString())
             null
@@ -528,6 +529,8 @@ class Agent(
     override fun madeProgressWithin(ms: Long) = navigation.madeProgressWithin(ms)
 
     fun start() {
+        navigation.forgetFailedTargets()
+        pickups.reset()
         ConfigValidation.warningsFor(config, configRefs.warnings).forEach { logger.warn("Config: {}", it) }
         sessionLogger.start()
         training.start()
@@ -1183,6 +1186,7 @@ class Agent(
         relationships.clear()
         rpAgent.clearChat()
         navigation.forgetFailedTargets()
+        pickups.reset()
         lastBlockerRef.set(null)
         lastBlockedReason = null
         lastSpoken = null
@@ -1230,25 +1234,19 @@ class Agent(
             sb.appendLine("Current action: idle")
         }
         if (goalManager.lastProgressAtMs > 0) sb.appendLine("Last goal progress: ${(now - goalManager.lastProgressAtMs) / 1000}s ago")
-        val recent = history.recentToolResults(6)
-        var repeatedWarning = false
+        val recent = history.recentOutcomes(6)
+        val warning = TaskEscalation.repeatedFailureWarning(recent)
         if (recent.isEmpty()) {
             sb.appendLine("No actions taken yet this task.")
         } else {
             sb.appendLine("Recent action results (oldest first):")
-            recent.forEach { (name, res) -> sb.appendLine("  - $name -> ${res.replace('\n', ' ').take(160)}") }
-            val repeated = recent.filterNot { it.first == "useTool" }
-                .groupingBy { it.first }.eachCount().filterValues { it >= 3 }
-            if (repeated.isNotEmpty()) {
-                repeatedWarning = true
-                sb.appendLine("WARNING: ${repeated.keys.joinToString()} called ${repeated.values.max()}+ times " +
-                    "in a row with little to show; the Task may be stuck.")
-            }
+            recent.forEach { sb.appendLine("  - ${it.describe(160)}") }
+            if (warning != null) sb.appendLine(warning)
         }
         TaskEscalation.escalationHintFor(
             current = current,
             lastEnded = ended,
-            repeatedToolWarning = repeatedWarning,
+            repeatedToolWarning = warning != null,
             lastBlockedReason = lastBlockedReason,
             router = modelRouter
         )?.let { sb.appendLine(it) }

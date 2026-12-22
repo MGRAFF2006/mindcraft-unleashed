@@ -14,6 +14,7 @@ import org.mindcraftce.mindcraftUnleashed.client.tools.ToolRegistry
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.brain.BrainToolRegistry
 import org.mindcraftce.mindcraftUnleashed.client.world.BotState
 import org.mindcraftce.mindcraftUnleashed.client.world.EntityInfo
+import org.mindcraftce.mindcraftUnleashed.client.world.DroppedStack
 import org.mindcraftce.mindcraftUnleashed.core.FileJson
 import java.util.Locale
 
@@ -81,6 +82,31 @@ class BrainSightAndStorageTest {
         } finally {
             Locale.setDefault(savedLocale)
         }
+    }
+
+    @Test
+    fun pickupHintsUseOpenCellsActualIdsAndEnoughRadius() {
+        val drops = listOf(
+            EntityInfo("Misleading name", "item", Vec3(-0.2, 65.0, 0.0), null, 1.3, drop = DroppedStack("mud", 2)),
+            EntityInfo("Renamed", "item", Vec3(1.6, 64.0, 0.0), null, 1.6, drop = DroppedStack("oak_log", 3)),
+            EntityInfo("Another", "item", Vec3(4.0, 64.0, 0.0), null, 4.0, drop = DroppedStack("oak_log", 4))
+        )
+        val text = BotState.formatCompactNearby(drops) { it.x >= 0 }
+        assertTrue("oak_log x3 at y=64 (collect radius >= 2)" in text, text)
+        assertFalse("mud" in text || "item x" in text || "Renamed" in text || "x4" in text, text)
+        val blocked = BotState.formatCompactNearby(drops) { false }
+        assertTrue("Skip collect" in blocked, blocked)
+        assertFalse("radius" in blocked, blocked)
+        val full = BotState.formatCompactNearby(listOf(drops.first().copy(drop = DroppedStack("mud", 2, hasRoom = false))))
+        assertTrue("Free space" in full && "radius" !in full, full)
+    }
+
+    @Test
+    fun scarceLogsAreVisibleAmongMoreCommonTerrain() {
+        val terrain = (1..12).associate { "stone_$it" to 40 } + mapOf("mangrove_log" to 3, "oak_log" to 1)
+        val text = BotState.formatCompactNearbyBlocks(terrain)
+        assertTrue("oak_log x1" in text && "mangrove_log x3" in text, text)
+        assertTrue("(+4 more)" in text, text)
     }
 
     @Test

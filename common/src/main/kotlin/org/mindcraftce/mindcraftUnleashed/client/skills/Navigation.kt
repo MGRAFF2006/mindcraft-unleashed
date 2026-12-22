@@ -41,7 +41,7 @@ enum class PathResult {
     TOO_FAR
 }
 
-enum class StopKind { HAZARD, STOPPED, REPLACED, DISCONNECT }
+enum class StopKind { HAZARD, STOPPED, REPLACED, DISCONNECT, STALLED }
 
 data class StopCause(
     val kind: StopKind,
@@ -869,6 +869,50 @@ class HazardAbortGuard(
 
     private val yAborts = ArrayList<YAbort>()
     private val blockAborts = ArrayList<BlockAbort>()
+    private data class MineAbort(
+        val targets: Set<String>, val dimension: String, val from: BlockPos, val cause: StopCause,
+        var triedInPlace: Boolean = false,
+    )
+    private val mineAborts = ArrayList<MineAbort>()
+
+    // Baritone picks the vein. Changing only the quantity or order still asks for the same route.
+    private fun mineTargets(names: List<String>) = names.map { it.removePrefix("minecraft:") }.toSet()
+
+    internal fun recordMineOutcome(names: List<String>, dimension: String, from: BlockPos, outcome: PathOutcome) {
+        val cause = when (outcome.result) {
+            PathResult.TIMEOUT -> StopCause(StopKind.STALLED, "Mining timed out. Move to another source.", from)
+            PathResult.CANCELLED -> outcome.cause ?: return
+            else -> return
+        }
+        recordMineAbort(names, dimension, from, cause)
+    }
+
+    @Synchronized
+    internal fun recordMineAbort(names: List<String>, dimension: String, from: BlockPos, cause: StopCause) {
+        if (cause.pos == null || (cause.kind != StopKind.HAZARD && cause.kind != StopKind.STALLED)) return
+        prune(cause.atMs)
+        mineAborts.add(MineAbort(mineTargets(names), dimension, from.immutable(), cause))
+    }
+
+    @Synchronized
+    internal fun recentMineAbort(
+        names: List<String>, dimension: String, current: BlockPos, nowMs: Long = System.currentTimeMillis()
+    ): StopCause? {
+        prune(nowMs)
+        val targets = mineTargets(names)
+        return mineAborts.lastOrNull {
+            it.dimension == dimension && it.targets == targets && it.from.distSqr(current) < 9.0
+        }?.cause
+    }
+
+    // A route stall reports the player's feet. Never approach a hazard or keep felling logs over stuck drops.
+    @Synchronized
+    internal fun tryInPlaceOnce(cause: StopCause, current: BlockPos): Boolean {
+        val abort = mineAborts.lastOrNull { it.cause === cause } ?: return false
+        if (abort.triedInPlace || cause.pos != current || abort.from != current) return false
+        abort.triedInPlace = true
+        return true
+    }
 
     @Synchronized
     fun recordYAbort(targetY: Int, startY: Int, hazardPos: BlockPos, detail: String, nowMs: Long = System.currentTimeMillis()) {
@@ -912,11 +956,13 @@ class HazardAbortGuard(
     fun clear() {
         yAborts.clear()
         blockAborts.clear()
+        mineAborts.clear()
     }
 
     private fun prune(nowMs: Long) {
         yAborts.removeIf { nowMs - it.atMs > ttlMs }
         blockAborts.removeIf { nowMs - it.atMs > ttlMs }
+        mineAborts.removeIf { nowMs - it.cause.atMs > ttlMs }
     }
 
     private fun horizontalDistSq(a: BlockPos, b: BlockPos): Long {

@@ -1,35 +1,151 @@
 package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
+import net.minecraft.core.BlockPos
+import net.minecraft.resources.Identifier
 import net.minecraft.world.entity.item.ItemEntity
+import org.mindcraftce.mindcraftUnleashed.client.skills.PickupRoutes
 import net.minecraft.world.phys.Vec3
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.awaitUntil
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
+import org.mindcraftce.mindcraftUnleashed.client.skills.InventorySnapshot
 import org.mindcraftce.mindcraftUnleashed.client.skills.PathResult
+import org.mindcraftce.mindcraftUnleashed.client.skills.StopKind
+import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
 
 object DropPickup {
     private const val SETTLE_MS = 600L
-    private const val WALK_MS = 10_000L
+    private const val IDLE_MS = 4_000L
     private const val MAX_DROPS = 6
 
-    suspend fun collect(agent: Agent, radius: Double, center: Vec3? = null, match: (ItemEntity) -> Boolean = { true }): Int {
+    suspend fun collect(agent: Agent, radius: Double, center: Vec3? = null, match: (ItemEntity) -> Boolean = { true }): Int =
+        afterSettling(agent, radius, center, match).picked
+
+    internal suspend fun afterSettling(
+        agent: Agent, radius: Double, center: Vec3? = null, match: (ItemEntity) -> Boolean
+    ): Report {
         delay(SETTLE_MS)
-        val player = agent.client.player ?: return 0
-        val items = onMainThread {
-            val c = center ?: player.position()
-            agent.client.level?.entitiesForRendering()
-                ?.filterIsInstance<ItemEntity>()
-                ?.filter { !it.isRemoved && it.position().distanceToSqr(c) <= radius * radius && match(it) }
-                ?.sortedBy { it.distanceToSqr(player) }
-                ?.take(MAX_DROPS)
-        } ?: return 0
+        return sweep(agent, radius, center, match = match)
+    }
+
+    private data class Scan(
+        val origin: Vec3,
+        val before: Map<Identifier, Int>,
+        val items: List<ItemEntity>,
+        val dropIds: Set<Identifier>
+    )
+
+    private data class Approach(val target: BlockPos, val id: Identifier, val count: Int)
+
+    internal data class Report(val result: ToolResult, val picked: Int = 0)
+
+    internal suspend fun sweep(
+        agent: Agent, radius: Double, center: Vec3? = null,
+        automatic: Boolean = false, match: (ItemEntity) -> Boolean = { true }
+    ): Report {
+        val disconnected = Report(ToolResult.cancelled("Collection interrupted by player or world change.", ToolCodes.NOT_CONNECTED))
+        val player = agent.client.player ?: return disconnected
+        val world = agent.client.level ?: return disconnected
+        fun connected() = agent.client.player === player && agent.client.level === world && player.isAlive
+        val (origin, before, items, ids) = onMainThread {
+            if (!connected()) return@onMainThread null
+            val point = center ?: player.position()
+            val nearby = world.entitiesForRendering().filterIsInstance<ItemEntity>()
+                .filter { !it.isRemoved && it.position().distanceToSqr(point) <= radius * radius && match(it) }
+                .sortedBy { it.distanceToSqr(player) }
+            Scan(point, InventorySnapshot.take(player), nearby, nearby.mapTo(mutableSetOf()) { it.item.itemId })
+        } ?: return disconnected
+        if (items.isEmpty()) return Report(noDrops(radius.toInt()))
+        val remaining = items.iterator()
         var picked = 0
-        for (item in items) {
-            if (item.isRemoved) continue
-            if (agent.navigation.goTo(item.blockPosition(), WALK_MS) != PathResult.SUCCESS && !item.isRemoved) continue
-            if (awaitUntil(1_500, 100) { item.isRemoved }) picked++
+        var attempted = 0
+        var missed = 0
+        var full = false
+        var hazard: String? = null
+        val limit = if (automatic) 1 else MAX_DROPS
+        while (attempted < limit && missed < 2) {
+            // Recheck the next candidate after every trip. Several stacks may share a failed route.
+            val (target, id, count) = onMainThread {
+                if (!connected()) return@onMainThread null
+                if (automatic && (agent.isProcessing || agent.actionManager.isBusy || agent.navigation.isPathing))
+                    return@onMainThread null
+                while (remaining.hasNext()) {
+                    val item = remaining.next()
+                    if (item.isRemoved || item.position().distanceToSqr(origin) > radius * radius) continue
+                    if (!agent.pickups.canApproach(item.blockPosition())) continue
+                    if (!PickupRoutes.hasRoom(player, item.item)) {
+                        full = true
+                        continue
+                    }
+                    val id = item.item.itemId
+                    return@onMainThread Approach(item.blockPosition(), id, agent.inventoryOps.countItem(id))
+                }
+                null
+            } ?: break
+            attempted++
+            val nav = try {
+                agent.navigation.goToOutcome(target, IDLE_MS)
+            } catch (cancelled: CancellationException) {
+                // A higher-priority mode can preempt auto-collection before navigation reports the stop.
+                if (automatic) agent.client.execute { if (connected()) agent.pickups.missed(target) }
+                throw cancelled
+            }
+            if (!connected()) return disconnected
+            if (nav.result == PathResult.CANCELLED) {
+                val cause = nav.cause
+                if (cause?.kind != StopKind.HAZARD) return Report(ToolResult.cancelled("Collection interrupted."), picked)
+                agent.navigation.recordBlockHazardAbort(target, player.blockPosition(), cause)
+                hazard = cause.detail
+                break
+            }
+
+            // Disappearance alone can mean despawn, merging, or another player getting the item.
+            val waitMs = if (nav.result == PathResult.SUCCESS) 1_500L else 0L
+            val gained = awaitUntil(waitMs, 100L) { onMainThread { !connected() || agent.inventoryOps.countItem(id) > count } }
+            if (!connected()) return disconnected
+            if (gained) {
+                picked++
+            } else {
+                missed++
+                onMainThread { if (connected()) agent.pickups.missed(target) }
+            }
         }
-        return picked
+
+        return onMainThread {
+            if (!connected()) return@onMainThread disconnected
+            val diff = InventorySnapshot.diff(before, InventorySnapshot.take(player))
+            Report(outcome(diff, ids, items.first().blockPosition(), attempted, full, hazard), picked)
+        }
+    }
+
+    internal fun noDrops(radius: Int): ToolResult {
+        val advice = if (radius < 16) "Use collect() for a wider search if loose drops are visible."
+            else "Gather fresh resources instead of repeating collect."
+        return ToolResult.failed("No loose drops within $radius blocks. $advice", ToolCodes.NOT_FOUND)
+    }
+
+    internal fun outcome(
+        diff: Map<Identifier, Int>, dropIds: Set<Identifier>, nearest: BlockPos, attempted: Int, full: Boolean,
+        hazard: String? = null
+    ): ToolResult {
+        val gains = diff.filter { (id, count) -> id in dropIds && count > 0 }
+        if (gains.isNotEmpty()) {
+            val text = "Collected: ${InventorySnapshot.formatGains(gains)}"
+            return if (hazard == null) ToolResult.ok(text)
+            else ToolResult.partial("$text. Stopped for safety: $hazard", ToolCodes.BLOCKED)
+        }
+        if (hazard != null) return ToolResult.blocked("Collection stopped for safety: $hazard", hazard, ToolCodes.BLOCKED)
+        val at = "(${nearest.x}, ${nearest.y}, ${nearest.z})"
+        val reason = when {
+            attempted > 0 -> "Picked up nothing. Nearest observed drop at $at."
+            full -> "No room for nearby drops. Free inventory space first."
+            else -> "No available pickup route. Nearest drop at $at may be inside a block, unsafe or recently unreachable."
+        }
+        val advice = if (full && attempted == 0) "" else " Move to new ground or gather fresh resources. Do not retry the same pile."
+        return ToolResult.blocked(reason + advice, reason, ToolCodes.NO_PROGRESS)
     }
 }

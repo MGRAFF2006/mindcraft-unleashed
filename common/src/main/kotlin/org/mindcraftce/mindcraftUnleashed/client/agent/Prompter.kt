@@ -84,7 +84,7 @@ class Prompter(private val agent: Agent) {
             equipment = agent.botState.getEquipmentText(),
             inventory = agent.botState.getInventoryText(),
             nearbyBlocks = agent.botState.getCompactNearbyBlocksText(maxTypes = 10),
-            nearbyEntities = agent.botState.getCompactNearbyText(),
+            nearbyEntities = agent.worldPulseSnapshot()?.nearby.orEmpty(),
             currentAction = agent.actionManager.currentAction,
             navStatus = getNavStatusText(),
             goalContext = directiveGoalLine(),

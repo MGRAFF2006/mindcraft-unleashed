@@ -61,6 +61,7 @@ class BlockInteraction(private val client: Minecraft) {
         pos: BlockPos,
         face: Direction = Direction.UP,
         timeoutMs: Long = 30_000L,
+        aim: Vec3 = Vec3.atCenterOf(pos),
         abortIf: () -> Boolean = { false },
         done: (BlockState) -> Boolean = { it.isAir },
     ): Boolean {
@@ -72,9 +73,10 @@ class BlockInteraction(private val client: Minecraft) {
         val initial = onMainThread { world.getBlockState(pos) }
         if (done(initial)) return false
 
-        onMainThread { player.aimAt(Vec3.atCenterOf(pos)) }
+        onMainThread { player.aimAt(aim) }
         delay(50)
-        onMainThread { interactionManager.startDestroyBlock(pos, face) }
+        val started = onMainThread { !abortIf() && interactionManager.startDestroyBlock(pos, face) }
+        if (!started) return false
         val deadline = System.currentTimeMillis() + timeoutMs
         var finished = false
         try {
@@ -83,8 +85,12 @@ class BlockInteraction(private val client: Minecraft) {
                     finished = true
                     return true
                 }
-                if (abortIf()) return false
-                onMainThread { interactionManager.continueDestroyBlock(pos, face) }
+                val aborted = onMainThread {
+                    val stop = abortIf()
+                    if (!stop) interactionManager.continueDestroyBlock(pos, face)
+                    stop
+                }
+                if (aborted) return false
                 delay(50)
             }
             finished = done(onMainThread { world.getBlockState(pos) })

@@ -67,6 +67,15 @@ object MineTool : TypedTool {
                 blocked.joinToString(", ") { "$it (needs ${checks.getValue(it).requiredTool})" } +
                 ". Get or craft the right tool first.", ToolCodes.MISSING_TOOL)
         }
+        val dimension = agent.currentDimension()
+        val guard = agent.navigation.hazardAborts
+        guard.recentMineAbort(blockNames, dimension, player.blockPosition())?.let { abort ->
+            if (guard.tryInPlaceOnce(abort, player.blockPosition())) {
+                ReachableLog.harvest(agent, blockNames, count)?.let { return it }
+            }
+            val reason = "Mining ${blockNames.joinToString("/")} already stalled here. ${abort.detail}"
+            return ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
+        }
         // baritone picks targets itself, so if the bot's own blocks of this type are around break picked ones instead
         if (!breakPlaced && targetsNear(agent, blockNames, count).any { agent.blockInteraction.isOwnBlock(it) })
             return mineTargeted(agent, blockNames, count, breakPlaced = false, creative = false)
@@ -77,19 +86,24 @@ object MineTool : TypedTool {
         val nav = if (blockNames.size == 1) agent.navigation.mineOutcome(blockNames.first(), count)
             else agent.navigation.mineMultipleOutcome(blockNames, count)
         val result = nav.result
-        if (result != PathResult.CANCELLED && result != PathResult.NO_BARITONE) collectDrops(agent, MiningOutcome.dropsOf(blockNames))
+        guard.recordMineOutcome(blockNames, dimension, player.blockPosition(), nav)
+        val pickup = if (result != PathResult.CANCELLED && result != PathResult.NO_BARITONE)
+            collectDrops(agent, MiningOutcome.dropsOf(blockNames)) else null
         val diff = InventorySnapshot.diff(before, InventorySnapshot.take(player))
         val label = blockNames.joinToString("/")
 
         // baritone tunnels through other stuff so gains don't mean any target got mined
+        val got = MiningOutcome.targetGain(blockNames, diff)
+        val gains = InventorySnapshot.formatGains(diff)
+        MiningOutcome.pickupStop(label, got, gains, pickup)?.let { return it }
         val base = MiningOutcome.describe(
             label = label,
             result = result,
-            got = MiningOutcome.targetGain(blockNames, diff),
+            got = got,
             knowsDrops = MiningOutcome.knowsDrops(blockNames),
-            gains = InventorySnapshot.formatGains(diff),
+            gains = gains,
             failure = { agent.navigation.failureResult(it, label, nav.cause) },
-            cancelReason = nav.cause?.takeIf { it.kind == StopKind.HAZARD }?.detail,
+            hazard = nav.cause?.takeIf { it.kind == StopKind.HAZARD }?.detail,
         )
         val softHints = blockNames.mapNotNull { checks.getValue(it).softHint }.distinct()
         return base.mapText { text ->
@@ -130,7 +144,20 @@ object MineTool : TypedTool {
             val world = agent.client.level ?: break
             val state = world.getBlockState(pos)
             if (state.isAir || state.block is LiquidBlock) continue
-            agent.navigation.goNear(pos, 2)
+            if (agent.navigation.recentBlockHazardAbort(pos, player.blockPosition()) != null) continue
+            // goNearOutcome records failed and timed-out targets. A closer approach can make one usable again.
+            if (agent.navigation.recentFailCount(pos) > 0 && !agent.navigation.isWithinReach(pos, 2.0)) continue
+            val nav = agent.navigation.goNearOutcome(pos, 2)
+            if (nav.result == PathResult.CANCELLED) {
+                if (nav.cause?.kind == StopKind.HAZARD)
+                    agent.navigation.recordBlockHazardAbort(pos, player.blockPosition(), nav.cause)
+                val diff = InventorySnapshot.diff(before, InventorySnapshot.take(player))
+                val gains = if (creative) "$broken $label broken" else InventorySnapshot.formatGains(diff)
+                val got = if (creative) broken else MiningOutcome.targetGain(blockNames, diff)
+                return MiningOutcome.interrupted(label, got, gains, nav.cause?.takeIf { it.kind == StopKind.HAZARD }?.detail)
+            }
+            if (nav.result != PathResult.SUCCESS) continue
+            if (world.getBlockState(pos).block != state.block || (!breakPlaced && agent.blockInteraction.isOwnBlock(pos))) continue
             if (!creative) agent.inventoryOps.equipBestTool(state.block)
             if (agent.blockInteraction.dig(pos) && world.getBlockState(pos).isAir) {
                 agent.blockInteraction.forgetPlaced(pos)
@@ -140,8 +167,15 @@ object MineTool : TypedTool {
         val spared = if (own.isEmpty()) "" else " (left ${own.size} $label you placed yourself standing)"
         val text = if (creative) "Broke $broken of $count $label$spared (creative mode: broken blocks drop nothing; take items with obtain)"
             else {
-                collectDrops(agent, MiningOutcome.dropsOf(blockNames))
-                val gains = InventorySnapshot.formatGains(InventorySnapshot.diff(before, InventorySnapshot.take(player)))
+                val pickup = collectDrops(agent, MiningOutcome.dropsOf(blockNames))
+                val diff = InventorySnapshot.diff(before, InventorySnapshot.take(player))
+                val gains = InventorySnapshot.formatGains(diff)
+                val got = MiningOutcome.targetGain(blockNames, diff)
+                MiningOutcome.pickupStop(label, got, gains, pickup)?.let { return it }
+                if (broken > 0 && got == 0 && MiningOutcome.knowsDrops(blockNames)) {
+                    val reason = "Broke $broken $label but collected none. Check for drops or try another source."
+                    return ToolResult.blocked(reason, reason, ToolCodes.NO_TARGET_DROPS)
+                }
                 "Mined $broken of $count $label$spared, gained $gains"
             }
         return when {
@@ -153,9 +187,9 @@ object MineTool : TypedTool {
 
     private const val CREATIVE_RADIUS = 32
 
-    private suspend fun collectDrops(agent: Agent, drops: Set<Identifier>) {
-        if (drops.isEmpty()) return
-        DropPickup.collect(agent, DROP_RADIUS) { it.item.itemId in drops }
+    private suspend fun collectDrops(agent: Agent, drops: Set<Identifier>): ToolResult? {
+        if (drops.isEmpty()) return null
+        return DropPickup.afterSettling(agent, DROP_RADIUS) { it.item.itemId in drops }.result
     }
 
     private const val DROP_RADIUS = 8.0

@@ -5,6 +5,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.mindcraftce.mindcraftUnleashed.client.skills.PathResult
+import org.mindcraftce.mindcraftUnleashed.client.skills.StopCause
+import org.mindcraftce.mindcraftUnleashed.client.skills.StopKind
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.MiningOutcome
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
@@ -34,6 +36,18 @@ class ToolResultTest {
     }
 
     @Test
+    fun hazardIsARouteBlockerButStopsAndReplacementRemainCancellations() {
+        val cause = StopCause(StopKind.HAZARD, "No new ground. Try a nearby foothold.")
+        val blocked = ToolResult.ofPath(PathResult.CANCELLED, "Route blocked", cause = cause)
+        assertEquals(ToolStatus.BLOCKED, blocked.status)
+        assertEquals(cause.detail, blocked.blocker)
+        for (kind in listOf(StopKind.STOPPED, StopKind.DISCONNECT, StopKind.REPLACED)) {
+            val result = ToolResult.ofPath(PathResult.CANCELLED, "Interrupted", cause = StopCause(kind, "stop"))
+            assertEquals(ToolStatus.CANCELLED, result.status)
+        }
+    }
+
+    @Test
     fun mapTextKeepsOutcome() {
         val r = ToolResult.partial("Mining timed out", ToolCodes.TIMEOUT).mapText { "note\n$it" }
         assertEquals(ToolResult(ToolStatus.PARTIAL, "note\nMining timed out", ToolCodes.TIMEOUT), r)
@@ -43,6 +57,35 @@ class ToolResultTest {
 
     private fun mined(result: PathResult, got: Int, known: Boolean = true, gains: String = "3 cobblestone") =
         MiningOutcome.describe("stone", result, got, known, gains) { ToolResult.failed("No reachable stone nearby", ToolCodes.NOT_FOUND) }
+
+    @Test
+    fun stalledMineReportsWhatWasActuallyCollectedAndKeepsTheRecoveryHint() {
+        val hint = "No new ground. Try a nearby foothold."
+        fun stalled(got: Int, gains: String) = MiningOutcome.describe(
+            "mangrove_log", PathResult.CANCELLED, got, knowsDrops = true, gains = gains, hazard = hint
+        ) { error("unexpected generic failure") }
+
+        val blocked = stalled(0, "2 dirt")
+        assertEquals(ToolStatus.BLOCKED, blocked.status)
+        assertEquals(hint, blocked.blocker)
+        assertTrue(blocked.text.contains("2 dirt"))
+        val partial = stalled(1, "1 mangrove_log")
+        assertEquals(ToolStatus.PARTIAL, partial.status)
+        assertTrue(partial.text.contains("1 mangrove_log"))
+        assertTrue(partial.text.contains(hint))
+    }
+
+    @Test
+    fun pickupStopsOverrideFailedMiningRoutesAndRetainVerifiedGains() {
+        val hazard = ToolResult.blocked("Stopped", "lava", ToolCodes.BLOCKED)
+        val stop = MiningOutcome.pickupStop("stone", 0, "nothing", hazard)!!
+        assertEquals(ToolStatus.BLOCKED, stop.status)
+        assertEquals("lava", stop.blocker)
+        assertEquals(ToolStatus.PARTIAL, MiningOutcome.pickupStop("stone", 1, "1 cobblestone", hazard)!!.status)
+        val cancelled = ToolResult.cancelled("manual")
+        assertEquals(ToolStatus.CANCELLED, MiningOutcome.pickupStop("stone", 1, "1 cobblestone", cancelled)!!.status)
+        assertEquals(ToolStatus.PARTIAL, mined(PathResult.FAILED, got = 3).status)
+    }
 
     @Test
     fun miningOutcomesAreTyped() {
@@ -57,8 +100,8 @@ class ToolResultTest {
         assertEquals("Mined 3 cobblestone, then no reachable stone nearby", leash.text)
         assertEquals(ToolCodes.NO_BARITONE, mined(PathResult.NO_BARITONE, got = 0).code)
         val hazardCancel = MiningOutcome.describe("diamond_ore", PathResult.CANCELLED, got = 0, knowsDrops = true,
-            gains = "nothing", cancelReason = "hazard: lava near (1, 2, 3)") { ToolResult.failed("err", ToolCodes.NOT_FOUND) }
-        assertEquals(ToolStatus.CANCELLED, hazardCancel.status)
+            gains = "nothing", hazard = "hazard: lava near (1, 2, 3)") { ToolResult.failed("err", ToolCodes.NOT_FOUND) }
+        assertEquals(ToolStatus.BLOCKED, hazardCancel.status)
         assertTrue(hazardCancel.text.contains("hazard: lava"), hazardCancel.text)
         assertTrue(MiningOutcome.zeroTargetMessage("obsidian", "3 deepslate", false).contains("obtain(item=\"obsidian\""))
     }
