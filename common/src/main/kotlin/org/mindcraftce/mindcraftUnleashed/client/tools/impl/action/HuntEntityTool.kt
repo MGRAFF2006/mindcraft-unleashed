@@ -7,6 +7,9 @@ import net.minecraft.world.entity.Entity
 import net.minecraft.world.entity.LivingEntity
 import net.minecraft.world.entity.animal.Animal
 import net.minecraft.resources.Identifier
+import net.minecraft.world.level.GameType
+import net.minecraft.world.level.Level
+import net.minecraft.world.level.levelgen.Heightmap
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.Combat
@@ -39,6 +42,18 @@ object HuntEntityTool : TypedTool {
     private val LEG_DIRS = listOf(0 to -1, 1 to 0, 0 to 1, -1 to 0)
     private const val LEG_BLOCKS = 80
     private const val SEARCH_RADIUS = 48.0
+
+    private val surfaceAnimals = setOf("cow", "horse", "pig", "chicken", "sheep", "rabbit")
+
+    // Search legs aim at X/Z alone and can tunnel for hundreds of blocks below the herd.
+    internal fun undergroundStop(entityType: String, y: Int, surfaceY: Int, progress: String?): ToolResult? {
+        if (surfaceY - y <= SEARCH_RADIUS || entityType.lowercase().removePrefix("minecraft:") !in surfaceAnimals)
+            return null
+        val reason = "No $entityType in range at Y=$y. The surface above you is near Y=$surfaceY. " +
+            "If safe, ascend in stages with goToYLevel and check for open ground before hunting again."
+        return if (progress != null) ToolResult.partial("$progress $reason", ToolCodes.INCOMPLETE)
+        else ToolResult.blocked(reason, reason, ToolCodes.NOT_FOUND)
+    }
 
     override suspend fun perform(agent: Agent, args: Map<String, Any?>): ToolResult {
         val entityType = args.stringArg("entityType")?.takeIf { it.isNotBlank() }
@@ -100,6 +115,15 @@ object HuntEntityTool : TypedTool {
             if (leg >= maxLegs) break
             if (!agent.navigation.isAvailable)
                 return ToolResult.failed("No $entityType nearby and searching for more requires Baritone.", ToolCodes.NOT_FOUND)
+
+            onMainThread {
+                val world = agent.client.level ?: return@onMainThread null
+                if (agent.client.singleplayerServer?.isPublished != false || world.dimension() != Level.OVERWORLD ||
+                    agent.client.gameMode?.playerMode != GameType.SURVIVAL) return@onMainThread null
+                val feet = player.blockPosition()
+                val surfaceY = world.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, feet.x, feet.z)
+                undergroundStop(entityType, feet.y, surfaceY, if (killed > 0) killedText() else null)
+            }?.let { return it }
 
             leg++
             val pos = player.blockPosition()
