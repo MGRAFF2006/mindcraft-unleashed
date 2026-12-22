@@ -102,12 +102,20 @@ class EnchantedGearGoalTest {
 
     @Test
     fun automaticParentCannotBypassAnUnverifiedChild() {
-        val goals = GoalManager()
+        val goals = GoalManager { null }
         val parent = goals.addGoal("get wood")
         val child = goals.addSubGoal(parent.id, request)!!
         assertTrue(goals.checkAutomaticGoals { true }.isEmpty())
         assertEquals(GoalStatus.ACTIVE, parent.status)
         assertEquals(GoalStatus.ACTIVE, child.status)
+    }
+
+    @Test
+    fun hostsWithoutTheMinecraftAdapterKeepManualCompletion() {
+        val goals = GoalManager()
+        val goal = goals.addGoal("Get full enchanted diamond equipment")
+        assertTrue(goals.checkAutomaticGoals { false }.isEmpty())
+        assertTrue(goals.completeGoal(goal.id))
     }
 
     @Test

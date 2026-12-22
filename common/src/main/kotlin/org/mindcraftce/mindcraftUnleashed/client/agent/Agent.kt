@@ -1319,20 +1319,20 @@ class Agent(
         if (now - lastGoalCheckAt < GOAL_CHECK_INTERVAL_MS) return
         lastGoalCheckAt = now
         scope.launch {
-            val active = goalManager.getActiveGoal() ?: return@launch
-            val candidates = onMainThread {
-                (active.subGoals + active).filter(goalManager::needsModelCheck)
-            }
-            if (candidates.isEmpty()) return@launch
-            val evidence = buildJsonObject {
-                put("stats", botState.getStatsText())
-                put("inventory", botState.getInventoryText())
-                put("equipment", botState.getEquipmentText())
-                putJsonArray("recent_action_results") {
-                    history.recentOutcomes(8).forEach { add(it.describe()) }
-                }
-                putJsonArray("goal_progress_log") { active.progressLog.takeLast(6).forEach { add(it) } }
-            }
+            val (active, candidates, evidence) = onMainThread {
+                val goal = goalManager.getActiveGoal() ?: return@onMainThread null
+                val checks = (goal.subGoals + goal).filter(goalManager::needsModelCheck)
+                if (checks.isEmpty()) return@onMainThread null
+                Triple(goal, checks, buildJsonObject {
+                    put("stats", botState.getStatsText())
+                    put("inventory", botState.getInventoryText())
+                    put("equipment", botState.getEquipmentText())
+                    putJsonArray("recent_action_results") {
+                        history.recentOutcomes(8).forEach { add(it.describe()) }
+                    }
+                    putJsonArray("goal_progress_log") { goal.progressLog.takeLast(6).forEach { add(it) } }
+                })
+            } ?: return@launch
             val achieved = decisions.goalsAchieved(candidates.associate { it.id to it.description }, evidence, decisionFrame())
             var anyCompleted = false
             for (goal in candidates) {

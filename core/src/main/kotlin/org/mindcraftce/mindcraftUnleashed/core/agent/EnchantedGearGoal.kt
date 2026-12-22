@@ -1,13 +1,13 @@
 package org.mindcraftce.mindcraftUnleashed.core.agent
 
 /** Only enchanted stacks count. Worn items are keyed by the piece expected in that slot. */
-data class EnchantedGear(
+internal data class EnchantedGear(
     val worn: Map<String, String>,
     val carried: Set<String>,
     val survival: Boolean
 )
 
-class EnchantedGearGoal private constructor(
+internal class EnchantedGearGoal private constructor(
     val material: String,
     val survival: Boolean,
     val standalone: Boolean

@@ -96,7 +96,7 @@ class BotState(private val client: Minecraft, private val worldReader: WorldRead
         return Triple(used, mainSlots, summaries)
     }
 
-    fun enchantedGear(): EnchantedGear? {
+    internal fun enchantedGear(): EnchantedGear? {
         val player = client.player?.takeIf { it.isAlive } ?: return null
         val worn = buildMap {
             for ((slot, piece) in EquipGearMode.ARMOR_SUFFIX) {

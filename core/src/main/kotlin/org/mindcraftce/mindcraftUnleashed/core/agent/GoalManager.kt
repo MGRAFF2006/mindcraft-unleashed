@@ -23,7 +23,10 @@ data class Goal(
     var waitingOn: String? = null
 )
 
-class GoalManager(private val enchantedGear: () -> EnchantedGear? = { null }) {
+class GoalManager internal constructor(private val enchantedGear: (() -> EnchantedGear?)?) {
+    // External hosts without Minecraft inventory access retain manual goal completion.
+    constructor() : this(null)
+
     private val goals = mutableListOf<Goal>()
 
     @Volatile
@@ -64,6 +67,7 @@ class GoalManager(private val enchantedGear: () -> EnchantedGear? = { null }) {
 
     // A parent also completes its unfinished descendants. Verify them before changing any status.
     private fun missingEquipment(goal: Goal): String? {
+        if (enchantedGear == null) return null
         if (goal.status == GoalStatus.ACTIVE || goal.status == GoalStatus.PAUSED) {
             val requirement = EnchantedGearGoal.parse(goal.description)
             if (requirement != null) requirement.missing(enchantedGear())?.let { return it }
@@ -72,7 +76,7 @@ class GoalManager(private val enchantedGear: () -> EnchantedGear? = { null }) {
     }
 
     /** Returns the reason completion was refused, or null on success. */
-    @Synchronized fun tryCompleteGoal(id: String): String? {
+    @Synchronized internal fun tryCompleteGoal(id: String): String? {
         val goal = getGoal(id) ?: return "Goal '$id' not found"
         missingEquipment(goal)?.let { return "Error: Goal incomplete. $it" }
         goal.status = GoalStatus.COMPLETED
@@ -224,14 +228,14 @@ class GoalManager(private val enchantedGear: () -> EnchantedGear? = { null }) {
 
     // Standalone targets use the automatic check. Ask about compound goals only when
     // their equipment requirements are met, then recheck before applying the answer.
-    fun needsModelCheck(goal: Goal): Boolean {
+    internal fun needsModelCheck(goal: Goal): Boolean {
         if (goal.status != GoalStatus.ACTIVE || parseTarget(goal.description) != null) return false
         val gear = EnchantedGearGoal.parse(goal.description) ?: return true
-        return !gear.standalone && gear.missing(enchantedGear()) == null
+        return enchantedGear == null || (!gear.standalone && gear.missing(enchantedGear()) == null)
     }
 
     // Decisions may return after the operator has paused or replaced the active goal.
-    @Synchronized fun completeIfActive(parentId: String, id: String): Boolean {
+    @Synchronized internal fun completeIfActive(parentId: String, id: String): Boolean {
         val active = getActiveGoal() ?: return false
         if (active.id != parentId) return false
         if (id != active.id && active.subGoals.none { it.id == id && it.status == GoalStatus.ACTIVE }) return false
@@ -243,7 +247,7 @@ class GoalManager(private val enchantedGear: () -> EnchantedGear? = { null }) {
         val completed = mutableListOf<String>()
         for (goal in snapshot.subGoals + snapshot) {
             if (goal.status != GoalStatus.ACTIVE) continue
-            val gearOnly = EnchantedGearGoal.parse(goal.description)?.standalone == true
+            val gearOnly = enchantedGear != null && EnchantedGearGoal.parse(goal.description)?.standalone == true
             if (!gearOnly && parseTarget(goal.description)?.let(isSatisfied) != true) continue
             if (completeIfActive(snapshot.id, goal.id)) completed.add(goal.description)
         }

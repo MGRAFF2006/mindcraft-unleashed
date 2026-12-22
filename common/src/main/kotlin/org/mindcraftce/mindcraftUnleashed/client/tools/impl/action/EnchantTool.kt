@@ -142,7 +142,7 @@ object EnchantTool : TypedTool {
                 menu = table
                 enchant(table, tier)
             } finally {
-                cleanup { returned = closeAndRestore() }
+                cleanup(timeoutMs = SYNC_MS + 2_000) { returned = closeAndRestore() }
             }
             if (returned) return result
             val message = "${result.text} Could not confirm return to inventory or re-equipping. Check gear before retrying."
@@ -206,6 +206,8 @@ object EnchantTool : TypedTool {
         // Closing the vanilla table returns both slots server-side. Wait for the new copy even if
         // another piece with the same enchantments was already in the inventory.
         private suspend fun closeAndRestore(): Boolean {
+            // The server may still be replying to the original use packet on cancellation.
+            if (opening) awaitUntil(SYNC_MS) { onMainThread { !inInventory() } }
             val (target, before) = onMainThread {
                 // An interruption can arrive after the server opens the menu but before
                 // interactAndAwait returns its synchronized contents.
