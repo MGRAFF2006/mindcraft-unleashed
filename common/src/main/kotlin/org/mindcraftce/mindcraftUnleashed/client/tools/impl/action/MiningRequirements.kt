@@ -26,6 +26,10 @@ object MiningRequirements {
         val requiredTool get() = requiredTool(state, toolType)
     }
 
+    // Equipped and offhand items still count towards goals, but Baritone cannot select them.
+    internal fun <T> selectable(stacks: List<IndexedValue<T>>): List<T> =
+        stacks.filter { it.index in 0..35 }.map { it.value }
+
     private fun lookup(agent: Agent, blockName: String): Lookup? {
         agent.client.level ?: return null
         val player = agent.client.player ?: return null
@@ -33,7 +37,7 @@ object MiningRequirements {
         val block = BuiltInRegistries.BLOCK.getValue(id)
         if (block === Blocks.AIR) return null
         val state = block.defaultBlockState()
-        return Lookup(state, toolType(state), player.inventory.nonEmptyStacks().map { it.value })
+        return Lookup(state, toolType(state), selectable(player.inventory.nonEmptyStacks()))
     }
 
     // Baritone can select a hotbar tool, but may have inventory management disabled.
@@ -66,11 +70,11 @@ object MiningRequirements {
     fun check(agent: Agent, blockName: String): Result {
         val l = lookup(agent, blockName) ?: return ALLOW
         if (l.state.requiresCorrectToolForDrops()) {
-            if (l.hasSuitable) return ALLOW // baritone equips it
+            if (l.hasSuitable) return ALLOW
             val req = l.requiredTool
             return Result(
-                hardMessage = "Cannot mine $blockName: it needs ${aOrAn(req)} to drop anything, and yours isn't " +
-                    "good enough. Mining it now would just destroy the block for no drops. Get or craft ${aOrAn(req)} first.",
+                hardMessage = "Cannot mine $blockName: it needs ${aOrAn(req)} in the hotbar or main inventory " +
+                    "to drop anything. Move one there or craft it first.",
                 requiredTool = req,
                 softHint = null
             )

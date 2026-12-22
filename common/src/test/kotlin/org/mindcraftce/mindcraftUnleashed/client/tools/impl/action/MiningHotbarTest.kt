@@ -6,6 +6,13 @@ import org.junit.jupiter.api.Test
 
 class MiningHotbarTest {
     @Test
+    fun offhandIronCannotQualifyAStoneHotbarForDiamondMining() {
+        val inventory = listOf(IndexedValue(0, "stone"), IndexedValue(40, "iron"))
+        assertEquals(listOf("stone"), MiningRequirements.selectable(inventory))
+        assertEquals(listOf("stone", "iron"), MiningRequirements.selectable(inventory + IndexedValue(35, "iron")))
+    }
+
+    @Test
     fun preparesFastestSuitableBackpackToolWithoutTouchingEquipment() {
         assertEquals(34, MiningRequirements.backpackTool(mapOf(34 to 8f, 35 to 6f, 40 to 9f)))
         assertNull(MiningRequirements.backpackTool(mapOf(36 to 9f, 40 to 8f)))
