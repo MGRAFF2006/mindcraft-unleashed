@@ -646,9 +646,12 @@ test('server BlueMap links are opt-in, scoped, removable and receive no private 
   await button(page, 'Save link').click();
   const map = page.locator('iframe[title="BlueMap 3D"]');
   await expect(map).toHaveAttribute('src', 'https://maps.example.org/view/#town');
-  await expect.poll(() => requests.length).toBe(1);
-  expect(requests[0].authorization).toBeUndefined();
-  expect(requests[0].referer).toBeUndefined();
+  // The anonymous compatibility check and the original embedded site.
+  await expect.poll(() => requests.length).toBe(2);
+  for (const headers of requests) {
+    expect(headers.authorization).toBeUndefined();
+    expect(headers.referer).toBeUndefined();
+  }
   deck.status.dimension = 'the_end';
   deck.emit('resumed', {});
   await expect(map).toHaveCount(0);
@@ -686,4 +689,44 @@ test('late local map availability supersedes missing tiles but respects an expli
   deck.emit('resumed', {});
   await expect(button(page, 'BlueMap')).toHaveAttribute('aria-pressed', 'false');
   await expect(button(page, 'JourneyMap')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('compatible server maps use the deck controls in an isolated frame with no player identity', async ({ page, deck }) => {
+  const headers = { 'Access-Control-Allow-Origin':'*' };
+  await page.route('https://maps.example.org/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('.css')) return route.fulfill({ headers, contentType:'text/css', body:'' });
+    if (path.endsWith('.js')) return route.fulfill({ headers, contentType:'text/javascript', body:`
+      window.commands = [];
+      window.addEventListener('message', e => window.commands.push(e.data));
+      window.bluemap = {
+        appState:{controls:{state:'perspective'}, menu:{isOpen:false}},
+        mapViewer:{
+          map:{data:{id:'town',flatView:true,perspectiveView:true}, hiresTileManager:{tiles:new Map([[0,{loaded:true}]])}},
+          controlsManager:{rotation:0.6,controls:{mouseZoom:{deltaZoom:0}}},
+          data:{uniforms:{sunlightStrength:{value:1}}},
+        },
+      };
+    ` });
+    return route.fulfill({ headers, contentType:'text/html', body:`
+      <script type="module" src="./assets/index-server.js"></script>
+      <link rel="stylesheet" href="./assets/index-server.css">
+      <div id="map-container"></div>
+    ` });
+  });
+  deck.status.multiplayer = true;
+  await mapTiles(page, deck);
+  await button(page, 'Link BlueMap').click();
+  await textbox(page, 'BlueMap URL').fill('https://maps.example.org/view/#town');
+  await button(page, 'Save link').click();
+  await expect(button(page, 'Face north')).toBeVisible();
+  const frame = page.frames().find(frame => frame.url().startsWith('data:'));
+  expect(await frame.evaluate(() => [window.origin, location.hash, document.referrer])).toEqual(['null','#town','']);
+  await expect(button(page, 'Follow player')).toHaveCount(0);
+  await button(page, 'Zoom in').click();
+  await expect.poll(() => frame.evaluate(() => window.bluemap.mapViewer.controlsManager.controls.mouseZoom.deltaZoom)).toBeLessThan(0);
+  const commands = await frame.evaluate(() => window.commands);
+  for (const command of commands) expect(Object.keys(command).sort()).toEqual(['action','toolbar','type']);
+  await button(page, 'JourneyMap').click();
+  await expect(page.locator('iframe')).toHaveCount(0);
 });

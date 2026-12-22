@@ -1,3 +1,4 @@
+import { serverViewer } from './serverViewer.js'
 import React, { useEffect, useRef, useState } from 'react'
 import { ArrowUp, ExternalLink, LocateFixed, Minus, Moon, Plus, SlidersHorizontal, Sun } from 'lucide-react'
 
@@ -45,30 +46,47 @@ export function BlueMap({ status, local, url, onUnavailable }) {
   const [cameraState, setCameraState] = useState(null)
   const [following, setFollowing] = useState(false)
   const { id, player } = local || {}
+  // undefined while checking the published site, null for a native iframe.
+  const [viewer, setViewer] = useState(undefined)
+  useEffect(() => {
+    if (local) return
+    const controller = new AbortController()
+    serverViewer(url, AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]))
+      .catch(() => null)
+      .then(result => { if (!controller.signal.aborted) setViewer(result) })
+    return () => controller.abort()
+  }, [url, id])
 
   function send(type, action) {
-    frame.current?.contentWindow?.postMessage({ type, id, player, toolbar: true, action }, origin)
+    // The sandbox has an opaque origin. Only send camera actions there.
+    if (local) frame.current?.contentWindow?.postMessage({ type, id, player, toolbar:true, action }, origin)
+    else if (viewer) frame.current?.contentWindow?.postMessage({ type:'mindcraft:camera', toolbar:true, action }, '*')
   }
 
   useEffect(() => {
-    if (!local) return
+    if (!local && !viewer) return
     function receive(event) {
-      if (event.origin !== origin || event.source !== frame.current?.contentWindow ||
-          event.data?.type !== 'mindcraft:ready' || event.data.id !== id) return
+      if (event.source !== frame.current?.contentWindow) return
+      if (local) {
+        if (event.origin !== origin || event.data?.type !== 'mindcraft:ready' || event.data.id !== id) return
+        setFollowing(event.data.following === true)
+      } else {
+        if (event.origin !== 'null' || event.data?.type !== 'mindcraft:camera' ||
+            !Number.isFinite(event.data.camera?.rotation)) return
+      }
       setReady(true)
       setCameraState(event.data.camera)
-      setFollowing(event.data.following === true)
     }
     window.addEventListener('message', receive)
     const timer = setInterval(() => send('mindcraft:status'), 750)
     return () => { clearInterval(timer); window.removeEventListener('message', receive) }
-  }, [id, player])
+  }, [id, player, viewer])
 
   useEffect(() => {
-    if (!local || ready) return
-    const timeout = setTimeout(onUnavailable, 15000)
+    if (ready || (!local && !viewer)) return
+    const timeout = setTimeout(local ? onUnavailable : () => setViewer(null), 15000)
     return () => clearTimeout(timeout)
-  }, [id, ready, onUnavailable])
+  }, [id, viewer, ready, onUnavailable])
 
   const follow = <button className={cameraState ? 'journey-follow' : 'bluemap-follow'} aria-pressed={following} disabled={!ready}
     onClick={() => send(following ? 'mindcraft:stop' : 'mindcraft:follow')}>
@@ -77,13 +95,14 @@ export function BlueMap({ status, local, url, onUnavailable }) {
 
   return <section className="journey" aria-label="BlueMap">
     <div className="journey-frame">
-      <iframe ref={frame} className="bluemap-frame" title="BlueMap 3D" src={src}
-        sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer"/>
-      {local && cameraState && !cameraState.menu && <>
-        {follow}
+      {(local || viewer !== undefined) && <iframe key={viewer || src} ref={frame} className="bluemap-frame" title="BlueMap 3D"
+        src={viewer || src} referrerPolicy="no-referrer"
+        sandbox={viewer ? 'allow-scripts' : 'allow-scripts allow-same-origin'}/>}
+      {cameraState && !cameraState.menu && <>
+        {local && follow}
         <CameraTools camera={cameraState} adjust={action => send('mindcraft:status', action)}/>
       </>}
-      {local && !ready && <span className="journey-message" role="status">Loading 3D terrain…</span>}
+      {viewer !== null && !ready && <span className="journey-message" role="status">Loading 3D terrain…</span>}
     </div>
     <div className="journey-location">
       {local ? !cameraState && follow : <a className="bluemap-link" href={url} target="_blank" rel="noopener noreferrer">

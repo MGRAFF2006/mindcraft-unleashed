@@ -2,7 +2,9 @@
 // A loaded iframe can still be an error page or an empty world. Confirm terrain
 // once, then keep reporting controls even while zooming or browsing other maps.
 if (window.parent !== window) {
-  window.bluemap?.setTheme?.('dark')
+  // The isolated server viewer supplies its dashboard origin. The local webapp
+  // accepts only a loopback parent and alone supports player follow.
+  const remote = typeof deckOrigin !== 'undefined'
   let follow = true
   let ready = false
 
@@ -31,7 +33,8 @@ if (window.parent !== window) {
       }
     `
     document.head.append(style)
-    integrated = true
+    integrated = !!style.sheet
+    if (integrated) window.bluemap.setTheme?.('dark')
   }
 
   function adjustCamera(app, action, player) {
@@ -59,15 +62,27 @@ if (window.parent !== window) {
   }
 
   window.addEventListener('message', event => {
-    if (event.source !== window.parent || !/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(event.origin)) return
+    if (event.source !== window.parent) return
+    if (remote ? event.origin !== deckOrigin : !/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(event.origin)) return
     const { type, id, player, action, toolbar } = event.data || {}
-    if (!['mindcraft:status', 'mindcraft:follow', 'mindcraft:stop'].includes(type)) return
+    if (remote ? type !== 'mindcraft:camera' : !['mindcraft:status', 'mindcraft:follow', 'mindcraft:stop'].includes(type)) return
     const app = window.bluemap
     const viewer = app?.mapViewer
     const map = viewer?.map
     if (!map) return
     if (toolbar && !integrated && app.appState?.menu && viewer.data?.uniforms?.sunlightStrength) integrate()
     if (integrated && action) adjustCamera(app, action, player)
+    const camera = integrated ? {
+      mode: app.appState.controls.state, menu: app.appState.menu.isOpen,
+      day: viewer.data.uniforms.sunlightStrength.value > 0.6,
+      rotation: viewer.controlsManager.rotation,
+      flat: map.data.flatView, perspective: map.data.perspectiveView,
+    } : null
+    if (remote) {
+      if (!ready) ready = hasTerrain(map)
+      if (ready && camera) window.parent.postMessage({ type: 'mindcraft:camera', camera }, event.origin)
+      return
+    }
     const here = map.data.id === id
     if (type === 'mindcraft:follow') {
       follow = true
@@ -93,12 +108,7 @@ if (window.parent !== window) {
     }
     if (!ready && here) ready = hasTerrain(map)
     if (ready) window.parent.postMessage({
-      camera: integrated ? {
-        mode: app.appState.controls.state, menu: app.appState.menu.isOpen,
-        day: viewer.data.uniforms.sunlightStrength.value > 0.6,
-        rotation: viewer.controlsManager.rotation,
-        flat: map.data.flatView, perspective: map.data.perspectiveView,
-      } : null,
+      camera,
       type: 'mindcraft:ready', id, following: !!marker && controls?.data?.followingPlayer === marker.data,
     }, event.origin)
   })

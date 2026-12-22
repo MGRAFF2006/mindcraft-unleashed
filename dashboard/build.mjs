@@ -5,6 +5,7 @@ const out = 'common/build/dashboard'
 await mkdir(out, { recursive: true })
 await build({
   entryPoints: ['dashboard/deck.jsx'],
+  define: { __BLUEMAP_BRIDGE__: JSON.stringify(await readFile('dashboard/mindcraft.js', 'utf8')) },
   outfile: out + '/deck.js',
   bundle: true,
   minify: true,
