@@ -2,6 +2,7 @@ package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
 import net.minecraft.core.BlockPos
 import net.minecraft.core.Direction
+import net.minecraft.resources.Identifier
 import net.minecraft.world.level.ClipContext
 import net.minecraft.world.level.Level
 import net.minecraft.world.level.block.Blocks
@@ -10,8 +11,6 @@ import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.Hazards
-import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
-import org.mindcraftce.mindcraftUnleashed.client.skills.nonEmptyStacks
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
 
@@ -26,10 +25,11 @@ internal suspend fun ToolResult.withCurrentHint(agent: Agent): ToolResult {
             !agent.config.behavior.baritoneAllowPlace || world.dimension() != Level.OVERWORLD ||
             feet.y >= 0 || !player.isInWater || player.isUnderWater || player.isOnFire || player.isInLava)
             return@onMainThread null
-        val block = player.inventory.nonEmptyStacks().firstOrNull { (slot, stack) ->
-            slot < 36 && stack.itemId.namespace == "minecraft" &&
-                stack.itemId.path in setOf("cobblestone", "cobbled_deepslate") && stack.componentsPatch.isEmpty
-        }?.value?.itemId?.path ?: return@onMainThread null
+        // useItemOnBlock equips the first matching stack, even if a plain stack follows it.
+        val block = listOf("cobblestone", "cobbled_deepslate").firstOrNull { name ->
+            val slot = agent.inventoryOps.findItem(Identifier.parse(name)) ?: return@firstOrNull false
+            slot < 36 && player.inventory.getItem(slot).componentsPatch.isEmpty
+        } ?: return@onMainThread null
         if (BlockPos.betweenClosed(feet.offset(-2, -3, -2), feet.offset(2, 1, 2)).any {
                 !world.hasChunkAt(it) || Hazards.isBurnHazard(world, it) || world.getBlockEntity(it) != null
             }) return@onMainThread null
