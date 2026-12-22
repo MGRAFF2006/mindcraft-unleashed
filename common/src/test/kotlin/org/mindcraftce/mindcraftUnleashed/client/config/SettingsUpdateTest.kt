@@ -197,6 +197,20 @@ class SettingsUpdateTest {
     }
 
     @Test
+    fun rejoiningWithEditedSettingsPreservesTheNewReference(@org.junit.jupiter.api.io.TempDir dir: java.nio.file.Path) {
+        val (config, refs) = load()
+        config.references = refs
+        config.applySettings(apply("""{"roles": {"brain": {"apiKey": "env:OTHER_KEY"}}}"""))
+        // Another agent reuses the same client config and saves a behavior change.
+        config.behavior = config.behavior.copy(brainEnabled = !config.behavior.brainEnabled)
+        config.save(dir)
+        val text = java.nio.file.Files.readString(MindcraftConfig.configFile(dir))
+        assertEquals("env:OTHER_KEY", FileJson.parseToJsonElement(text).jsonObject.at("llm", "apiKey"))
+        assertFalse(text.contains(env.getValue("OTHER_KEY")))
+        assertFalse(text.contains(env.getValue("KEY")))
+    }
+
+    @Test
     fun savedConfigReloadsWithRefs() {
         val r = apply("""{"roles": {"task": {"model": "new-task-model"}, "rp": {"inherit": false, "maxTokens": 4096}}}""")
         val text = ConfigRefs.encode(MindcraftConfig.serializer(), r.config, r.refs)

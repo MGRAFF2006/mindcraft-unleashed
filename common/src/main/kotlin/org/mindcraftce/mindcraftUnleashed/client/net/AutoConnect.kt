@@ -23,7 +23,6 @@ object AutoConnect {
     private var budget: BudgetGuard? = null
     private var tickDelay = 0
     private var config: MindcraftConfig? = null
-    private var configRefs = ConfigRefs.NONE
     private var onConnected: ((Agent) -> Unit)? = null
 
     fun init(config: MindcraftConfig, configRefs: ConfigRefs, onConnected: (Agent) -> Unit) {
@@ -32,7 +31,7 @@ object AutoConnect {
             return
         }
         this.config = config
-        this.configRefs = configRefs
+        config.references = configRefs
         this.onConnected = onConnected
         if (config.server.autoConnect) logger.info("Will auto-connect to ${config.server.address}:${config.server.port}")
         else logger.info("Auto-connect disabled; the agent runs in whatever world is joined")
@@ -75,7 +74,7 @@ object AutoConnect {
         connected = true
         val gameDir = client.gameDirectory.toPath()
         val meter = budget ?: Agent.createBudget(config, gameDir).also { budget = it }
-        val agent = Agent(config, ProfileLoader.load(gameDir, config.profile), client, configRefs, meter)
+        val agent = Agent(config, ProfileLoader.load(gameDir, config.profile), client, meter)
         agent.start()
         onConnected?.invoke(agent)
     }

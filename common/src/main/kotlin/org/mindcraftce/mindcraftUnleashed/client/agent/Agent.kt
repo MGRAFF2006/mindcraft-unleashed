@@ -121,15 +121,13 @@ class Agent(
     val config: MindcraftConfig,
     val profile: BotProfile,
     val client: Minecraft,
-    configRefs: ConfigRefs = ConfigRefs.NONE,
     val budget: BudgetGuard = createBudget(config, client.gameDirectory.toPath())
 ) : TaskHost<Tool>, BrainHost<Tool> {
     private val logger = LoggerFactory.getLogger("MindcraftAgent")
     override val events = BrainEventBus
     internal val firstEventBoundary = BrainEventBus.lastEventId
 
-    @Volatile var configRefs: ConfigRefs = configRefs
-        private set
+    val configRefs: ConfigRefs get() = config.references
 
     val gameDir: Path = client.gameDirectory.toPath()
     val dataDir: Path = gameDir.resolve("mindcraft")
@@ -169,7 +167,7 @@ class Agent(
     }
     @Volatile private var decisionService = buildDecisions()
     override val decisions: DecisionService get() = decisionService
-    private val settingsLock = Any()
+    private val settingsLock = config
 
     val worldReader = WorldReader(client)
     val botState = BotState(client, worldReader)
@@ -429,7 +427,7 @@ class Agent(
 
     override val behavior get() = config.behavior
 
-    fun saveConfig() = config.save(gameDir, configRefs)
+    fun saveConfig() = synchronized(settingsLock) { config.save(gameDir) }
 
     fun updateBehavior(transform: (BehaviorConfig) -> BehaviorConfig): BehaviorConfig = synchronized(settingsLock) {
         val prev = config.behavior
@@ -456,16 +454,7 @@ class Agent(
         val next = update.config
         val voiceWas = config.voice
         val behaviorWas = config.behavior
-        config.llm = next.llm
-        config.taskLlm = next.taskLlm
-        config.rpLlm = next.rpLlm
-        config.modelSelection = next.modelSelection
-        config.brainModelSelection = next.brainModelSelection
-        config.rpModelSelection = next.rpModelSelection
-        config.decisions = next.decisions
-        config.voice = next.voice
-        config.behavior = next.behavior
-        configRefs = update.refs
+        config.applySettings(update)
         syncBehaviorSubsystems(behaviorWas, next.behavior)
         if (update.changed.any { it in LLM_SETTING_KEYS }) {
             llms = roster.build(llms)

@@ -1,6 +1,7 @@
 package org.mindcraftce.mindcraftUnleashed.client.config
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
 import kotlin.io.path.exists
@@ -37,7 +38,25 @@ data class MindcraftConfig(
     val research: ResearchConfig = ResearchConfig(),
     val profile: String = "default"
 ) {
-    fun save(gameDir: Path, refs: ConfigRefs = ConfigRefs.NONE) {
+    // Keep references alongside the resolved settings for the lifetime of the client.
+    // Rejoining must never save a resolved environment value in place of its reference.
+    @Transient @Volatile internal var references = ConfigRefs.NONE
+
+    internal fun applySettings(update: SettingsUpdate.Result) {
+        val next = update.config
+        llm = next.llm
+        taskLlm = next.taskLlm
+        rpLlm = next.rpLlm
+        modelSelection = next.modelSelection
+        brainModelSelection = next.brainModelSelection
+        rpModelSelection = next.rpModelSelection
+        decisions = next.decisions
+        voice = next.voice
+        behavior = next.behavior
+        references = update.refs
+    }
+
+    fun save(gameDir: Path, refs: ConfigRefs = references) {
         val file = configFile(gameDir)
         file.parent.createDirectories()
         file.writeText(ConfigRefs.encode(serializer(), this, refs) { path, raw ->
