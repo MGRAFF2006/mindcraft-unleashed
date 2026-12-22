@@ -101,15 +101,13 @@ function App() {
     finally { markBusy(false) }
   }
 
-  async function runGoal(message, clearDraft) {
+  async function runGoal(message, review) {
     if (unavailable) throw new Error(unavailable)
     const result = await request('operator', { message }, undefined, { 'X-Operator-Scope': scope })
     if (result.status !== 'accepted') throw new Error('Check the current goal before trying again.')
     refresh()
     refreshGoals()
-    try {
-      plans.accepted(message, clearDraft)
-    } catch {
+    if (!plans.accepted(message, review)) {
       setError('Goal accepted. Another tab edited this conversation, so the new goal is only shown in player status.')
     }
     main()

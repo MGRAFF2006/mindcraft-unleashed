@@ -57,6 +57,13 @@ function planStore(scope) {
   if (scope) load();
   return {
     getSnapshot: () => snapshot,
+    latest(id) {
+      // Storage events may still be queued when a network response arrives.
+      if (!snapshot.temporary) {
+        try { return read(prefix + id); } catch { /* Use the in-memory copy. */ }
+      }
+      return snapshot.threads.find(plan => plan.id === id);
+    },
     subscribe(notify) {
       listeners.add(notify);
       window.addEventListener("storage", onStorage);
@@ -86,7 +93,8 @@ function contextFor(plan) {
   return messages;
 }
 
-const empty = { id: "operator", title: "Conversation", draft: "", messages: [] };
+const newId = () => crypto.getRandomValues(new Uint32Array(4)).join("-");
+const empty = { id: "operator", title: "Conversation", draft: "", messages: [], revision: "empty" };
 const GOAL_LIMIT = 4000;
 
 export function usePlans(profile, scope) {
@@ -123,16 +131,18 @@ export function usePlans(profile, scope) {
     }).catch(() => {});
   }
 
-  function record(question, reply, clearDraft) {
-    const current = store.getSnapshot().threads[0] || empty;
-    if (current.messages.length !== conversation.messages.length) {
-      throw new Error("Another tab changed the conversation. Check the latest messages.");
-    }
+  function record(source, question, reply, clearDraft) {
+    const current = store.latest(source.id) || empty;
+    // Draft edits can coexist with a pending turn. A new conversation or
+    // completed turn invalidates the response, even at the same message count.
+    if (current.revision !== source.revision) return false;
     store.save({
       ...current,
+      revision: newId(),
       messages: [...current.messages, question, reply],
-      draft: clearDraft && current.draft === conversation.draft ? "" : current.draft,
+      draft: clearDraft && current.draft === source.draft ? "" : current.draft,
     });
+    return true;
   }
 
   async function ask() {
@@ -141,7 +151,7 @@ export function usePlans(profile, scope) {
     const question = context.at(-1);
     const controller = new AbortController();
     const headers = {
-      "X-Plan-Request": crypto.getRandomValues(new Uint32Array(4)).join("-"),
+      "X-Plan-Request": newId(),
       "X-Operator-Scope": scope,
     };
     inFlight.current = { controller, headers };
@@ -151,7 +161,7 @@ export function usePlans(profile, scope) {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(130_000)]);
       const result = await request("plan", { messages: context }, signal, headers);
       if (typeof result.reply !== "string" || !result.reply.trim()) throw new Error("The planner returned an empty reply.");
-      if (!controller.signal.aborted) record(question, { role: "assistant", content: result.reply }, true);
+      if (!controller.signal.aborted) record(conversation, question, { role: "assistant", content: result.reply }, true);
     } catch (error) {
       if (!controller.signal.aborted) setError(error.message);
     } finally {
@@ -165,17 +175,20 @@ export function usePlans(profile, scope) {
   return {
     threads, archived, conversation, temporary: saved.temporary, select, ask, cancel, pending, error,
     ready: !!scope && !!profile,
-    edit(draft) { setError(""); store.save({ ...conversation, draft }); },
+    edit(draft) {
+      setError("");
+      store.save({ ...conversation, draft, revision: conversation === empty ? newId() : conversation.revision });
+    },
     remove() {
       if (archived) archive.remove(archived.id);
       else store.remove(conversation.id);
       select(null);
       setError("");
     },
-    accepted(message, clearDraft) {
-      record({ role: "user", content: message },
-        { role: "assistant", content: "Goal accepted for planning.", accepted: true }, clearDraft);
+    accepted(message, review) {
       setError("");
+      return record(review.source, { role: "user", content: message },
+        { role: "assistant", content: "Goal accepted for planning.", accepted: true }, review.fromDraft);
     },
   };
 }
@@ -217,7 +230,7 @@ function PlanDialog({ plans, action, onClose, onRun, unavailable, currentGoal })
     else {
       setBusy(true);
       try {
-        await onRun(value.trim(), action.fromDraft);
+        await onRun(value.trim(), action);
       } catch (e) {
         setError(e.message);
         setBusy(false);
@@ -302,14 +315,14 @@ export function PlanView({ plans, onRun, unavailable, currentGoal, intervention 
           <article key={index} className="plan-reply">
             <div className="plan-byline"><MessageCircle size={16}/> {archived ? "Planner" : "Coordinator"}</div>
             <div>{message.content}</div>
-            <button disabled={!!pending} onClick={() => setAction({ text: message.content })}>
+            <button disabled={!!pending} onClick={() => setAction({ text: message.content, source: conversation })}>
               Review goal <Play size={14}/>
             </button>
           </article>
         ))}
         {archived && active.draft && <article className="plan-reply">
           <div className="plan-byline">Saved draft</div><div>{active.draft}</div>
-          <button disabled={!!pending} onClick={() => setAction({ text: active.draft })}>Review goal <Play size={14}/></button>
+          <button disabled={!!pending} onClick={() => setAction({ text: active.draft, source: conversation })}>Review goal <Play size={14}/></button>
         </article>}
         {waiting && <>
           <div className="plan-prompt">{pending.content}</div>
@@ -331,7 +344,7 @@ export function PlanView({ plans, onRun, unavailable, currentGoal, intervention 
           <div className="plan-actions">
             <span>{shortened ? "Discuss uses recent messages only" : "Discuss won’t start work"}</span>
             {waiting ? <button onClick={plans.cancel}>Cancel request</button> : <>
-              <button disabled={!active.draft.trim()} onClick={() => setAction({ text: active.draft, fromDraft: true })}>
+              <button disabled={!active.draft.trim()} onClick={() => setAction({ text: active.draft, source: conversation, fromDraft: true })}>
                 Review goal <Play size={14}/>
               </button>
               <button className="plan-submit" disabled={!active.draft.trim() || !plans.ready} onClick={plans.ask}>

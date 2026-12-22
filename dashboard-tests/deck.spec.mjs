@@ -431,3 +431,44 @@ test('the mobile world map limits loaded regions and fits the available screen',
   expect(calls).toHaveLength(visible);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
 });
+
+test('clearing a first pending discussion in another tab prevents its reply from restoring it', async ({ page, deck }) => {
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  let finish;
+  deck.reply = new Promise(resolve => { finish = resolve; });
+  const question = 'Private plan for the first day';
+  await textbox(page, 'Message').fill(question);
+  await button(page, 'Discuss').click();
+  await expect.poll(() => deck.requestId).toBeTruthy();
+  await expect(textbox(other, 'Message')).toHaveValue(question);
+  await button(other, 'Clear conversation').click();
+  await button(other, 'Delete permanently').click();
+  await expect(textbox(other, 'Message')).toBeEmpty();
+  finish('Old reply');
+  await expect(button(page, 'Discuss')).toBeVisible();
+  await expect(page.getByText(question)).toHaveCount(0);
+  await other.reload();
+  await expect(textbox(other, 'Message')).toBeEnabled();
+  await expect(other.getByText('Old reply')).toHaveCount(0);
+  await expect(other.getByText(question)).toHaveCount(0);
+});
+
+test('accepting a reviewed goal preserves a newer draft from another tab', async ({ page, deck }) => {
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  const first = 'Build a safe house';
+  const next = 'Look for a village';
+  await textbox(page, 'Message').fill(first);
+  await button(page, 'Review goal').click();
+  await expect(textbox(other, 'Message')).toHaveValue(first);
+  await textbox(other, 'Message').fill(next);
+  await expect(page.locator('.plan-composer textarea')).toHaveValue(next);
+  await expect(textbox(page, 'Goal')).toHaveValue(first);
+  await button(page, 'Run goal').click();
+  await expect(page.getByText('Goal accepted for planning.')).toBeVisible();
+  expect(deck.posts).toEqual([{ path:'/api/operator', body:{ message:first } }]);
+  await expect(textbox(page, 'Message')).toHaveValue(next);
+  await other.reload();
+  await expect(textbox(other, 'Message')).toHaveValue(next);
+});
