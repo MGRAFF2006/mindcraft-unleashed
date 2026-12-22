@@ -9,7 +9,7 @@ import net.minecraft.resources.Identifier
 import net.minecraft.world.level.GameType
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
-import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
+import org.mindcraftce.mindcraftUnleashed.core.config.AgentMode
 import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionRegistry
 import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionStrategy
 import org.mindcraftce.mindcraftUnleashed.client.skills.CraftPlanner
@@ -243,7 +243,8 @@ object ObtainTool : TypedTool {
         val inventory = player.inventory
         if (agent.client.singleplayerServer?.isPublished != false ||
             agent.client.gameMode?.playerMode != GameType.SURVIVAL) return@onMainThread null
-        if (id.path == "obsidian" && agent.config.behavior.fastMacros && agent.activeSurvivalHelper()) {
+        // Single-stepping an approved tool leaves the dashboard paused. Safety still applies.
+        if (id.path == "obsidian" && agent.config.behavior.fastMacros && agent.config.behavior.agentMode == AgentMode.HELPER) {
             lavaTripBlocker(player.foodData.foodLevel, player.health, player.blockPosition().y,
                 agent.inventoryOps.findFood() != null, inventory.freeSlot < 0)?.let { return@onMainThread it }
         }
