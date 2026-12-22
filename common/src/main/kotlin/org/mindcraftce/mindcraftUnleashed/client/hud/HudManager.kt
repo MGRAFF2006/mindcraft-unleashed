@@ -12,7 +12,7 @@ object HudManager {
     @Volatile var visible: Boolean = true
     private var registered = false
 
-    private val feed = HudFeed()
+    private var feed = HudFeed()
 
     private val modules: List<HudModule> = listOf(
         AgentCoreModule, ObjectiveModule,
@@ -29,6 +29,12 @@ object HudManager {
         if (registered) return
         registered = true
         feed.subscribe()
+    }
+
+    internal fun clearFeed() {
+        feed.unsubscribe()
+        feed = HudFeed()
+        if (registered) feed.subscribe()
     }
 
     internal fun render(ctx: GuiGraphicsExtractor) {

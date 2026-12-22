@@ -125,6 +125,7 @@ class Agent(
 ) : TaskHost<Tool>, BrainHost<Tool> {
     private val logger = LoggerFactory.getLogger("MindcraftAgent")
     override val events = BrainEventBus
+    internal val firstEventBoundary = BrainEventBus.lastEventId
 
     @Volatile var configRefs: ConfigRefs = configRefs
         private set
@@ -982,10 +983,10 @@ class Agent(
             route = route,
             intent = intent,
             message = message,
-            busy = currentDirective != null || actionManager.isBusy,
+            busy = currentDirective != null || actionManager.isBusy || brain.isThinking,
             botNames = setOf(profile.name, client.user.name)
         )
-        if (preempt != PreemptReason.NONE) stopTask()
+        if (preempt != PreemptReason.NONE) preemptTask()
         val hint = buildString {
             append("Intuition about $sender's last message (decision model): ")
             append(intent?.let { "intent=$it" } ?: "intent unclear")
@@ -1017,11 +1018,11 @@ class Agent(
                 route = route,
                 intent = null,
                 message = message,
-                busy = currentDirective != null || actionManager.isBusy,
+                busy = currentDirective != null || actionManager.isBusy || brain.isThinking,
                 botNames = setOf(profile.name, client.user.name)
             )
             if (preempt != PreemptReason.NONE) {
-                stopTask()
+                preemptTask()
                 if (preempt == PreemptReason.STOP) {
                     val stopNote = "The Task was already stopped as asked; acknowledge it."
                     effectiveHint = listOfNotNull(effectiveHint, stopNote).joinToString(" ")
@@ -1119,6 +1120,11 @@ class Agent(
         selfPrompter.resetBackoff()
         injectTaskNote("BRAIN", "Begin the assigned task.")
         return warning
+    }
+
+    private fun preemptTask() {
+        brain.reset()
+        stopTask()
     }
 
     fun stopTask() {
@@ -1491,8 +1497,13 @@ class Agent(
             profile.temperatureOverride?.let { copy.temperature = it }
         }
 
+    @Volatile internal var disconnected = false
+        private set
+
     fun shutdown() {
+        disconnected = true
         storage.save()
+        preemptTask()
         packDev.stop()
         research.stop()
         packs.unload()

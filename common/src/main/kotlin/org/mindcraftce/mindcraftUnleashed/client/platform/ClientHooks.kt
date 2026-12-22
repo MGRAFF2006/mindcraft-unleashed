@@ -156,7 +156,17 @@ object ClientHooks {
 
     fun onJoin(client: Minecraft) = AutoConnect.onJoin(client)
 
-    fun onDisconnect() = AutoConnect.onDisconnect()
+    fun onDisconnect() {
+        // Retire the entire session, including its coroutine scopes and HTTP handlers.
+        // Reconnecting creates a fresh agent and restores only the joined world's memory.
+        val previous = agent
+        agent = null
+        apiServer?.stop()
+        apiServer = null
+        previous?.shutdown()
+        HudManager.clearFeed()
+        AutoConnect.onDisconnect()
+    }
 
     val keyCategoryId: Identifier = Identifier.fromNamespaceAndPath("mindcraft-unleashed", "main")
 

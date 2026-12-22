@@ -39,7 +39,7 @@ class ApiServer(private val agent: Agent, private val config: ApiConfig) {
 
     fun stop() {
         McpToolBridge.detach()
-        server?.stop(2)
+        server?.stop(0)
         logger.info("API server stopped")
     }
 }

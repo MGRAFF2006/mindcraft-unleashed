@@ -18,7 +18,6 @@ object AutoConnect {
     private val logger = LoggerFactory.getLogger("MindcraftConnect")
     private var connected = false
     private var connectAttempted = false
-    private var agent: Agent? = null
     private var tickDelay = 0
     private var config: MindcraftConfig? = null
     private var configRefs = ConfigRefs.NONE
@@ -71,18 +70,15 @@ object AutoConnect {
         val config = config ?: return
         logger.info("Connected to server")
         connected = true
-        val agent = agent ?: Agent(config, ProfileLoader.load(client.gameDirectory.toPath(), config.profile), client, configRefs)
-            .also {
-                agent = it
-                onConnected?.invoke(it)
-            }
+        val agent = Agent(config, ProfileLoader.load(client.gameDirectory.toPath(), config.profile), client, configRefs)
         agent.start()
+        onConnected?.invoke(agent)
     }
 
     fun onDisconnect() {
         val config = config ?: return
         logger.info("Disconnected from server")
-        agent?.storage?.save()
+        connected = false
         if (config.server.autoConnect && config.server.autoReconnect) scheduleReconnect(config)
     }
 

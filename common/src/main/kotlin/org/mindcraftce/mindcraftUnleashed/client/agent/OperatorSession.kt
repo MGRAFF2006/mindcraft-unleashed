@@ -10,9 +10,17 @@ import java.security.MessageDigest
 internal class OperatorSession(private val agent: Agent) {
     val scope: String? get() {
         val client = agent.client
-        if (client.player == null || client.level == null) return null
+        if (agent.disconnected || client.player == null || client.level == null) return null
         val save = client.singleplayerServer?.getWorldPath(LevelResource.ROOT)?.toAbsolutePath()?.normalize()
         return scopeFor(save?.toString(), client.currentServer?.ip)
+    }
+
+    fun goalError(scope: String): String? = when {
+        scope != this.scope -> "World changed. Review your goal before sending."
+        !agent.config.behavior.brainEnabled -> "Enable the Brain to coordinate a goal."
+        agent.llmPaused -> "The model budget is exhausted."
+        BrainEventBus.pendingIntervention != null -> "Review the pending action first."
+        else -> null
     }
 
     fun snapshot(): String = buildString {

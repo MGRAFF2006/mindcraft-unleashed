@@ -38,7 +38,7 @@ internal object MilestonePlanning {
 
         // Stopping, reassigning or switching worlds while the adviser was busy invalidates its answer.
         return onMainThread {
-            if (generation != agent.brain.currentGeneration() || level == null || level !== agent.client.level ||
+            if (agent.disconnected || generation != agent.brain.currentGeneration() || level == null || level !== agent.client.level ||
                 agent.client.player?.isAlive != true || agent.llmPaused || previous !== agent.currentDirective ||
                 last !== agent.lastDirective || goal != agent.goalManager.getActiveGoal()?.id ||
                 (plan && (agent.recoveryInFlight || agent.actionBusy || agent.isProcessing))) {

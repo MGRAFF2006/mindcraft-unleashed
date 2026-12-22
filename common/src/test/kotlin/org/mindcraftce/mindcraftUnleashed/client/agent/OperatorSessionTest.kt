@@ -2,6 +2,7 @@ package org.mindcraftce.mindcraftUnleashed.client.agent
 
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
+import org.mindcraftce.mindcraftUnleashed.client.persistence.BotStorage
 import org.mindcraftce.mindcraftUnleashed.core.agent.GoalManager
 import org.mindcraftce.mindcraftUnleashed.core.agent.GoalStatus
 import org.mindcraftce.mindcraftUnleashed.core.agent.TaskDirective
@@ -16,6 +17,17 @@ class OperatorSessionTest {
         assertNotEquals(key, OperatorSession.scopeFor(null, "private world"))
         assertNotEquals(key, OperatorSession.scopeFor("other", null))
         assertNull(OperatorSession.scopeFor(null, null))
+    }
+
+    @Test
+    fun storageKeepsExistingWorldSavesSeparateFromServersAndUnknownSessions() {
+        val key = BotStorage.worldDirectory("New World", null)
+        assertEquals("c2F2ZTpOZXcgV29ybGQ", key)
+        assertEquals(key, BotStorage.worldDirectory("New World", "lan"))
+        assertNotEquals(key, BotStorage.worldDirectory(null, "New World"))
+        assertNotEquals(key, BotStorage.worldDirectory("Other", null))
+        assertNotEquals(BotStorage.worldDirectory(null, null), BotStorage.worldDirectory(null, null))
+        assertTrue(BotStorage.worldDirectory(null, "a".repeat(240)).length < 255)
     }
 
     @Test

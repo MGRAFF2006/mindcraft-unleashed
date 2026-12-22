@@ -35,6 +35,7 @@ class HudFeed {
     private val alerts = ArrayDeque<Alert>()
 
     fun subscribe() = BrainEventBus.subscribe(::onEvent)
+    fun unsubscribe() = BrainEventBus.unsubscribe(::onEvent)
 
     fun activitySnapshot(): List<FeedEntry> = synchronized(lock) { activity.toList() }
     fun alertsSnapshot(): List<Alert> = synchronized(lock) { alerts.toList() }

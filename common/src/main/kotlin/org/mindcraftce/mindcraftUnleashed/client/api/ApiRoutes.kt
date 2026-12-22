@@ -140,7 +140,7 @@ object ApiRoutes {
                 put("objective", agent.currentDirective?.objective ?: "")
                 put("taskModel", agent.taskModelLabelFor(agent.currentDirective))
                 put("brain_enabled", config.behavior.brainEnabled)
-                put("dimension", agent.client.level?.dimension()?.identifier()?.path ?: "unknown")
+                put("dimension", agent.client.level?.dimension()?.identifier()?.toString() ?: "unknown")
                 put("biome", agent.worldReader.getBiome())
                 put("time", agent.worldReader.getTimeOfDayName())
                 put("weather", agent.worldReader.getWeather())
@@ -163,7 +163,7 @@ object ApiRoutes {
                 ?: throw BadRequest("Invalid region coordinate")
             val x = region("x")
             val z = region("z")
-            fun matches() = scope == agent.operator.scope && dimension == agent.client.level?.dimension()?.identifier()?.path
+            fun matches() = scope == agent.operator.scope && dimension == agent.client.level?.dimension()?.identifier()?.toString()
             val source = runBlocking { onMainThread { if (matches()) JourneyMapTiles.source(agent.client) else null } }
             val tile = source?.let { JourneyMapTiles.tile(it, x, z) }
             ex.responseHeaders.set("Cache-Control", "no-store")
@@ -237,13 +237,9 @@ object ApiRoutes {
                 throw BadRequest("Enter a goal of 1 to ${OperatorSession.MAX_GOAL_LENGTH} characters.")
             val error = runBlocking {
                 onMainThread {
-                    when {
-                        scope != agent.operator.scope -> "World changed. Review your goal before sending."
-                        !config.behavior.brainEnabled -> "Enable the Brain to coordinate a goal."
-                        agent.llmPaused -> "The model budget is exhausted."
-                        BrainEventBus.pendingIntervention != null -> "Review the pending action first."
-                        else -> { agent.operator.runGoal(message); null }
-                    }
+                    val error = agent.operator.goalError(scope)
+                    if (error == null) agent.operator.runGoal(message)
+                    error
                 }
             }
             if (error != null) return@route sendError(ex, 409, error)
@@ -267,22 +263,33 @@ object ApiRoutes {
 
         route("/api/goal", authKey, "POST") { ex ->
             val goal = ex.jsonBody().required("goal")
-            agent.maybeInferPlaystyle(goal)
-            agent.selfPrompter.start(goal)
-            if (config.behavior.brainEnabled) agent.brain.onGoalRequest(goal)
+            runBlocking { onMainThread {
+                if (agent.disconnected) throw BadRequest("Disconnected")
+                if (config.behavior.brainEnabled) agent.operator.runGoal(goal)
+                else {
+                    agent.maybeInferPlaystyle(goal)
+                    agent.selfPrompter.start(goal)
+                }
+            } }
             sendJson(ex, 200, """{"status":"goal set"}""")
         }
 
         route("/api/brain/directive", authKey, "POST") { ex ->
             val body = ex.jsonBody()
             val tools = body.str("tools")?.split(',')?.map { it.trim() }?.filter { it.isNotBlank() }?.toSet()?.ifEmpty { null }
-            agent.submitDirective(TaskDirective(
+            val directive = TaskDirective(
                 objective = body.required("objective"),
                 briefing = body.str("briefing") ?: "",
                 directive = body.str("approach") ?: "",
                 allowedTools = tools,
                 modelId = body.str("model")?.trim()?.ifBlank { null }
-            ))
+            )
+            runBlocking { onMainThread {
+                if (agent.disconnected) throw BadRequest("Disconnected")
+                agent.brain.reset()
+                agent.planner.cancelBrief()
+                agent.submitDirective(directive)
+            } }
             BrainEventBus.emit("dashboard_directive", mapOf("objective" to body.required("objective")))
             sendJson(ex, 200, """{"status":"directive submitted"}""")
         }
@@ -492,7 +499,7 @@ object ApiRoutes {
         }
 
         route("/api/brain/history", authKey, "GET") { ex ->
-            val events = BrainEventBus.getRecentEvents(ex.query("since")?.toLongOrNull() ?: 0)
+            val events = BrainEventBus.getRecentEvents(maxOf(agent.firstEventBoundary, ex.query("since")?.toLongOrNull() ?: 0))
             sendJson(ex, 200, buildJsonArray { events.forEach { add(WireJson.encodeToJsonElement(BrainEvent.serializer(), it)) } })
         }
 
