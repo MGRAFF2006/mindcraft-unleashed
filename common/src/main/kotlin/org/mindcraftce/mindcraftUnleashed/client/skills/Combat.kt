@@ -351,7 +351,7 @@ class Combat(
         val live = onMainThread { threats.filter { !it.isRemoved && (it !is LivingEntity || it.isAlive) } }
         if (live.isEmpty()) return@withCombatCleanup "No threat to flee"
 
-        val targetSq = (distance * distance).toDouble()
+        val targetSq = distance.toDouble() * distance
         val burstEnd = System.currentTimeMillis() + FLEE_MANUAL_BURST_MS
         // sprint by hand right away so it doesn't freeze 300-500ms while baritone paths
         while (System.currentTimeMillis() < burstEnd) {
@@ -828,7 +828,7 @@ class Combat(
 
     private suspend fun fleeManualList(threats: List<Entity>, distance: Int): String {
         val player = client.player ?: return "Not connected"
-        val targetDistSq = (distance * distance).toDouble()
+        val targetDistSq = distance.toDouble() * distance
         val startTime = System.currentTimeMillis()
         while (System.currentTimeMillis() - startTime < 8_000) {
             val escaped = onMainThread {
