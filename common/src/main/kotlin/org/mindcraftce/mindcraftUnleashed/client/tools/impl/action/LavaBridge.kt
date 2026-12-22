@@ -17,6 +17,7 @@ import net.minecraft.world.phys.Vec3
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
 import org.mindcraftce.mindcraftUnleashed.client.awaitUntil
+import org.mindcraftce.mindcraftUnleashed.client.compat.currentScreen
 import org.mindcraftce.mindcraftUnleashed.client.compat.swingMainHand
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.Hazards
@@ -67,7 +68,7 @@ internal object LavaBridge {
         return agent.activeSurvivalHelper() && agent.config.behavior.fastMacros && agent.config.behavior.baritoneAllowPlace &&
             agent.client.level?.dimension() == Level.OVERWORLD && p.blockPosition() == origin && p.onGround() &&
             !p.isInWater && !p.isInLava && !p.isOnFire && p.health >= 14 && p.foodData.foodLevel >= 8 &&
-            agent.client.screen == null && !p.isUsingItem && !p.isPassenger &&
+            agent.client.currentScreen() == null && !p.isUsingItem && !p.isPassenger &&
             p.containerMenu === p.inventoryMenu && p.inventoryMenu.carried.isEmpty && p.inventory.freeSlot >= 0 &&
             !agent.modeRunner.isRunning && !agent.navigation.isPathing && ShelterTool.nearestHostile(agent) == null
     }
