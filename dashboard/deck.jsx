@@ -51,6 +51,7 @@ function App() {
   const [nav, setNav] = useState(!compact)
   const [view, setView] = useState(compact ? null : 'Player')
   const [diagnostics, setDiagnostics] = useState(false)
+  const [loadedBuild, setLoadedBuild] = useState(null)
   const [settings, setSettings] = useState(false)
   const [share, setShare] = useState(null)
   const [pack, setPack] = useState(false)
@@ -79,6 +80,26 @@ function App() {
     setNav(!compact)
     setView(compact ? null : 'Player')
   }, [compact])
+  useEffect(() => {
+    // Restore only navigation after a build update. Conversation drafts stay in their world store.
+    const saved = history.state?.deckUpdate
+    if (!saved) return
+    history.replaceState({ ...history.state, deckUpdate: null }, '')
+    setView(saved.view)
+    setDiagnostics(saved.diagnostics)
+  }, [])
+  useEffect(() => {
+    if (!status?.commit || disabled) return
+    if (!loadedBuild) {
+      setLoadedBuild(status.commit)
+      return
+    }
+    if (loadedBuild === status.commit || pending || stopping || waiting || plans.pending || plans.temporary) return
+    // A review, settings dialog or intervention can contain unsaved edits.
+    if (document.querySelector('dialog[open],.modal-back')) return
+    history.replaceState({ ...history.state, deckUpdate: { view, diagnostics } }, '')
+    location.reload()
+  }, [status, disabled, loadedBuild, pending, stopping, waiting, plans.pending, plans.temporary, view, diagnostics])
   useEffect(() => {
     const key = e => {
       if (e.key !== 'Escape' || document.querySelector('dialog[open],.modal-back')) return
@@ -130,6 +151,7 @@ function App() {
         {[[SlidersHorizontal,'Behavior'], [FileClock,'Session']].map(([Icon,name]) =>
           <button className="nav-row" key={name} aria-pressed={view === name} onClick={() => inspect(name)}><Icon size={16}/>{name}</button>)}
         <button className="nav-row" onClick={() => { closeNav(); setSettings(true) }}><Settings size={16}/>Settings</button>
+        {loadedBuild && <div className="build" title={loadedBuild}>Build {loadedBuild.slice(0, 7)}</div>}
       </div>
     </nav>}
     <main>

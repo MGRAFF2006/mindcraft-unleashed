@@ -75,6 +75,7 @@ header, .nav-head, .inspector-head { min-height: 58px; flex: none }
 .nav-row[aria-current] { color: var(--fg); background: var(--hover); font-weight: 550 }
 .nav-row[aria-pressed=true] { color: var(--fg) }
 .nav-row[aria-current] svg, .nav-row[aria-pressed=true] svg { color: var(--accent) }
+.build { padding: 8px 11px 0; color: var(--subtle); font: 11px var(--mono) }
 .tools { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border) }
 .plans-nav { margin-block: 4px 12px; overflow-y: auto }
 .plans-nav summary svg:last-child { margin-left: auto }

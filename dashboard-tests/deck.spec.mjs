@@ -494,3 +494,24 @@ test('typing before a storage event preserves latest messages and respects delet
   await expect(box).toHaveValue('Third draft');
   await expect(page.getByText('Confirmed', { exact: true })).toHaveCount(0);
 });
+
+test('a new build reloads the connected deck once after review and restores the map and draft', async ({ page, deck }) => {
+  deck.status.commit = '123abcd111';
+  await mapTiles(page, deck);
+  await expect(page.getByText('Build 123abcd')).toBeVisible();
+  await textbox(page, 'Message').fill('Finish the dock');
+  await button(page, 'Review goal').click();
+  await textbox(page, 'Goal').fill('Unsaved edit');
+  const before = deck.connections;
+  deck.status.commit = '765fedc222';
+  deck.status.action = 'building';
+  const refresh = page.waitForResponse(r => r.url().endsWith('/api/status'));
+  await refresh;
+  await expect(textbox(page, 'Goal')).toHaveValue('Unsaved edit');
+  await button(page, 'Cancel').click();
+  await expect(page.getByText('Build 765fedc')).toBeVisible({ timeout: 10000 });
+  await expect(textbox(page, 'Message')).toHaveValue('Finish the dock');
+  await expect(page.getByRole('region', { name:/World map/ })).toBeVisible();
+  expect(deck.connections).toBe(before + 1);
+  expect(deck.posts).toEqual([]);
+});

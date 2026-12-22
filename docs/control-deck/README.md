@@ -2,7 +2,7 @@
 
 Join a world with the Mindcraft client enabled. Press **F7** to see the goal and current action, type a private instruction, choose **Review goal**, then **Run goal**. Editing it requires another review. The screen also offers **Stop** and **Refresh worker**. F6 toggles the HUD. E opens inventory. You can rebind keys in Minecraft's controls. The game continues while the panel is open.
 
-For discussion, open the configured dashboard URL in a modern browser. All dashboard scripts, icons and styles ship with the mod. Keep the API bound to loopback. The server starts on world join and closes on disconnect.
+For discussion, open the configured dashboard URL in a modern browser. All dashboard scripts, icons and styles ship with the mod. Keep the API bound to loopback. The server starts on world join and closes on disconnect. The dashboard reconnects automatically. When the running build changes, the tab reloads after you finish any open review or settings dialog. The navigation shows the loaded build.
 
 ![Conversation and the player inspector with sample data](main.png)
 
