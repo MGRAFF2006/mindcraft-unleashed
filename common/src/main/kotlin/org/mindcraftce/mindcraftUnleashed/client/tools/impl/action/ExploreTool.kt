@@ -2,6 +2,9 @@ package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
 import org.mindcraftce.mindcraftUnleashed.core.tools.stringArg
 import net.minecraft.resources.Identifier
+import net.minecraft.core.BlockPos
+import org.mindcraftce.mindcraftUnleashed.client.onMainThread
+import org.mindcraftce.mindcraftUnleashed.client.world.invalidBlock
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.skills.PathResult
 import org.mindcraftce.mindcraftUnleashed.client.tools.failureResult
@@ -37,6 +40,11 @@ object ExploreTool : TypedTool {
         val findBlock = args.stringArg("findBlock")?.takeIf { it.isNotBlank() }
         val findEntity = args.stringArg("findEntity")?.takeIf { it.isNotBlank() }
 
+        findBlock?.let { invalidBlock(it) }?.let { return ToolResult.failed(it, ToolCodes.BAD_ARGS) }
+        if (findBlock == null && findEntity != null &&
+            onMainThread { agent.worldReader.findNearestEntity(findEntity, SCAN_ENTITY_RADIUS) == null }) {
+            HuntEntityTool.surfaceHint(agent, findEntity)?.let { return it }
+        }
         val pos = player.blockPosition()
         val offset = 200
         val (targetX, targetZ) = when (direction) {
@@ -61,15 +69,25 @@ object ExploreTool : TypedTool {
         if (result == PathResult.NO_BARITONE) return ToolResult.failed("Baritone not available", ToolCodes.NO_BARITONE)
 
         // ask again after the walk for the exact pos (the scan flag doesn't come back)
-        val entityPos = findEntity?.let { agent.worldReader.findNearestEntity(it, SCAN_ENTITY_RADIUS + 16)?.blockPosition() }
-        if (entityPos != null) return ToolResult.ok("While exploring $direction, $findEntity is now in view at (${entityPos.x}, ${entityPos.y}, ${entityPos.z})")
-        val foundBlockPos = blockId?.let { agent.worldReader.findNearestBlock(it, SCAN_BLOCK_RADIUS + 16) }
-        if (foundBlockPos != null) return ToolResult.ok("While exploring $direction, found $findBlock at (${foundBlockPos.x}, ${foundBlockPos.y}, ${foundBlockPos.z})")
-
         val end = (agent.client.player ?: player).blockPosition()
+        val found = onMainThread {
+            val entity = findEntity?.let { agent.worldReader.findNearestEntity(it, SCAN_ENTITY_RADIUS + 16) }
+            when {
+                entity != null -> "$findEntity at (${entity.blockPosition().toShortString()})"
+                blockId != null -> agent.worldReader.findNearestBlock(blockId, SCAN_BLOCK_RADIUS + 16)
+                    ?.let { "$findBlock at (${it.toShortString()})" }
+                else -> null
+            }
+        }
+        if (found != null) return ToolResult.ok(sighting(found, pos, end))
         return outcome(direction, listOfNotNull(findBlock, findEntity).joinToString("/").ifEmpty { null }, result,
             pos.x to pos.z, end.x to end.z, targetX to targetZ, (System.currentTimeMillis() - startMs) / 1000,
             agent.navigation.maxTravelBlocks, "(${end.x}, ${end.y}, ${end.z})")
+    }
+
+    internal fun sighting(found: String, start: BlockPos, end: BlockPos): String {
+        val moved = Math.hypot((end.x - start.x).toDouble(), (end.z - start.z).toDouble()).toInt()
+        return "Found $found. You are at (${end.toShortString()}). Horizontal displacement: $moved blocks."
     }
 
     // judge a leg with nothing found by real progress toward the heading, not baritone's exit code

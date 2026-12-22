@@ -13,6 +13,20 @@ class HazardsTest {
     private val noLava: (BlockPos) -> Boolean = { false }
 
     @Test
+    fun detourRequiresContinuousFootingAndActualClearance() {
+        val origin = BlockPos(0, 64, 0)
+        val guard = HazardAbortGuard()
+        guard.recordYAbort(64 + 20, 64, origin, "obstruction", 100)
+        fun candidate(hole: Int = -1, lava: Int = -1) = Hazards.detour(
+            origin, passable = { it.x >= 0 && it.z == 0 && it.y >= 64 },
+            holds = { it.y == 63 && it.x != hole }, isHazard = { it.x == lava && it.z == 0 },
+            clear = { guard.recentYAbort(84, it, 101) == null })
+        assertEquals(BlockPos(12, 64, 0), candidate(lava = -5))
+        assertNull(candidate(hole = 7, lava = -5))
+        assertNull(candidate(lava = 6))
+    }
+
+    @Test
     fun cellAheadFollowsWalkingDirection() {
         assertEquals(BlockPos(1, 64, 0), Hazards.cellAhead(0.5, 64, 0.5, 1.0, 0.0))
         assertEquals(BlockPos(0, 64, -1), Hazards.cellAhead(0.5, 64, 0.5, 0.0, -0.2))

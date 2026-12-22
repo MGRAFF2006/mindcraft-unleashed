@@ -103,8 +103,24 @@ object Hazards {
         holds: (BlockPos) -> Boolean,
         isHazard: (BlockPos) -> Boolean,
         isWater: (BlockPos) -> Boolean = { false },
+    ): RetreatPlan? = search(origin, maxRadius, preferWater, passable, holds, isHazard, isWater)
+
+    // Look for a walkable detour after a blocked climb. Unlike emergency retreat,
+    // a suggestion must clear the full exclusion zone and must not cross fire or lava.
+    internal fun detour(
+        origin: BlockPos, passable: (BlockPos) -> Boolean, holds: (BlockPos) -> Boolean,
+        isHazard: (BlockPos) -> Boolean, clear: (BlockPos) -> Boolean
+    ): BlockPos? = search(origin, HazardAbortGuard.DEFAULT_Y_CLEARANCE + 4, false,
+        passable, holds, isHazard, { false }, clear)?.target
+
+    private fun search(
+        origin: BlockPos, maxRadius: Int, preferWater: Boolean, passable: (BlockPos) -> Boolean,
+        holds: (BlockPos) -> Boolean, isHazard: (BlockPos) -> Boolean, isWater: (BlockPos) -> Boolean,
+        destination: ((BlockPos) -> Boolean)? = null
     ): RetreatPlan? {
         val startInHazard = isHazard(origin) || isHazard(origin.above())
+
+        if (destination != null && startInHazard) return null
 
         fun nearHazard(cell: BlockPos): Boolean {
             if (isHazard(cell.above(2))) return true
@@ -138,7 +154,10 @@ object Hazards {
         while (queue.isNotEmpty()) {
             val cur = queue.removeFirst()
             if (cur.pos != origin && !cur.inHazard) {
-                if (!nearHazard(cur.pos)) clearCandidates.add(cur)
+                if (destination != null) {
+                    if (nearHazard(cur.pos)) continue
+                    if (destination(cur.pos)) return RetreatPlan(cur.pos)
+                } else if (!nearHazard(cur.pos)) clearCandidates.add(cur)
                 else if (startInHazard && holds(cur.pos.below())) emergencyRim.add(cur)
             }
             if (cur.dist >= maxRadius) continue
@@ -170,6 +189,7 @@ object Hazards {
             }
         }
 
+        if (destination != null) return null
         if (preferWater) {
             val water = clearCandidates.filter { isWater(it.pos) || isWater(it.pos.below()) }
                 .minByOrNull { it.dist }

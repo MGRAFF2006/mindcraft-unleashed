@@ -415,6 +415,15 @@ object ObtainTool : TypedTool {
             "the crops are probably not mature yet; wait for growth (or plant more), then call obtain again"
     }
 
+    internal fun huntSearchStop(strategy: AcquisitionStrategy.Hunt, misses: Int, result: ToolResult): String? {
+        // Check alternative sources nearby (e.g. horses for leather) before advising an ascent.
+        if (result.blocker != null) return result.blocker.takeIf { misses >= strategy.entities.size }
+        if (misses < 2) return null
+        return "no ${strategy.entities.joinToString("/")} found nearby (" +
+            (strategy.note ?: "wrong biome, time of day, or light level") +
+            "); move to where they spawn (or wait for night), then call obtain again"
+    }
+
     private suspend fun huntLeaf(
         agent: Agent,
         id: Identifier,
@@ -440,11 +449,8 @@ object ObtainTool : TypedTool {
             log += "hunt $entity (for ${id.path}): ${r.firstLine()}"
 
             if (r.code == ToolCodes.NOT_FOUND) {
-                if (++consecutiveNotFound >= 2) {
-                    return "no ${strategy.entities.joinToString("/")} found nearby (" +
-                        (strategy.note ?: "wrong biome, time of day, or light level") +
-                        "); move to where they spawn (or wait for night), then call obtain again"
-                }
+                huntSearchStop(strategy, ++consecutiveNotFound, r)?.let { return it }
+                if (r.blocker != null) continue
             } else {
                 consecutiveNotFound = 0
                 if (r.code == ToolCodes.ENGAGE_FAILED || r.code == ToolCodes.UNREACHABLE) lastFailure = r.firstLine()

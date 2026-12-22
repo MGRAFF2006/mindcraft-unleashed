@@ -2,6 +2,7 @@ package org.mindcraftce.mindcraftUnleashed.core.agent
 
 import kotlinx.coroutines.*
 import org.mindcraftce.mindcraftUnleashed.core.api.BrainEvent
+import org.mindcraftce.mindcraftUnleashed.core.config.AgentMode
 import org.mindcraftce.mindcraftUnleashed.core.decision.DecisionService
 import org.mindcraftce.mindcraftUnleashed.core.llm.BudgetedLlmClient
 import org.mindcraftce.mindcraftUnleashed.core.llm.model.ChatMessage
@@ -93,6 +94,7 @@ class Brain<T : ToolSpec>(
         private val TERMINAL_TOOLS = setOf("wait", "directTask", "stopTask")
         private val HANDLED_PLAYER_TOOLS = setOf("say", "directTask", "quickAction", "wait", "stopTask")
         private val HANDOFFS = setOf("done", "blocked")
+        private val LOOKUPS = setOf("planObtain", "planStep", "recipe", "knowledge", "recall", "scanArea", "environment")
         private const val DIRECT_TASK = "directTask"
         private const val INJECT_NOTE = "injectNote"
         private const val QUICK_ACTION = "quickAction"
@@ -384,6 +386,15 @@ class Brain<T : ToolSpec>(
         return reviewed + doneCoalesceMs - clock()
     }
 
+    private fun continuingGoal(reason: String) =
+        (reason == "task_turn_end" || reason == "idle") &&
+            agent.behavior.agentMode == AgentMode.HELPER && agent.goalManager.getActiveGoal() != null
+
+    // Keep creation available for player requests. A routine handoff already owns a goal.
+    private fun decisionTools(reason: String) = agent.brainToolSchemas().let { tools ->
+        if (continuingGoal(reason)) tools.filterNot { it.function.name == "setGoal" } else tools
+    }
+
     private suspend fun runDecisionTurn(reason: String) {
         if (!agent.behavior.brainEnabled) return
         val turnGeneration = generation.get()
@@ -431,6 +442,9 @@ class Brain<T : ToolSpec>(
             val iterNote = when {
                 closing -> closingNudge()
                 iters == 1 -> wakeNote
+                // A lookup should not erase the reason for this handoff. Do not replay old
+                // player instructions or repeat a blocker after a world-changing action.
+                executed.all { it in LOOKUPS } -> wakeInfo.blocker
                 else -> null
             }
             val messages = buildList {
@@ -458,7 +472,7 @@ class Brain<T : ToolSpec>(
             var activeLlm = agent.brainLlmFor(demand, hasVisionFrame = hasFrame)
             var useNativeTools = agent.brainNativeToolCallsFor(demand, hasVisionFrame = hasFrame)
             val onToken: (String) -> Unit = { agent.events.emit("brain_token", mapOf("text" to it), replay = false) }
-            var response = activeLlm.chatCompletion(messages, tools = if (useNativeTools) agent.brainToolSchemas() else null, onToken = onToken)
+            var response = activeLlm.chatCompletion(messages, tools = if (useNativeTools) decisionTools(reason) else null, onToken = onToken)
             if (response.isError && response.finishReason != BudgetedLlmClient.PAUSED && activeDemand != ModelDemand.FULL) {
                 val excluded = setOfNotNull(activeModelId)
                 val escalatedId = agent.brainModelIdFor(ModelDemand.FULL, hasVisionFrame = hasFrame, excludeModelIds = excluded)
@@ -474,7 +488,7 @@ class Brain<T : ToolSpec>(
                     activeModelId = escalatedId
                     activeLlm = agent.brainLlmFor(ModelDemand.FULL, hasVisionFrame = hasFrame, excludeModelIds = excluded)
                     useNativeTools = agent.brainNativeToolCallsFor(ModelDemand.FULL, hasVisionFrame = hasFrame, excludeModelIds = excluded)
-                    response = activeLlm.chatCompletion(messages, tools = if (useNativeTools) agent.brainToolSchemas() else null, onToken = onToken)
+                    response = activeLlm.chatCompletion(messages, tools = if (useNativeTools) decisionTools(reason) else null, onToken = onToken)
                 }
             }
             lastDemand = activeDemand
@@ -587,7 +601,7 @@ class Brain<T : ToolSpec>(
             "and/or hand work over with $directCall. No more lookups."
     }
 
-    private data class WakeNote(val text: String?, val hasBlocker: Boolean)
+    private data class WakeNote(val text: String?, val hasBlocker: Boolean, val blocker: String?)
 
     private fun buildWakeNote(reason: String): WakeNote {
         val routine = reason == "task_turn_end" || reason == "checkin" || reason == "idle"
@@ -618,6 +632,9 @@ class Brain<T : ToolSpec>(
             else -> null
         }
         if (reason == "player") playerHint = null
+        val continuation = if (continuingGoal(reason) && !agent.isProcessing && !agent.actionBusy)
+            "Continue the active goal. Check inventory first. If the next step is clear, assign it directly. Skip lookups for items already held."
+        else null
         val gate = gateHint.also { gateHint = null }
         val rawBlocker = agent.consumeLastBlocker()
         val blocker = rawBlocker?.let { "Last action blocker (verbatim): \"$it\". Re-plan from this blocker." }
@@ -628,8 +645,9 @@ class Brain<T : ToolSpec>(
                 recentSocialLog.joinToString("\n")
         }
         return WakeNote(
-            text = listOfNotNull(social, base, gate, blocker).joinToString("\n").ifEmpty { null },
-            hasBlocker = hasBlocker
+            text = listOfNotNull(social, base, continuation, gate, blocker).joinToString("\n").ifEmpty { null },
+            hasBlocker = hasBlocker,
+            blocker = blocker
         )
     }
 

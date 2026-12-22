@@ -1,0 +1,53 @@
+package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionRegistry
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
+
+class HuntEntityToolTest {
+    @Test
+    fun deepLivestockSearchExplainsHowToReachTheSurface() {
+        val result = requireNotNull(HuntEntityTool.undergroundStop("minecraft:cow", -40, 65, null))
+        assertEquals(ToolStatus.BLOCKED, result.status)
+        assertEquals(ToolCodes.NOT_FOUND, result.code)
+        assertTrue(result.text.contains("Y=-40") && result.text.contains("Y=65"))
+        assertTrue(result.text.contains("goToYLevel"))
+        assertEquals(result.text, result.blocker)
+    }
+
+    @Test
+    fun keepsSearchingNearTheSurfaceAndForOtherTargets() {
+        assertNull(HuntEntityTool.undergroundStop("cow", -40, -40, null))
+        assertNull(HuntEntityTool.undergroundStop("pig", 16, 64, null))
+        for (target in listOf("skeleton", "player", "CowFarmer", "mod:cow"))
+            assertNull(HuntEntityTool.undergroundStop(target, -40, 65, null))
+    }
+
+    @Test
+    fun keepsPreviousKillsAndPickupsWhenTheNextSearchWouldTunnel() {
+        val progress = "Hunted chicken: killed 1/5. Picked up 1 feather."
+        val result = requireNotNull(HuntEntityTool.undergroundStop("chicken", -25, 70, progress))
+        assertEquals(ToolStatus.PARTIAL, result.status)
+        assertTrue(result.text.startsWith(progress))
+        assertTrue(result.text.contains("surface"))
+    }
+
+    @Test
+    fun obtainChecksAlternativeLivestockBeforePassingAlongTheAscentAdvice() {
+        val beef = AcquisitionRegistry.HUNT_SOURCES.getValue("beef")
+        val leather = AcquisitionRegistry.HUNT_SOURCES.getValue("leather")
+        val cow = requireNotNull(HuntEntityTool.undergroundStop("cow", -40, 65, null))
+        val horse = requireNotNull(HuntEntityTool.undergroundStop("horse", -40, 65, null))
+        assertEquals(cow.text, ObtainTool.huntSearchStop(beef, 1, cow))
+        assertNull(ObtainTool.huntSearchStop(leather, 1, cow))
+        assertEquals(horse.text, ObtainTool.huntSearchStop(leather, 2, horse))
+        val ordinaryMiss = ToolResult.failed("No cow found", ToolCodes.NOT_FOUND)
+        assertNull(ObtainTool.huntSearchStop(beef, 1, ordinaryMiss))
+        assertTrue(ObtainTool.huntSearchStop(beef, 2, ordinaryMiss).orEmpty().contains("plains"))
+    }
+}

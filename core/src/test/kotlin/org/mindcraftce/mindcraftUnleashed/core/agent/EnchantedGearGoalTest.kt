@@ -55,6 +55,19 @@ class EnchantedGearGoalTest {
     }
 
     @Test
+    fun fullUnenchantedInventoryNeedsEnchantingWithoutMakingAnotherPickaxe() {
+        val target = EnchantedGearGoal.parse(request)!!
+        val owned = full.carried + full.worn.values
+        val plain = EnchantedGear(emptyMap(), emptySet(), survival = true)
+        val note = target.briefing(plain, owned)
+        assertTrue("All nine diamond pieces owned" in note)
+        assertTrue("Equip enchanted" in note)
+        assertFalse("Reserve three" in note)
+        assertTrue("Reserve three" in target.briefing(plain, owned - "minecraft:diamond_pickaxe"))
+        assertEquals("All nine enchanted pieces verified.", target.briefing(full, owned))
+    }
+
+    @Test
     fun eachEnchantedPieceIsRequiredAndArmorMustBeInItsSlot() {
         val target = EnchantedGearGoal.parse(request)!!
         assertNull(target.missing(full))

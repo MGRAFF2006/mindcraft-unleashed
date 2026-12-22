@@ -23,6 +23,21 @@ internal class EnchantedGearGoal private constructor(
         }.joinToString(" ").ifEmpty { null }
     }
 
+    // Describe ownership separately from the stricter enchanted and equipped proof.
+    fun briefing(gear: EnchantedGear?, owned: Set<String>): String {
+        val remaining = missing(gear) ?: return "All nine enchanted pieces verified."
+        if (gear == null) return remaining
+        val absent = (ARMOR + TOOLS).filter { "minecraft:${material}_$it" !in owned }
+        return buildString {
+            if (absent.isEmpty()) append("All nine $material pieces owned. Reuse them. ")
+            else append("Missing $material pieces to acquire: ${absent.joinToString()}. ")
+            append(remaining)
+            if (material == "diamond" && "pickaxe" in absent)
+                append(" Upgrade pickaxes through wood, stone and iron as needed. Reserve three diamonds for a pickaxe.")
+            append(" For enchanting use an existing table or craft one with 4 obsidian, 1 book and 2 diamonds. Check lapis and XP. Use enchant on existing gear.")
+        }
+    }
+
     companion object {
         private val ARMOR = listOf("helmet", "chestplate", "leggings", "boots")
         private val TOOLS = listOf("sword", "pickaxe", "axe", "shovel", "hoe")
