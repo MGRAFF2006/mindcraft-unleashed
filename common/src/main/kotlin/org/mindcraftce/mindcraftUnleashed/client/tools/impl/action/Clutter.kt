@@ -8,6 +8,8 @@ import net.minecraft.core.Direction
 import net.minecraft.world.inventory.ContainerInput
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
+import org.mindcraftce.mindcraftUnleashed.client.skills.FuelPolicy
+import org.mindcraftce.mindcraftUnleashed.client.skills.InventorySnapshot
 import org.mindcraftce.mindcraftUnleashed.client.skills.PickupRoutes
 import org.mindcraftce.mindcraftUnleashed.client.awaitUntil
 import org.mindcraftce.mindcraftUnleashed.client.compat.currentScreen
@@ -62,6 +64,22 @@ internal data class Bag(val free: Int, val stacks: List<JunkStack>) {
             })
             if (expected.plan(1).singleOrNull()?.slot == source.slot)
                 return ReserveMerge(source, destination, expected)
+        }
+        return null
+    }
+
+    fun plankHint(inventory: Map<String, Int>): String? {
+        if (free != 0) return null
+        for (stack in stacks) {
+            val log = stack.id
+            if (stack.count != 1 || log !in FuelPolicy.burnableLogs) continue
+            val wood = log.removeSuffix("_log")
+            val planks = "${wood}_planks"
+            if (stacks.none { it.id == planks && it.count in 1..60 }) continue
+            // Craft can choose any matching input, including named items omitted from this bag.
+            if (inventory[log] != 1 || "stripped_$log" in inventory ||
+                "${wood}_wood" in inventory || "stripped_${wood}_wood" in inventory) continue
+            return """To free one slot, try craft(item="$planks",count=4) if you can spare your last $log."""
         }
         return null
     }
@@ -138,11 +156,17 @@ internal suspend fun clearClutter(agent: Agent, target: Int): String {
     fun ready() = connected() && player.containerMenu === player.inventoryMenu &&
         player.inventoryMenu.carried.isEmpty && client.gameMode != null && !player.isSpectator
 
+    suspend fun refuse(reason: String) = onMainThread {
+        val hint = if (ready() && agent.activeSurvivalHelper())
+            player.bag().plankHint(InventorySnapshot.furnaceInventory(player)) else null
+        if (hint == null) "Error: $reason" else "Error: $hint ${reason.replaceFirstChar { it.uppercase() }}"
+    }
+
     val before = onMainThread { if (ready()) player.bag() else null } ?: return interrupted
     if (before.free >= target) return "Already have ${before.free} free slots."
     val direct = before.plan(target)
     val merge = if (direct.isEmpty() && onMainThread { agent.activeSurvivalHelper() }) before.reserveMerge() else null
-    if (direct.isEmpty() && merge == null) return "Error: no safe whole stacks to drop. Stash supplies in a chest."
+    if (direct.isEmpty() && merge == null) return refuse("no safe whole stacks to drop. Stash supplies in a chest.")
 
     // Toss down an open lane, preferably behind us. A wall bounces the pile back into pickup range.
     fun lane(origin: BlockPos, dir: Direction) = (1..3).all {
@@ -169,7 +193,7 @@ internal suspend fun clearClutter(agent: Agent, target: Int): String {
         val helper = agent.activeSurvivalHelper()
         val dir = choose(origin, ahead, helper) ?: return@onMainThread null
         Aim(origin, ahead, dir, helper, player.yRot, player.xRot)
-    } ?: return "Error: stash or relocate to a fresh spot with three clear blocks to toss and a separate exit."
+    } ?: return refuse("stash or relocate to a fresh spot with three clear blocks to toss and a separate exit.")
 
     val sent = mutableListOf<JunkStack>()
     val tick = try {

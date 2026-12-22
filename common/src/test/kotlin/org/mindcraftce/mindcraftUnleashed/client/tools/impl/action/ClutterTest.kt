@@ -64,6 +64,33 @@ class ClutterTest {
     }
 
     @Test
+    fun suggestCraftingTheLastPlainLogIntoAnExistingStackWhenFull() {
+        val log = JunkStack(7, "mangrove_log", 1)
+        val planks = JunkStack(26, "mangrove_planks", 7)
+        val bag = Bag(0, listOf(log, planks))
+        val held = mapOf(log.id to 1, planks.id to 7)
+        val hint = requireNotNull(bag.plankHint(held))
+        assertTrue("""craft(item="mangrove_planks",count=4)""" in hint)
+        assertTrue("last mangrove_log" in hint)
+        assertEquals(null, bag.copy(free = 1).plankHint(held))
+        assertEquals(null, bag.plankHint(held + (log.id to 2))) // another log, possibly named
+        assertEquals(null, bag.plankHint(held + ("stripped_mangrove_wood" to 3)))
+        assertEquals(null, Bag(0, listOf(planks)).plankHint(held)) // only a named log
+        assertEquals(null, Bag(0, listOf(log)).plankHint(held)) // only named planks
+    }
+
+    @Test
+    fun requireFourSpacesInMatchingVanillaPlanks() {
+        fun hint(log: String, planks: String, count: Int): String? =
+            Bag(0, listOf(JunkStack(2, log, 1), JunkStack(15, planks, count)))
+                .plankHint(mapOf(log to 1, planks to count))
+        assertTrue("dark_oak_planks" in requireNotNull(hint("dark_oak_log", "dark_oak_planks", 60)))
+        assertEquals(null, hint("oak_log", "oak_planks", 61))
+        assertEquals(null, hint("oak_log", "dark_oak_planks", 7))
+        assertEquals(null, hint("stripped_oak_log", "stripped_oak_planks", 7))
+    }
+
+    @Test
     fun consolidateTheSplitReserveBeforeDroppingOnlyTheSurplus() {
         val hotbar = JunkStack(7, "cobblestone", 53)
         val pack = JunkStack(26, "cobblestone", 41)
