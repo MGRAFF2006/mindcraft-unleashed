@@ -145,6 +145,8 @@ object MineTool : TypedTool {
             val state = world.getBlockState(pos)
             if (state.isAir || state.block is LiquidBlock) continue
             if (agent.navigation.recentBlockHazardAbort(pos, player.blockPosition()) != null) continue
+            // goNearOutcome records failed and timed-out targets. A closer approach can make one usable again.
+            if (agent.navigation.recentFailCount(pos) > 0 && !agent.navigation.isWithinReach(pos, 2.0)) continue
             val nav = agent.navigation.goNearOutcome(pos, 2)
             if (nav.result == PathResult.CANCELLED) {
                 if (nav.cause?.kind == StopKind.HAZARD)
@@ -154,6 +156,8 @@ object MineTool : TypedTool {
                 val got = if (creative) broken else MiningOutcome.targetGain(blockNames, diff)
                 return MiningOutcome.interrupted(label, got, gains, nav.cause?.takeIf { it.kind == StopKind.HAZARD }?.detail)
             }
+            if (nav.result != PathResult.SUCCESS) continue
+            if (world.getBlockState(pos).block != state.block || (!breakPlaced && agent.blockInteraction.isOwnBlock(pos))) continue
             if (!creative) agent.inventoryOps.equipBestTool(state.block)
             if (agent.blockInteraction.dig(pos) && world.getBlockState(pos).isAir) {
                 agent.blockInteraction.forgetPlaced(pos)

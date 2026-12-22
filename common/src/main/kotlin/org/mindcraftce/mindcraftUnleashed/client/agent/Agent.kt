@@ -529,6 +529,7 @@ class Agent(
     override fun madeProgressWithin(ms: Long) = navigation.madeProgressWithin(ms)
 
     fun start() {
+        navigation.forgetFailedTargets()
         pickups.reset()
         ConfigValidation.warningsFor(config, configRefs.warnings).forEach { logger.warn("Config: {}", it) }
         sessionLogger.start()
