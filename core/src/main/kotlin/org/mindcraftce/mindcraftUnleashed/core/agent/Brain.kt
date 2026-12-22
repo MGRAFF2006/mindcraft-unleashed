@@ -230,7 +230,7 @@ class Brain<T : ToolSpec>(
     fun ranWithinMs(ms: Long): Boolean = clock() - lastRunAt < ms
 
     fun onGoalRequest(goal: String) {
-        addUser("[SYSTEM]: A new goal was set: \"$goal\". Plan it and put the Task to work on it.")
+        addUser("[SYSTEM]: The operator already set this active goal: \"$goal\". Skip setGoal. Assign one achievable milestone with directTask.")
         wake("event")
     }
 
@@ -649,7 +649,7 @@ class Brain<T : ToolSpec>(
                 logger.warn("Brain re-tasked $RETASK_LIMIT times with no goal progress; pausing non-urgent wakes for ${COOLDOWN_MS / 1000}s")
                 addUser("[SYSTEM]: $RETASK_LIMIT directTask calls in a row made no goal progress. " +
                     "Wakes are paused for ${COOLDOWN_MS / 1000}s. Then re-plan: split the goal differently, " +
-                    "retire it with goalComplete, or wait. Don't repeat the same directive.")
+                    "pause it with pauseGoal and the blocker, or wait. Don't repeat the same directive.")
                 agent.events.emit("brain_cooldown", mapOf("seconds" to (COOLDOWN_MS / 1000).toString()))
             }
         } else {

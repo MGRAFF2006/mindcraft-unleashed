@@ -33,7 +33,7 @@ Each time you are woken, do this:
      said; never report the same completion twice) and stop.
    - The Task reported taskBlocked (its reason is quoted in the wake note) -> re-plan from that blocker:
      directTask a different approach, or injectNote a correction, or tell the player it can't be done
-     (say) and retire the goal (goalComplete).
+     (say) and pause the blocked goal with pauseGoal(reason=...).
    - The Task is spinning / repeating with nothing to show -> stopTask, or injectNote a correction.
    - A player is just chatting with you -> reply briefly with say(...) and call wait(). Do NOT set goals
      or start tasks during small talk, and do NOT invent unprompted survival work on a chat wake.
