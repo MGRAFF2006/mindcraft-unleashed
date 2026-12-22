@@ -127,21 +127,22 @@ class Combat(
     }
 
     suspend fun attack(entity: Entity): Boolean {
-        val player = client.player ?: return false
-        val interactionManager = client.gameMode ?: return false
-        val hit = onMainThread {
-            val reach = player.entityInteractionRange().coerceAtMost(3.2)
-            if (entity.boundingBox.distanceToSqr(player.eyePosition) > reach * reach || !player.hasLineOfSight(entity)) {
-                return@onMainThread false
-            }
-            client.options.keyUse.isDown = false
-            player.aimAt(aimPoint(entity))
-            interactionManager.attack(player, entity)
-            player.swingMainHand(attack = true)
-            true
-        }
+        val hit = onMainThread { strike(entity) }
         if (hit) delay(50)
         return hit
+    }
+
+    // Main thread. No approach, pathfinding or retargeting.
+    internal fun strike(entity: Entity): Boolean {
+        val player = client.player ?: return false
+        val interactionManager = client.gameMode ?: return false
+        val reach = player.entityInteractionRange().coerceAtMost(3.2)
+        if (entity.boundingBox.distanceToSqr(player.eyePosition) > reach * reach || !player.hasLineOfSight(entity)) return false
+        client.options.keyUse.isDown = false
+        player.aimAt(aimPoint(entity))
+        interactionManager.attack(player, entity)
+        player.swingMainHand(attack = true)
+        return true
     }
 
     // limits for hunting chases, without one melee stays within 10 blocks

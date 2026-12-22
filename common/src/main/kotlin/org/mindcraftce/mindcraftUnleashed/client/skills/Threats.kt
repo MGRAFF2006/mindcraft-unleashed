@@ -54,6 +54,14 @@ internal object Threats {
         return s.distance <= limit
     }
 
+    // A healthy helper can keep one ordinary zombie at arm's length before it has a tool.
+    // Count the entire scan, including enemies outside the usual melee assessment radius.
+    fun canCounterUnarmed(seen: List<Seen>, health: Float, food: Int, hard: Boolean): Boolean {
+        val mob = seen.singleOrNull() ?: return false
+        return mob.type == "zombie" && !mob.baby && mob.distance <= 8.0 &&
+            !hard && health >= 16f && food >= FoodPolicy.REGEN_MIN
+    }
+
     fun assess(
         seen: List<Seen>,
         health: Float,
