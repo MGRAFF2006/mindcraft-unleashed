@@ -243,7 +243,7 @@ object ObtainTool : TypedTool {
             else -> buildString {
                 if (y < 0) append("Ascend in stages with goToYLevel if safe. ")
                 if (full) append("Stash supplies or move to safe open ground before drop(junk=true,count=6). ")
-                append("Find crops or livestock, or fish with a rod at open water. Eat and keep spare food.")
+                append("Find crops or livestock, or fish with a rod at open water. Then eat and keep spare food.")
             }
         }
         return "Unsafe lava or obsidian trip at food $food/20 and health ${health.toInt()}/20. $recovery " +

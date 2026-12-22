@@ -82,6 +82,11 @@ object MineTool : TypedTool {
                 val reason = "$fluid cannot be mined. Use a bucket for fluids. For obsidian use obtain with the total you need."
                 return ToolResult.failed(reason, ToolCodes.BAD_ARGS)
             }
+            // Single-stepping leaves the dashboard paused. A mixed request can list water first.
+            for (name in blockNames) {
+                val id = Identifier.tryParse(name) ?: continue
+                if (id.path == "lava") ObtainTool.lavaTravelBlocker(agent, id)?.let { return it }
+            }
         }
         obsidianBlocker(blockNames) { id ->
             ObtainTool.pickupBlocker(agent, id, helperOnly = true)
