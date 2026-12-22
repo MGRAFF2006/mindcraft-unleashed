@@ -9,6 +9,7 @@ import net.minecraft.resources.Identifier
 import net.minecraft.world.level.GameType
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.core.config.AgentMode
 import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionRegistry
 import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionStrategy
 import org.mindcraftce.mindcraftUnleashed.client.skills.CraftPlanner
@@ -220,10 +221,33 @@ object ObtainTool : TypedTool {
         return runLeaf(agent, planner, id, strategy, remaining, log, depth, pendingSteps)
     }
 
+    // A worker can request a table recursively after the survival routine hands off.
+    // Recheck at the actual lava trip, including when a previous attempt was interrupted.
+    internal fun lavaTripBlocker(food: Int, health: Float, y: Int, canEat: Boolean, full: Boolean): String? {
+        if (food >= 8 && health >= 14f) return null
+        val recovery = when {
+            food >= 18 && health < 14f -> "Shelter safely and allow health to regenerate."
+            canEat -> "Eat available food when safe."
+            else -> buildString {
+                if (full) append("Make room with drop(junk=true,count=6) when safe. ")
+                if (y < 0) append("Ascend in stages with goToYLevel if safe. ")
+                append("Find crops or hunt nearby livestock, eat and keep spare food.")
+            }
+        }
+        return "Unsafe obsidian trip at food $food/20 and health ${health.toInt()}/20. $recovery " +
+            "Verify food >= 8 and health >= 14 before retrying. Report taskBlocked if recovery is unsafe."
+    }
+
     internal suspend fun pickupBlocker(agent: Agent, id: Identifier): String? = onMainThread {
-        val inventory = agent.client.player?.inventory ?: return@onMainThread "Not connected"
+        val player = agent.client.player ?: return@onMainThread "Not connected"
+        val inventory = player.inventory
         if (agent.client.singleplayerServer?.isPublished != false ||
             agent.client.gameMode?.playerMode != GameType.SURVIVAL) return@onMainThread null
+        // Single-stepping an approved tool leaves the dashboard paused. Safety still applies.
+        if (id.path == "obsidian" && agent.config.behavior.fastMacros && agent.config.behavior.agentMode == AgentMode.HELPER) {
+            lavaTripBlocker(player.foodData.foodLevel, player.health, player.blockPosition().y,
+                agent.inventoryOps.findFood() != null, inventory.freeSlot < 0)?.let { return@onMainThread it }
+        }
         val item = BuiltInRegistries.ITEM.getValue(id).defaultInstance
         pickupBlocker(id.path, inventory.freeSlot, inventory.getSlotWithRemainingSpace(item))
     }

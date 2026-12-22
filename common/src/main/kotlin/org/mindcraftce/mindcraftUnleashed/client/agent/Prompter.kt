@@ -57,7 +57,7 @@ class Prompter(private val agent: Agent) {
             .replace("\$ACTION", agent.botState.getActionText(agent.actionManager.currentAction))
             .replace("\$NAV_STATUS", getNavStatusText())
             .replace("\$GOALS", getGoalsText())
-            .replace("\$MEMORY", agent.memoryBank.toText(agent.currentWorldPos()))
+            .replace("\$MEMORY", agent.promptMemory(compact = false))
             .replace("\$COMMAND_DOCS", toolDocs(null, llmConfig, directiveMode = false))
             .replace("\$NAVIGATION_TIPS", agent.promptFiles.load("navigation-tips"))
             .replace("\$RESOURCE_CHAINS", agent.promptFiles.load("resource-chains"))
@@ -80,7 +80,7 @@ class Prompter(private val agent: Agent) {
             currentAction = agent.actionManager.currentAction,
             navStatus = getNavStatusText(),
             goalContext = directiveGoalLine(),
-            memory = agent.memoryBank.toCompactText(agent.currentWorldPos()),
+            memory = agent.promptMemory(),
             worldSense = senseText
         )
     }

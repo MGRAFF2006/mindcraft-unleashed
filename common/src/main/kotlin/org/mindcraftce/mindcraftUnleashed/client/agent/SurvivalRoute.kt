@@ -54,7 +54,8 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
     data class State(
         val inventory: Map<String, Int>, val y: Int, val log: String? = null,
         val worn: Set<String> = emptySet(), val enchanted: Set<String> = emptySet(),
-        val nearbyTable: String? = null, val level: Int = 0, val offhand: String? = null
+        val nearbyTable: String? = null, val level: Int = 0, val offhand: String? = null,
+        val prepareLight: Boolean = false
     ) {
         fun count(id: String) = inventory[id] ?: 0
         fun has(id: String) = count(id) > 0
@@ -63,8 +64,9 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
     private var previous: Call? = null
     private var previousState: State? = null
     private var lastTable: String? = null
+    private var packedTorches = false
 
-    fun next(state: State): RoutineStep {
+    fun next(state: State, bridge: (List<String>) -> Call? = { null }): RoutineStep {
         val prior = previous
         val before = previousState
         if (prior != null && before != null && !advanced(prior, before, state))
@@ -83,15 +85,32 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
             if (state.offhand in required && required.none { state.count(it) > (if (it == state.offhand) 1 else 0) })
                 return RoutineStep.Blocked("Move the ${state.offhand} from the offhand to the hotbar before mining.")
         }
-        previous = step as? Call
+        // Each preparation is a normal tool call. Always reassess before the mine.
+        val next = when {
+            fullSet && state.prepareLight && !packedTorches && step is Call &&
+                (step.name == "mine" || step.name == "goToYLevel") && !state.has("torch") &&
+                state.count("stick") >= 3 && state.count("coal") + state.count("charcoal") >= 2 -> {
+                // Reserve fuel and two sticks for the next pick. One recipe, never a gathering trip.
+                packedTorches = true
+                Call("craft", mapOf("item" to "torch", "count" to 4))
+            }
+            step is Call && step.name == "mine" && prior?.name != "bridge" ->
+                bridge(step.args.getValue("block").toString().split(',')) ?: step
+            else -> step
+        }
+        previous = next as? Call
         previousState = state
-        return step
+        return next
     }
 
     private fun advanced(call: Call, before: State, now: State): Boolean {
         val item = call.args["item"] as? String
         return when (call.name) {
             "goToYLevel" -> kotlin.math.abs(now.y - (call.args.getValue("y") as Int)) <= 1
+            "bridge" -> {
+                val block = call.args.getValue("block") as String
+                before.count(block) - now.count(block) >= (call.args.getValue("length") as Int)
+            }
             "mine" -> {
                 val drop = call.args.getValue("block") as String
                 val id = when (drop) {

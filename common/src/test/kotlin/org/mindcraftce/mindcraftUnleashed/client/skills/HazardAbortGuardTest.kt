@@ -9,6 +9,24 @@ import org.junit.jupiter.api.Test
 
 class HazardAbortGuardTest {
 
+    @Test fun climbingAfterRelocationKeepsTheNewColumnPastTheRefusalCooldown() {
+        val guard = HazardAbortGuard()
+        val start = BlockPos(295, 18, -591)
+        val lava = BlockPos(277, 23, -593)
+        guard.rememberClimb("overworld", 69, lava, 1000)
+        fun target(from: BlockPos = start, y: Int = 69, now: Long = 120000) =
+            guard.climbTarget("overworld", from, y, now)
+        assertTrue(target() == BlockPos(295, 69, -591))
+        assertNull(target(lava.east(4)))
+        assertNull(target(start.above(8)))
+        assertNull(target(start.east(48)))
+        assertNull(target(y = 3))
+        assertNull(target(now = 181001))
+        assertNull(guard.climbTarget("nether", start, 69, 120000))
+        guard.clear()
+        assertNull(target())
+    }
+
     @Test
     fun ordinaryMiningTimeoutEnablesOneStationaryAttemptButManualStopDoesNot() {
         val guard = HazardAbortGuard()

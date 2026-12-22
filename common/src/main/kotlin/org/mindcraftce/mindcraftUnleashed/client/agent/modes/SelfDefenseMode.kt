@@ -1,7 +1,9 @@
 package org.mindcraftce.mindcraftUnleashed.client.agent.modes
 
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.client.player.LocalPlayer
@@ -10,17 +12,23 @@ import net.minecraft.resources.Identifier
 import net.minecraft.world.Difficulty
 import net.minecraft.world.entity.EntityType
 import net.minecraft.world.entity.EquipmentSlot
+import net.minecraft.world.entity.LivingEntity
+import net.minecraft.world.entity.MobCategory
 import net.minecraft.world.entity.monster.Creeper
 import net.minecraft.world.entity.monster.Monster
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
+import org.mindcraftce.mindcraftUnleashed.client.compat.currentScreen
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.FoodPolicy
+import org.mindcraftce.mindcraftUnleashed.client.skills.Hazards
 import org.mindcraftce.mindcraftUnleashed.client.skills.StopCause
 import org.mindcraftce.mindcraftUnleashed.client.skills.StopKind
 import org.mindcraftce.mindcraftUnleashed.client.skills.Threats
 import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
 import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
 import org.mindcraftce.mindcraftUnleashed.core.config.BehaviorConfig
+import kotlin.math.abs
 
 class SelfDefenseMode : Mode {
     override val name = "selfDefense"
@@ -95,7 +103,14 @@ class SelfDefenseMode : Mode {
         val player = agent.client.player ?: return
         val world = agent.client.level ?: return
 
-        val snap = onMainThread { scanThreats(agent, player, world) }
+        val context = currentCoroutineContext()
+        val snap = onMainThread {
+            if (!context.isActive || !isEnabled(agent.config.behavior) || agent.sheltered ||
+                agent.client.level !== world || agent.client.player !== player ||
+                agent.actionManager.currentAction in COMBAT_ACTIONS) return@onMainThread null
+            val scan = scanThreats(agent, player, world)
+            if (scan.response is Threats.Response.Flee && counterUnarmed(agent, player, world, scan)) null else scan
+        } ?: return
         if (snap.response == Threats.Response.Ignore) {
             ignoreUntilMs = System.currentTimeMillis() + IGNORE_COOLDOWN_MS
             return
@@ -137,6 +152,37 @@ class SelfDefenseMode : Mode {
         } finally {
             defending = false
         }
+    }
+
+    // One stationary swing per mode check. Let the zombie close, never chase it or turn
+    // this exception into a general attack. Every check starts with a fresh threat scan.
+    private fun counterUnarmed(agent: Agent, player: LocalPlayer, world: ClientLevel, scan: ThreatScan): Boolean {
+        if (!Threats.canCounterUnarmed(scan.seen, player.health, player.foodData.foodLevel, world.difficulty == Difficulty.HARD))
+            return false
+        if (!agent.config.behavior.fastMacros || !agent.activeSurvivalHelper() ||
+            agent.actionManager.currentAction != null || agent.navigation.isPathing ||
+            agent.client.currentScreen() != null || player.containerMenu !== player.inventoryMenu ||
+            !player.inventoryMenu.carried.isEmpty || player.isUsingItem || player.isSleeping) return false
+        val keys = agent.client.options
+        if (listOf(keys.keyUse, keys.keyAttack, keys.keyUp, keys.keyDown, keys.keyLeft, keys.keyRight, keys.keyJump)
+                .any { it.isDown }) return false
+        val target = scan.mobs.single()
+        if (target.type != EntityType.ZOMBIE || target.isOnFire || !target.mainHandItem.isEmpty ||
+            !target.offhandItem.isEmpty || EquipGearMode.ARMOR_SUFFIX.keys.any { !target.getItemBySlot(it).isEmpty } ||
+            abs(target.y - player.y) > 1.0 || !player.hasLineOfSight(target)) return false
+        if (world.difficulty == Difficulty.PEACEFUL || !player.onGround() || player.isInWater ||
+            player.isOnFire || player.isInLava || Hazards.unsafeAhead(
+                world, player.x, player.blockPosition().y, player.z, player.x - target.x, player.z - target.z
+            )) return false
+        // Some hostiles (e.g. slimes) aren't Monster subclasses. Also keep bystanders out of the swing.
+        val others = world.getEntitiesOfClass(LivingEntity::class.java, player.boundingBox.inflate(Threats.RANGED_RADIUS)) {
+            it !== player && it !== target && it.isAlive &&
+                (it.type.category == MobCategory.MONSTER || it.distanceToSqr(player) <= 16.0)
+        }
+        if (others.isNotEmpty()) return false
+        if (player.getAttackStrengthScale(0.5f) >= 1f && agent.combat.strike(target))
+            BrainEventBus.emit("counterattack", mapOf("target" to "zombie"))
+        return true
     }
 
     private suspend fun executeFlee(agent: Agent, mobs: List<Monster>, seen: List<Threats.Seen>, reason: String) {

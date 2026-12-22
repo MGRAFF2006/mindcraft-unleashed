@@ -7,6 +7,7 @@ import net.minecraft.core.component.DataComponents
 import net.minecraft.resources.Identifier
 import net.minecraft.world.entity.EquipmentSlot
 import net.minecraft.world.inventory.ContainerInput
+import net.minecraft.world.item.ItemStack
 import net.minecraft.world.level.block.Block
 import org.mindcraftce.mindcraftUnleashed.client.awaitUntil
 import org.mindcraftce.mindcraftUnleashed.client.cleanup
@@ -152,6 +153,25 @@ class InventoryOps(private val client: Minecraft) {
     }
 
     suspend fun equipToOffhand(itemId: Identifier): Boolean = equipToSlot(itemId, EquipmentSlot.OFFHAND)
+
+    // Main thread only. Revalidate in the callback that acts, and never close someone else's menu.
+    internal fun selectIfReady(id: Identifier, ready: () -> Boolean): Boolean {
+        val player = client.player ?: return false
+        val mode = client.gameMode ?: return false
+        val inv = player.inventory
+        val source = (0..35).firstOrNull { inv.getItem(it).itemId == id } ?: return false
+        val slot = if (source < 9) source else tempHotbarSlot(inv.selectedSlot)
+        if (source >= 9) {
+            val stack = inv.getItem(source).copy()
+            val prior = inv.getItem(slot).copy()
+            if (!ready()) return false
+            mode.handleContainerInput(player.inventoryMenu.containerId, source, slot, ContainerInput.SWAP, player)
+            if (!ItemStack.matches(stack, inv.getItem(slot)) || !ItemStack.matches(prior, inv.getItem(source))) return false
+        }
+        if (!ready()) return false
+        inv.selectedSlot = slot
+        return player.mainHandItem.itemId == id
+    }
 
     suspend fun selectInHotbar(slot: Int, hotbarSlot: Int = 0): Boolean {
         val player = client.player ?: return false

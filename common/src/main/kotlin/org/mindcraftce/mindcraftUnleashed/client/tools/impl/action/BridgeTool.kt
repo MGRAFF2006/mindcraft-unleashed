@@ -17,7 +17,9 @@ object BridgeTool : Tool {
             "direction", "string", "Direction to build: north, south, east, west, or forward",
             enum = listOf("north", "south", "east", "west", "forward")
         ),
-        ToolParameter("length", "integer", "How many blocks long")
+        ToolParameter("length", "integer", "How many blocks long"),
+        ToolParameter("lavaOre", "string", "For a short lava gap, name the exposed ore on the far bank. " +
+            "Places 1–3 blocks from dry ground without moving (singleplayer survival helper only).", required = false)
     )
     override val isAction = true
 
@@ -36,6 +38,11 @@ object BridgeTool : Tool {
             else -> return "Invalid direction '$directionName'"
         }
 
+        if ("lavaOre" in args) {
+            val ore = args.stringArg("lavaOre")?.takeIf { it.endsWith("_ore") }
+                ?: return "Blocker: Expected an exposed ore name for a lava bridge."
+            return LavaBridge.build(agent, block, dir, length, ore)
+        }
         if (agent.inventoryOps.findItem(Identifier.parse(block)) == null) return "No '$block' in inventory"
         val placed = agent.building.bridge(Identifier.parse(block), dir, length)
         return "Bridged $placed/$length blocks ${dir.serializedName} with $block"

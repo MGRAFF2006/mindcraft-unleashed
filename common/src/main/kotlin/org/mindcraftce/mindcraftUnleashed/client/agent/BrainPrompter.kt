@@ -160,7 +160,7 @@ class BrainPrompter(private val agent: Agent, private val knowledge: KnowledgeLi
 
     private fun buildWorldPulse(): String {
         val snap = agent.worldPulseSnapshot() ?: return "=== WORLD PULSE ===\nNot connected"
-        val memory = if (agent.memoryBank.isEmpty) "" else agent.memoryBank.toCompactText(agent.currentWorldPos())
+        val memory = agent.promptMemory()
         return formatWorldPulse(snap.stats, snap.equipment, snap.inventory, snap.nearby, memory)
     }
 

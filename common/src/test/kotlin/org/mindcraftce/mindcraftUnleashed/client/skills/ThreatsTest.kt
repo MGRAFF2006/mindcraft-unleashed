@@ -37,6 +37,29 @@ class ThreatsTest {
     }
 
     @Test
+    fun healthyHelperCanCounterOneAdultZombieBeforeTakingDamage() {
+        val approaching = listOf(Seen("zombie", 6.0))
+        assertTrue(Threats.assess(approaching, health = 20f, armed = false) is Response.Flee)
+        assertTrue(Threats.canCounterUnarmed(approaching, health = 20f, food = 20, hard = false))
+        assertFalse(Threats.canCounterUnarmed(approaching, health = 14f, food = 20, hard = false))
+        assertFalse(Threats.canCounterUnarmed(approaching, health = 20f, food = 12, hard = false))
+        assertFalse(Threats.canCounterUnarmed(approaching, health = 20f, food = 20, hard = true))
+    }
+
+    @Test
+    fun unarmedCounterNeverExpandsToOtherTargetsOrIgnoresBackup() {
+        fun canCounter(vararg seen: Seen) = Threats.canCounterUnarmed(seen.toList(), health = 20f, food = 20, hard = false)
+        val zombie = Seen("zombie", 2.5)
+        assertFalse(canCounter(zombie.copy(baby = true)))
+        assertFalse(canCounter(zombie.copy(distance = 10.0)))
+        for (type in listOf("creeper", "skeleton", "enderman", "spider", "player", "husk", "unknown")) {
+            assertFalse(canCounter(Seen(type, 2.5)), type)
+            assertFalse(canCounter(zombie, Seen(type, 14.0)), type)
+        }
+        assertFalse(canCounter(zombie, zombie.copy(distance = 5.0)))
+    }
+
+    @Test
     fun babyZombieWeighsMoreAndGetsPriority() {
         assertTrue(Threats.weight(Seen("zombie", 3.0, baby = true)) > Threats.weight(Seen("zombie", 3.0, baby = false)))
         val pickaxe = Threats.assess(listOf(Seen("zombie", 3.0, baby = true)), health = 20f, armed = false, weaponScore = Threats.weaponScore("stone_pickaxe"))

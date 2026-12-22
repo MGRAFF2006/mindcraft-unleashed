@@ -1,6 +1,8 @@
 package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import net.minecraft.core.BlockPos
 import net.minecraft.core.Direction
 import net.minecraft.core.registries.BuiltInRegistries
@@ -16,6 +18,8 @@ import net.minecraft.world.phys.HitResult
 import net.minecraft.world.phys.Vec3
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.awaitUntil
+import org.mindcraftce.mindcraftUnleashed.client.compat.currentScreen
+import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
 import org.mindcraftce.mindcraftUnleashed.client.cleanup
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.FluidKind
@@ -282,7 +286,7 @@ object ObsidianCasting {
     private val IRON_INGOT = Identifier.parse("minecraft:iron_ingot")
 
     // Tunnelling or crossing a discarded pile can fill a slot after obtain's initial check.
-    private suspend fun noRoom(agent: Agent) = ObtainTool.pickupBlocker(agent, OBSIDIAN)
+    private suspend fun tripBlocker(agent: Agent) = ObtainTool.pickupBlocker(agent, OBSIDIAN)
 
     suspend fun cast(
         agent: Agent,
@@ -300,23 +304,25 @@ object ObsidianCasting {
         }
 
         ensurePickaxe(agent, log, obtainSub)?.let { return it }
+        tripBlocker(agent)?.let { return it }
 
         mineExistingSafe(agent, n - have(), setOf(ObsidianTier.DRY_SOLID, ObsidianTier.SHALLOW_DROP), log)
         if (have() >= n) return null
 
-        noRoom(agent)?.let { return it }
+        tripBlocker(agent)?.let { return it }
         ensureFilledBucket(agent, "water_bucket", log, obtainSub)?.let { return it }
+        tripBlocker(agent)?.let { return it }
 
         mineExistingSafe(agent, n - have(), setOf(ObsidianTier.LAVA_CRUST_WET, ObsidianTier.LAVA_CRUST_DRY), log)
         if (have() >= n) return null
 
-        noRoom(agent)?.let { return it }
+        tripBlocker(agent)?.let { return it }
         if (agent.inventoryOps.countItem(LAVA_BUCKET) == 0 || n - have() >= 2) {
             castFromPool(agent, n, log, ::have)
             if (have() >= n) return null
         }
 
-        noRoom(agent)?.let { return it }
+        tripBlocker(agent)?.let { return it }
         return castInTroughMold(agent, n, log, obtainSub, ::have)
     }
 
@@ -330,7 +336,7 @@ object ObsidianCasting {
             mineExistingSafe(agent, n - have(), setOf(ObsidianTier.DRY_SOLID, ObsidianTier.SHALLOW_DROP), log)
             if (have() >= n) return null
         }
-        noRoom(agent)?.let { return it }
+        tripBlocker(agent)?.let { return it }
         val gold = agent.inventoryOps.countItem(Identifier.parse("gold_ingot"))
         val blocks = agent.inventoryOps.countItem(Identifier.parse("gold_block"))
         val nuggets = agent.inventoryOps.countItem(Identifier.parse("gold_nugget"))
@@ -414,7 +420,7 @@ object ObsidianCasting {
 
         var gained = 0
         for ((pos, tier) in candidates) {
-            if (gained >= needed || noRoom(agent) != null) break
+            if (gained >= needed || tripBlocker(agent) != null) break
             if (onMainThread { !world.getBlockState(pos).`is`(Blocks.OBSIDIAN) }) continue
             val stand = onMainThread { findDryMiningStand(agent, world, pos, avoidTop = tier == ObsidianTier.SHALLOW_DROP || tier == ObsidianTier.LAVA_CRUST_DRY) }
                 ?: continue
@@ -422,7 +428,7 @@ object ObsidianCasting {
                 onMainThread { agent.client.player?.blockPosition()?.distManhattan(stand) ?: 99 } > 1
             ) continue
 
-            if (noRoom(agent) != null) break
+            if (tripBlocker(agent) != null) break
             val before = agent.inventoryOps.countItem(OBSIDIAN)
             val waterPlaced = if (tier == ObsidianTier.LAVA_CRUST_DRY) placeCrustWater(agent, world, pos) else null
             if (tier == ObsidianTier.LAVA_CRUST_DRY && waterPlaced == null) continue
@@ -435,7 +441,7 @@ object ObsidianCasting {
                 }
             } finally {
                 if (waterPlaced != null) {
-                    cleanup { recoverWaterAt(agent, waterPlaced, stand) }
+                    recoverWaterAt(agent, world, waterPlaced)
                 }
             }
             val delta = agent.inventoryOps.countItem(OBSIDIAN) - before
@@ -470,7 +476,7 @@ object ObsidianCasting {
         if (pools.isEmpty()) return
 
         for (pool in pools.take(2)) {
-            if (have() >= n || noRoom(agent) != null) return
+            if (have() >= n || tripBlocker(agent) != null) return
             val rimPour = onMainThread {
                 val player = agent.client.player ?: return@onMainThread null
                 val lavaCells = collectPoolSurface(world, pool.spots.first().source)
@@ -518,7 +524,7 @@ object ObsidianCasting {
                 if (nav.result != PathResult.SUCCESS && onMainThread { agent.client.player?.blockPosition() } != rimPour.stand) return@preservingFluids
                 agent.building.centerOn(rimPour.stand)
 
-                if (noRoom(agent) != null || !agent.inventoryOps.equip(WATER_BUCKET)) return@preservingFluids
+                if (tripBlocker(agent) != null || !agent.inventoryOps.equip(WATER_BUCKET)) return@preservingFluids
                 val poured = agent.blockInteraction.useBucketAt(WATER_BUCKET, rimPour.aim, ClipContext.Fluid.NONE) { hit ->
                     hit.blockPos == rimPour.rim && hit.direction == Direction.UP
                 }
@@ -531,7 +537,7 @@ object ObsidianCasting {
                     val mined = mineFloodedSheet(agent, world, rimPour, n, have)
                     if (mined > 0) log += "flood-mined $mined obsidian from lava pool at Y=${rimPour.entry.y} (have ${have()}/$n)"
                 } finally {
-                    cleanup { recoverWaterAt(agent, rimPour.waterCell, rimPour.stand) }
+                    recoverWaterAt(agent, world, rimPour.waterCell)
                 }
             }
         }
@@ -609,7 +615,7 @@ object ObsidianCasting {
 
         var mined = 0
         for (target in ordered) {
-            if (have() >= goalTotal || noRoom(agent) != null) break
+            if (have() >= goalTotal || tripBlocker(agent) != null) break
             val ready = onMainThread {
                 if (!world.getBlockState(target).`is`(Blocks.OBSIDIAN)) return@onMainThread false
                 if (Direction.Plane.HORIZONTAL.any { Hazards.isLava(world, target.relative(it)) }) return@onMainThread false
@@ -630,7 +636,7 @@ object ObsidianCasting {
             }
             agent.building.centerOn(stand)
 
-            if (noRoom(agent) != null) break
+            if (tripBlocker(agent) != null) break
             val lavaBelow = onMainThread { Hazards.isLava(world, target.below()) }
             val before = have()
             if (!digObsidianSafe(agent, target)) continue
@@ -709,8 +715,10 @@ object ObsidianCasting {
         have: () -> Int,
     ): String? {
         val world = agent.client.level ?: return "Not connected"
+        val ready: suspend () -> Boolean = { tripBlocker(agent) == null }
         var pools = if (agent.inventoryOps.countItem(LAVA_BUCKET) > 0) emptyList()
-        else FluidLogistics.ensureLavaPool(agent, desiredSources = minOf(n - have(), 10), log = log)
+        else FluidLogistics.ensureLavaPool(agent, desiredSources = minOf(n - have(), 10), log = log, ready = ready)
+        tripBlocker(agent)?.let { return it }
 
         if (pools.isEmpty() && agent.inventoryOps.countItem(LAVA_BUCKET) == 0) {
             return "no reachable lava source within 128 blocks; explore or dig down to find lava, then call obtain again"
@@ -733,12 +741,12 @@ object ObsidianCasting {
 
         try {
             while (have() < n && attempts++ < maxAttempts) {
-                noRoom(agent)?.let { return it }
+                tripBlocker(agent)?.let { return it }
                 val currentSite = site?.takeIf { (c, f) -> onMainThread { isMoldIntact(world, c, f) } }
                     ?: run {
                         val prev = site
                         if (waterInMold && prev != null) {
-                            recoverWaterAt(agent, ObsidianCastGeometry.waterCell(prev.first, prev.second), ObsidianCastGeometry.standPosition(prev.first, prev.second))
+                            recoverWaterAt(agent, world, ObsidianCastGeometry.waterCell(prev.first, prev.second))
                             waterInMold = false
                         }
                         val found = onMainThread { findMoldSite(agent, world, triedSites) }
@@ -769,6 +777,7 @@ object ObsidianCasting {
                         site = null
                         continue
                     }
+                    tripBlocker(agent)?.let { return it }
                     if (!pourMoldWater(agent, world, cast, facing)) {
                         lastBlocker = "couldn't pour water into the mold"
                         site = null
@@ -778,16 +787,20 @@ object ObsidianCasting {
                 }
 
                 if (agent.inventoryOps.countItem(LAVA_BUCKET) == 0) {
-                    val wantBatch = minOf(n - have(), 4)
-                    val got = FluidLogistics.scoop(agent, FluidKind.LAVA, count = wantBatch, desiredPoolSources = n - have(), knownPools = pools.ifEmpty { null })
-                    if (got == 0) {
-                        pools = FluidLogistics.ensureLavaPool(agent, desiredSources = n - have(), log = log)
-                        if (pools.isEmpty() || FluidLogistics.scoop(agent, FluidKind.LAVA, count = wantBatch, desiredPoolSources = n - have(), knownPools = pools) == 0) {
-                            return "casting obsidian needs a lava_bucket and scooping lava failed"
+                    suspend fun fetchLava() = FluidLogistics.scoop(agent, FluidKind.LAVA,
+                        count = minOf(n - have(), 4), desiredPoolSources = n - have(),
+                        knownPools = pools.ifEmpty { null }, ready = ready)
+                    tripBlocker(agent)?.let { return it }
+                    if (fetchLava() == 0) {
+                        tripBlocker(agent)?.let { return it }
+                        pools = FluidLogistics.ensureLavaPool(agent, n - have(), log, ready)
+                        if (pools.isEmpty() || fetchLava() == 0) {
+                            return tripBlocker(agent) ?: "casting obsidian needs a lava_bucket and scooping lava failed"
                         }
                     }
                 }
 
+                tripBlocker(agent)?.let { return it }
                 if (!moveToMoldStand(agent, world, stand, approach)) {
                     lastBlocker = "couldn't reach the mold standing block"
                     site = null
@@ -800,7 +813,7 @@ object ObsidianCasting {
                 }
 
                 while (have() < n && agent.inventoryOps.countItem(LAVA_BUCKET) > 0) {
-                    noRoom(agent)?.let { return it }
+                    tripBlocker(agent)?.let { return it }
                     if (!onMainThread { world.getBlockState(cast).`is`(Blocks.OBSIDIAN) }) {
                         if (!pourMoldLava(agent, world, cast, facing)) {
                             lastBlocker = "lava pour missed the mold cell"
@@ -825,9 +838,7 @@ object ObsidianCasting {
         } finally {
             val prev = site
             if (waterInMold && prev != null) {
-                cleanup {
-                    recoverWaterAt(agent, ObsidianCastGeometry.waterCell(prev.first, prev.second), ObsidianCastGeometry.standPosition(prev.first, prev.second))
-                }
+                recoverWaterAt(agent, world, ObsidianCastGeometry.waterCell(prev.first, prev.second))
             }
         }
 
@@ -1064,20 +1075,26 @@ object ObsidianCasting {
         }
     }
 
-    private suspend fun recoverWaterAt(agent: Agent, waterCell: BlockPos, preferredStand: BlockPos) {
-        val world = agent.client.level ?: return
-        if (!onMainThread { world.getFluidState(waterCell).isSource && Hazards.isWater(world, waterCell) }) return
-        if (agent.inventoryOps.countItem(EMPTY_BUCKET) == 0) return
-
-        val here = onMainThread { agent.client.player?.blockPosition() }
-        if (here != null && here != preferredStand && here.distSqr(waterCell) > 16.0) {
-            agent.navigation.goTo(preferredStand, 15_000)
-        }
-        if (!agent.inventoryOps.equip(EMPTY_BUCKET)) return
+    // Water recovery is optional work, never a new navigation job from a finally block.
+    private suspend fun recoverWaterAt(agent: Agent, world: Level, waterCell: BlockPos) {
+        val context = currentCoroutineContext()
+        if (!context.isActive || tripBlocker(agent) != null) return
+        val player = agent.client.player ?: return
+        val directive = agent.currentDirective
+        fun ready() = context.isActive && !agent.disconnected && !BrainEventBus.isPaused.get() &&
+            agent.currentDirective === directive && agent.client.level === world && agent.client.player === player &&
+            player.isAlive && agent.client.currentScreen() == null && player.containerMenu === player.inventoryMenu &&
+            player.inventoryMenu.carried.isEmpty && !player.isUsingItem && !player.isInLava && !player.isOnFire &&
+            player.blockPosition().distSqr(waterCell) <= 16.0 && world.getFluidState(waterCell).isSource &&
+            Hazards.isWater(world, waterCell)
+        if (!onMainThread { ready() && agent.inventoryOps.selectIfReady(EMPTY_BUCKET, ::ready) }) return
         val before = agent.inventoryOps.countItem(WATER_BUCKET)
         for (oy in doubleArrayOf(0.5, 0.72, 0.3)) {
+            if (!onMainThread { ready() }) return
             val aim = Vec3(waterCell.x + 0.5, waterCell.y + oy, waterCell.z + 0.5)
-            val ok = agent.blockInteraction.useBucketAt(EMPTY_BUCKET, aim, ClipContext.Fluid.SOURCE_ONLY) { it.blockPos == waterCell }
+            val ok = agent.blockInteraction.useBucketAt(EMPTY_BUCKET, aim, ClipContext.Fluid.SOURCE_ONLY) {
+                ready() && it.blockPos == waterCell
+            }
             if (ok && awaitUntil(700, 50) { agent.inventoryOps.countItem(WATER_BUCKET) > before }) return
         }
     }

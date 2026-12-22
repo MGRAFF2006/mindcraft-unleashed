@@ -6,9 +6,12 @@ import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.Identifier
 import net.minecraft.tags.BlockTags
 import net.minecraft.world.level.GameType
+import org.mindcraftce.mindcraftUnleashed.client.compat.currentScreen
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
+import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.ShelterTool
 import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
 import org.mindcraftce.mindcraftUnleashed.client.skills.nonEmptyStacks
+import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.LavaBridge
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.StationPlacementGuard
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.brain.PlanStepTool
 import org.mindcraftce.mindcraftUnleashed.core.agent.RoutineStep
@@ -115,9 +118,13 @@ internal class SurvivalRoutine private constructor(
                 Identifier.parse("enchanting_table"), StationPlacementGuard.RANGE
             )?.toShortString() else null
             val offhand = player.offhandItem.itemId.takeIf { it.namespace == "minecraft" }?.path
+            val prepareLight = route.fullSet && agent.config.behavior.torchPlace && agent.activeSurvivalHelper() &&
+                player.inventory.freeSlot >= 0 && !player.isUsingItem && !player.isInWater &&
+                player.onGround() && agent.client.currentScreen() == null && !agent.modeRunner.isRunning &&
+                ShelterTool.nearestHostile(agent) == null
             val state = SurvivalRoute.State(counts, player.blockPosition().y, log, worn, enchanted, table,
-                player.experienceLevel, offhand)
-            val step = route.next(state)
+                player.experienceLevel, offhand, prepareLight)
+            val step = route.next(state) { names -> LavaBridge.plan(agent, names)?.call() }
             val food = player.foodData.foodLevel
             val canEat = step is RoutineStep.ContinueWithWorker && foodBlocker(food) != null && agent.inventoryOps.findFood() != null
             val next = checkSupplies(step, food, canEat, state.y)

@@ -1,5 +1,6 @@
 package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
+import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.world.invalidBlock
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.core.BlockPos
@@ -107,9 +108,14 @@ object MineTool : TypedTool {
             failure = { agent.navigation.failureResult(it, label, nav.cause) },
             hazard = nav.cause?.takeIf { it.kind == StopKind.HAZARD }?.detail,
         )
+        val bridge = if (got == 0 && result in setOf(PathResult.SUCCESS, PathResult.FAILED))
+            onMainThread { LavaBridge.plan(agent, blockNames) } else null
         val softHints = blockNames.mapNotNull { checks.getValue(it).softHint }.distinct()
         return base.mapText { text ->
-            val withSoft = if (softHints.isNotEmpty()) "$text. ${softHints.joinToString("; ")}" else text
+            val route = if (bridge == null) text else "$text An exposed ${bridge.ore} is across lava. " +
+                """Try bridge(block="${bridge.block}", direction="${bridge.span.dir.serializedName}", """ +
+                """length=${bridge.span.length}, lavaOre="${bridge.ore}") from dry ground, then reassess."""
+            val withSoft = if (softHints.isNotEmpty()) "$route. ${softHints.joinToString("; ")}" else route
             if (durabilityNote != null) "$durabilityNote\n$withSoft" else withSoft
         }
     }

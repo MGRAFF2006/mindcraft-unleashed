@@ -329,6 +329,7 @@ class Agent(
 
     @Volatile private var worldPulse: WorldPulseSnapshot? = null
     private var pulseTickCounter = 0
+    private var checkpointTicks = 0
 
     internal fun worldPulseSnapshot(): WorldPulseSnapshot? = worldPulse
 
@@ -386,6 +387,12 @@ class Agent(
     }
 
     private fun refreshWorldPulseOnMainThread() {
+        try {
+            observeSurvival()
+        } catch (e: RuntimeException) {
+            memoryBank.survival.suspendSampling()
+            logger.warn("Survival observation skipped: {}", e.toString())
+        }
         val player = client.player
         if (player == null || client.level == null) {
             worldPulse = null
@@ -628,6 +635,13 @@ class Agent(
         if (++pulseTickCounter >= 10) {
             pulseTickCounter = 0
             refreshWorldPulseOnMainThread()
+        }
+
+        // Helper mode has no periodic narrative reflection to save its observations.
+        if (++checkpointTicks >= 1_200) {
+            checkpointTicks = 0
+            if (config.server.persistAgentState && activeSurvivalHelper(requireDirective = false) &&
+                !memoryBank.survival.isEmpty) scope.launch(Dispatchers.IO) { storage.checkpoint() }
         }
 
         if (++goalCheckTickCounter >= 20) {
