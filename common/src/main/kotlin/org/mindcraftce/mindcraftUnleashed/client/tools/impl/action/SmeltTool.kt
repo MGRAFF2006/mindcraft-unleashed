@@ -1,13 +1,23 @@
 package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
-import org.mindcraftce.mindcraftUnleashed.client.skills.ItemNames
-import org.mindcraftce.mindcraftUnleashed.core.tools.intArg
-import org.mindcraftce.mindcraftUnleashed.core.tools.stringArg
+import net.minecraft.resources.Identifier
+import net.minecraft.resources.ResourceKey
+import net.minecraft.world.item.crafting.RecipePropertySet
+import net.minecraft.world.level.GameType
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.onMainThread
+import org.mindcraftce.mindcraftUnleashed.client.skills.FoodPolicy
+import org.mindcraftce.mindcraftUnleashed.client.skills.ItemNames
+import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
+import org.mindcraftce.mindcraftUnleashed.client.skills.nonEmptyStacks
+import org.mindcraftce.mindcraftUnleashed.client.tools.TypedTool
+import org.mindcraftce.mindcraftUnleashed.client.world.idString
+import org.mindcraftce.mindcraftUnleashed.core.config.AgentMode
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolParameter
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
-import org.mindcraftce.mindcraftUnleashed.client.tools.TypedTool
+import org.mindcraftce.mindcraftUnleashed.core.tools.intArg
+import org.mindcraftce.mindcraftUnleashed.core.tools.stringArg
 
 object SmeltTool : TypedTool {
     override val name = "smelt"
@@ -26,11 +36,41 @@ object SmeltTool : TypedTool {
         val count = args.intArg("count") ?: 1
         val itemId = ItemNames.resolve(itemName) ?: return ToolResult.failed("No item named '$itemName'", ToolCodes.BAD_ARGS)
 
+        if (count > 0) onMainThread { checkInput(agent, itemId) }?.let { return it }
         val result = agent.crafting.smelt(itemId, count)
         return when {
             !result.success -> ToolResult.failed(result.message, ToolCodes.SMELT_FAILED)
             result.amountSmelted < count -> ToolResult.partial(result.message, ToolCodes.INCOMPLETE)
             else -> ToolResult.ok(result.message)
         }
+    }
+
+    private fun checkInput(agent: Agent, item: Identifier): ToolResult? {
+        val client = agent.client
+        val published = client.singleplayerServer?.isPublished
+        val survival = client.gameMode?.playerMode == GameType.SURVIVAL
+        if (!shouldCheckRecipes(agent.config.behavior.agentMode, published, survival)) return null
+        val stack = client.player?.inventory?.nonEmptyStacks()
+            ?.firstOrNull { (slot, held) -> slot in 0..35 && held.itemId == item }?.value ?: return null
+        val recipes = client.level?.recipeAccess() ?: return null
+        // Use the same synced inputs as furnace menus, including mod and datapack recipes.
+        // EMPTY is the client's fallback before an input set has arrived.
+        fun accepts(key: ResourceKey<RecipePropertySet>): Boolean? =
+            recipes.propertySet(key).takeUnless { it === RecipePropertySet.EMPTY }?.test(stack)
+        return inputFailure(item, accepts(RecipePropertySet.FURNACE_INPUT),
+            accepts(RecipePropertySet.SMOKER_INPUT), accepts(RecipePropertySet.BLAST_FURNACE_INPUT))
+    }
+
+    internal fun shouldCheckRecipes(mode: AgentMode, published: Boolean?, survival: Boolean) =
+        mode == AgentMode.HELPER && published == false && survival
+
+    internal fun inputFailure(item: Identifier, furnace: Boolean?, smoker: Boolean?, blast: Boolean?): ToolResult? {
+        if (furnace != false || smoker != false || blast != false) return null
+        val reason = "No recipe for ${idString(item)} in a furnace, smoker or blast furnace."
+        val advice = if (item == Identifier.parse("rotten_flesh")) {
+            " Hunt a nearby cow or pig for fresh food. " +
+                "At ${FoodPolicy.STARVING}/20 food or below, use eat as a last resort."
+        } else ""
+        return ToolResult.failed(reason + advice, ToolCodes.SMELT_FAILED)
     }
 }
