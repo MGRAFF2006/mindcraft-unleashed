@@ -173,6 +173,11 @@ object ClientHooks {
     fun toggleHudKey(category: KeyMapping.Category) =
         KeyMapping("key.mindcraft-unleashed.toggle_hud", KEYBOARD_INPUT, InputConstants.KEY_F6, category)
 
+    fun operatorKey(category: KeyMapping.Category) =
+        KeyMapping("key.mindcraft-unleashed.operator", KEYBOARD_INPUT, InputConstants.KEY_F7, category)
+
+    fun openOperator(client: Minecraft) = OperatorScreen.open(client, agent)
+
     fun onHudToggle() {
         HudManager.visible = !HudManager.visible
     }
