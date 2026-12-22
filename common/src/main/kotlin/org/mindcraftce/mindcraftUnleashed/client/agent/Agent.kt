@@ -398,7 +398,8 @@ class Agent(
                 botState.getCompactNearbyText(canApproach = pickups::canApproach), assessWorldSenseOnMainThread(),
                 goalManager.getActiveGoal()?.let { goal ->
                     EnchantedGearGoal.parse(goal.description)?.let { requirement ->
-                        requirement.missing(botState.enchantedGear()) ?: "All nine enchanted pieces verified."
+                        val owned = player.inventory.nonEmptyStacks().mapTo(mutableSetOf()) { it.value.itemId.toString() }
+                        requirement.briefing(botState.enchantedGear(), owned)
                     }
                 })
         } catch (e: RuntimeException) {
