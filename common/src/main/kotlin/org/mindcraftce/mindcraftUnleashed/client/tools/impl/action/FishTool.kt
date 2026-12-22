@@ -2,11 +2,14 @@ package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
 import kotlinx.coroutines.delay
 import net.minecraft.core.BlockPos
+import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.Identifier
 import net.minecraft.tags.FluidTags
 import net.minecraft.world.entity.EntityType
 import net.minecraft.world.entity.player.Inventory
 import net.minecraft.world.item.Items
+import net.minecraft.world.level.ClipContext
+import net.minecraft.world.phys.HitResult
 import net.minecraft.world.phys.Vec3
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
@@ -16,6 +19,7 @@ import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.FishingBite
 import org.mindcraftce.mindcraftUnleashed.client.skills.FoodPolicy
 import org.mindcraftce.mindcraftUnleashed.client.skills.InventorySnapshot
+import org.mindcraftce.mindcraftUnleashed.client.skills.PickupRoutes
 import org.mindcraftce.mindcraftUnleashed.client.skills.nonEmptyStacks
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolParameter
@@ -63,15 +67,32 @@ object FishTool : TypedTool {
         data class Hooked(val entity: String) : Cast
     }
 
-    internal suspend fun fish(agent: Agent, catches: Int, enough: () -> Boolean = { false }): ToolResult {
+    internal fun catchBlocker(wanted: Identifier?, hasRoom: (Identifier) -> Boolean): ToolResult? {
+        val room = if (wanted != null) hasRoom(wanted)
+            else hasRoom(Identifier.parse("cod")) || hasRoom(Identifier.parse("salmon"))
+        if (room) return null
+        val reason = "No room for ${wanted?.path ?: "cod or salmon"}. Stash supplies or move to safe open ground " +
+            "before drop(junk=true,count=5). Fish from a dry bank with a clear view of water."
+        return ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
+    }
+
+    internal suspend fun fish(
+        agent: Agent, catches: Int, wanted: Identifier? = null, enough: () -> Boolean = { false }
+    ): ToolResult {
         val player = agent.client.player ?: return ToolResult.failed("Not connected", ToolCodes.NOT_CONNECTED)
+        suspend fun checkRoom() = onMainThread {
+            if (!agent.activeSurvivalHelper()) null else catchBlocker(wanted) { id ->
+                PickupRoutes.hasRoom(player, BuiltInRegistries.ITEM.getValue(id).defaultInstance)
+            }
+        }
+        checkRoom()?.let { return it }
         if (!agent.inventoryOps.equip(ROD)) return ToolResult.failed(
             "No fishing_rod in inventory: craft one (3 stick + 2 string) or obtain(\"fishing_rod\") first.", ToolCodes.MISSING_ITEM)
 
-        var target = findCastTarget(agent) ?: return noWater()
+        var target = findCastTarget(agent) ?: return noWater(agent)
         if (horizontal(onMainThread { player.blockPosition() }, target) > MAX_CAST) {
             val nav = agent.navigation.goNear(target, 3)
-            target = findCastTarget(agent) ?: return noWater()
+            target = findCastTarget(agent) ?: return noWater(agent)
             if (horizontal(onMainThread { player.blockPosition() }, target) > MAX_CAST)
                 return ToolResult.ofPath(nav, "Couldn't get within casting range of the water at ${target.text()} " +
                     "(${agent.navigation.describeFailure(nav, "the water")}).")
@@ -87,6 +108,8 @@ object FishTool : TypedTool {
         var stop: ToolResult? = null
         try {
             while (caught < catches && !enough() && System.currentTimeMillis() - start < SESSION_MS) {
+                stop = checkRoom()
+                if (stop != null) break
                 if (!holdingRod(agent) && !agent.inventoryOps.equip(ROD)) {
                     stop = ToolResult.failed("the fishing rod broke", ToolCodes.MISSING_ITEM)
                     break
@@ -142,8 +165,13 @@ object FishTool : TypedTool {
 
     private val MISS_OFFSETS = listOf(0.0, 1.5, -1.0)
 
-    private fun noWater() = ToolResult.failed("No open water within $WATER_RADIUS blocks to fish in. Find a lake, river or " +
-        "the sea (explore), or pour a water_bucket into a hole to make a pond.", ToolCodes.NOT_FOUND)
+    private suspend fun noWater(agent: Agent): ToolResult {
+        if (onMainThread { agent.activeSurvivalHelper() }) return ToolResult.failed(
+            "No clear cast to open water within $WATER_RADIUS blocks. When safe, move to a dry bank " +
+                "with a clear view of water before fishing again.", ToolCodes.NOT_FOUND)
+        return ToolResult.failed("No open water within $WATER_RADIUS blocks to fish in. Find a lake, river or " +
+            "the sea (explore), or pour a water_bucket into a hole to make a pond.", ToolCodes.NOT_FOUND)
+    }
 
     private suspend fun castAndWait(agent: Agent, aim: Vec3): Cast {
         val player = agent.client.player ?: return Cast.Lost
@@ -199,8 +227,20 @@ object FishTool : TypedTool {
         val candidates = agent.worldReader.findBlocksFast(Identifier.parse("water"), 64, WATER_RADIUS)
         return onMainThread {
             val surface = candidates.filter { world.getFluidState(it).isSource && world.getBlockState(it.above()).isAir }
-            castTarget(player.blockPosition(), surface)
+            val from = player.blockPosition()
+            if (!agent.activeSurvivalHelper()) return@onMainThread castTarget(from, surface)
+            val eye = player.eyePosition
+            visibleTarget(from, surface) { pos ->
+                val ray = ClipContext(eye, aimAt(eye, pos, 0.0), ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player)
+                world.clip(ray).type == HitResult.Type.MISS
+            }
         }
+    }
+
+    // Nearby water may be behind the shelter wall. Keep the existing approach for distant water.
+    internal fun visibleTarget(from: BlockPos, water: List<BlockPos>, visible: (BlockPos) -> Boolean): BlockPos? {
+        val nearby = water.filter { horizontal(from, it) <= MAX_CAST }
+        return if (nearby.isEmpty()) castTarget(from, water) else castTarget(from, nearby.filter(visible))
     }
 
     internal fun castTarget(from: BlockPos, water: List<BlockPos>): BlockPos? =

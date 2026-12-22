@@ -24,6 +24,30 @@ class FishingBiteTest {
         for (item in listOf("ink_sac", "pufferfish", "mod:cod")) assertEquals("", hint(item))
     }
 
+    @Test
+    fun fullPackMustAcceptTheRequestedCatchOrEitherFoodForGeneralFishing() {
+        val cod = Identifier.parse("cod")
+        val salmon = Identifier.parse("salmon")
+        val blocked = requireNotNull(FishTool.catchBlocker(cod) { it == salmon })
+        assertTrue("No room for cod" in blocked.text && "open ground" in blocked.text)
+        assertFalse(blocked.succeeded)
+        assertNull(FishTool.catchBlocker(cod) { it == cod })
+        assertNull(FishTool.catchBlocker(null) { it == salmon })
+        assertNull(FishTool.catchBlocker(null) { it == cod })
+        assertFalse(requireNotNull(FishTool.catchBlocker(null) { false }).succeeded)
+    }
+
+    @Test
+    fun avoidCastingThroughShelterWallsButKeepTheApproachToDistantWater() {
+        val from = BlockPos(297, 61, -597)
+        val blocked = BlockPos(297, 62, -593)
+        val visible = BlockPos(302, 62, -597)
+        val far = BlockPos(310, 62, -597)
+        assertNull(FishTool.visibleTarget(from, listOf(blocked, far)) { false })
+        assertEquals(visible, FishTool.visibleTarget(from, listOf(blocked, visible)) { it == visible })
+        assertEquals(far, FishTool.visibleTarget(from, listOf(far)) { error("too far to cast") })
+    }
+
     private fun FishingBite.feed(fromMs: Long, vararg samples: Pair<Boolean, Double>): List<Boolean> =
         samples.mapIndexed { i, (wet, dy) -> sample(fromMs + i * 25L, wet, dy) }
 
