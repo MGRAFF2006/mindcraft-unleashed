@@ -1,5 +1,6 @@
 package org.mindcraftce.mindcraftUnleashed.client.agent.modes
 
+import net.minecraft.core.BlockPos
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -118,6 +119,37 @@ class NightScheduleTest {
         assertFalse(NightSchedule.exposedFallbackDue(dusk + 60_000, dusk, nightCtx(isPeaceful = true)))
         assertFalse(NightSchedule.exposedFallbackDue(dusk + 60_000, dusk, nightCtx(blockLight = 10)))
         assertFalse(NightSchedule.exposedFallbackDue(dusk + 60_000, dusk, nightCtx(weaponScore = 304, armor = 10, busy = true)))
+    }
+
+    @Test
+    fun retryOnlyRecognizesFailedShelterConstruction() {
+        assertTrue(NightSchedule.shelterFailed("No shelter possible here: no dry, diggable ground"))
+        assertTrue(NightSchedule.shelterFailed("Shelter failed: could not place the walls"))
+        assertFalse(NightSchedule.shelterFailed("No shelter needed on peaceful difficulty"))
+        assertFalse(NightSchedule.shelterFailed("Shelter not started: a zombie is 3 blocks away"))
+        assertFalse(NightSchedule.shelterFailed("Action 'shelter' was interrupted"))
+        assertFalse(NightSchedule.shelterFailed("Already enclosed here. Stayed in the shelter until morning."))
+    }
+
+    @Test
+    fun helperRetriesOnlyAfterReachingClearDryGroundAwayFromFailedSite() {
+        val river = BlockPos(10, 61, 20)
+        val bank = BlockPos(20, 64, 20)
+        val hurt = nightCtx(health = 4f)
+        fun retry(ctx: NightContext = hurt, here: BlockPos = bank, helper: Boolean = true, dry: Boolean = true) =
+            NightSchedule.retryShelter(ctx, 0L, river, here, helper, dry)
+
+        assertTrue(retry())
+        assertFalse(retry(here = river))
+        assertFalse(retry(here = river.above(10).east(2)))
+        assertFalse(retry(dry = false))
+        assertFalse(retry(helper = false))
+        assertFalse(retry(hurt.copy(hostileNear = true)))
+        assertFalse(retry(hurt.copy(safeOrHandling = true)))
+        assertFalse(retry(hurt.copy(openSky = false)))
+        assertFalse(retry(hurt.copy(timeOfDay = 6_000, isThundering = true)))
+        assertFalse(retry(hurt.copy(timeOfDay = 24_000 + 14_000L)))
+        assertFalse(retry(nightCtx(weaponScore = 304, armor = 10, busy = true)))
     }
 
     @Test
