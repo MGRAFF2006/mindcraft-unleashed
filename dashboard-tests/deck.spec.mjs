@@ -531,3 +531,97 @@ test('switching servers replaces progress and goal warnings with the status snap
   await expect(page.getByRole('dialog')).toContainText('current goal will pause');
   expect(deck.posts).toHaveLength(0);
 });
+
+test('BlueMap follows on the local map without resetting the camera and leaves on a dimension change', async ({ page, deck }) => {
+  const requests = [];
+  await page.route('http://127.0.0.1:8100/**', route => {
+    requests.push(route.request().headers());
+    return route.fulfill({ contentType:'text/html', body:`<script>
+      let following = true;
+      window.onmessage = event => {
+        if (event.data.player !== 'player-a') return;
+        if (event.data.type === 'mindcraft:stop') following = false;
+        if (event.data.type === 'mindcraft:follow') following = true;
+        parent.postMessage({ type:'mindcraft:ready', id:'woods', following }, event.origin);
+      };
+    </script>` });
+  });
+  deck.status.blueMap = { id:'woods', player:'player-a' };
+  await mapTiles(page, deck);
+  await expect(button(page, 'Following')).toBeVisible();
+  expect(requests).toHaveLength(1);
+  expect(requests[0].authorization).toBeUndefined();
+  expect(requests[0].referer).toBeUndefined();
+  const map = page.locator('iframe[title="BlueMap 3D"]');
+  const src = await map.getAttribute('src');
+  expect(src).toContain('#woods:216:74:-129:');
+  expect(src).toMatch(/:perspective$/);
+  await button(page, 'Following').click();
+  await button(page, 'Follow player').click();
+  await expect(button(page, 'Following')).toBeVisible();
+  deck.status.position.x = 456;
+  deck.emit('resumed', {});
+  await expect(page.getByText('X 456', { exact:true })).toBeVisible();
+  await expect(map).toHaveAttribute('src', src);
+  expect(requests).toHaveLength(1);
+  deck.status.dimension = 'the_end';
+  delete deck.status.blueMap;
+  deck.emit('resumed', {});
+  await expect(map).toHaveCount(0);
+  await expect(button(page, 'JourneyMap')).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('an empty local BlueMap frame falls back to JourneyMap and can be retried', async ({ page, deck }) => {
+  await page.clock.install();
+  await page.route('http://127.0.0.1:8100/**', route => route.fulfill({ contentType:'text/html', body:'No map' }));
+  deck.status.blueMap = { id:'woods', player:'player-a' };
+  await mapTiles(page, deck);
+  await expect(page.getByText(/Loading 3D terrain/)).toBeVisible();
+  await page.evaluate(() => window.postMessage({type:'mindcraft:ready', id:'woods', following:true}, location.origin));
+  await page.clock.fastForward(16000);
+  await expect(button(page, 'JourneyMap')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText(/did not render/)).toBeVisible();
+  await button(page, 'BlueMap').click();
+  await expect(page.getByText(/Loading 3D terrain/)).toBeVisible();
+});
+
+test('server BlueMap links are opt-in, scoped, removable and receive no private camera or token', async ({ page, deck }) => {
+  const requests = [];
+  await page.route('https://maps.example.org/**', route => {
+    requests.push(route.request().headers());
+    return route.fulfill({ contentType:'text/html', body:'Published server map' });
+  });
+  deck.status.multiplayer = true;
+  await mapTiles(page, deck);
+  await button(page, 'Link BlueMap').click();
+  const input = textbox(page, 'BlueMap URL');
+  for (const bad of ['http://maps.example.org/#world', 'https://127.0.0.1/#world', 'https://maps.example.org/?token=test#world',
+    'https://user@maps.example.org/#world', 'javascript:alert(1)', 'https://maps.example.org/']) {
+    await input.fill(bad);
+    await button(page, 'Save link').click();
+    await expect(input).toHaveAttribute('aria-invalid', 'true');
+  }
+  expect(requests).toHaveLength(0);
+  await input.fill('https://maps.example.org/view/#town:-45:77:232:12:0:0:0:1:flat');
+  await button(page, 'Save link').click();
+  const map = page.locator('iframe[title="BlueMap 3D"]');
+  await expect(map).toHaveAttribute('src', 'https://maps.example.org/view/#town');
+  await expect.poll(() => requests.length).toBe(1);
+  expect(requests[0].authorization).toBeUndefined();
+  expect(requests[0].referer).toBeUndefined();
+  deck.status.dimension = 'the_end';
+  deck.emit('resumed', {});
+  await expect(map).toHaveCount(0);
+  deck.status.operatorScope = 'world-b';
+  deck.status.dimension = 'overworld';
+  deck.emit('resumed', {});
+  await expect(button(page, 'JourneyMap')).toHaveAttribute('aria-pressed', 'true');
+  deck.status.operatorScope = 'world-a';
+  deck.status.journeyMap = false;
+  deck.emit('resumed', {});
+  await expect(map).toBeVisible();
+  await button(page, 'Edit BlueMap link').click();
+  await button(page, 'Remove link').click();
+  await expect(map).toHaveCount(0);
+  await expect(button(page, 'SNAP')).toBeVisible();
+});

@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowUp, Crosshair, LocateFixed, Map, Minus, Plus, ScanEye } from 'lucide-react'
+import { Box, ArrowUp, Crosshair, LocateFixed, Map, Minus, Plus, ScanEye } from 'lucide-react'
 import { apiFetch } from './api.js'
+import { BlueMap, localMap } from './BlueMap.jsx'
+import { ServerMap, readServerMap, serverMapKey } from './ServerMap.jsx'
 import './webmap.css'
 
 const REGION = 512
@@ -182,21 +184,45 @@ function JourneyMap({ status, onUnavailable }) {
 }
 
 function WorldViews({ status, fallback }) {
-  const [mode, setMode] = useState('map')
-  const unavailable = useCallback(() => setMode('unavailable'), [])
+  const key = serverMapKey(status)
+  const local = localMap(status)
+  const [url, setUrl] = useState(() => status.multiplayer ? readServerMap(key) : null)
+  const [choice, setChoice] = useState(null)
+  const [error, setError] = useState('')
+  const blue = local || url
+  const journey = status.journeyMap
+  const mode = choice === 'nearby' ? 'nearby' : blue && choice !== 'map' ? 'blue' : journey ? 'map' : 'nearby'
+  const noBlue = useCallback(() => {
+    setChoice('map')
+    setError('BlueMap did not render terrain. Select BlueMap to retry.')
+  }, [])
+  const noTiles = useCallback(() => {
+    setChoice('nearby')
+    setError('No map tiles available here yet. Select JourneyMap to retry.')
+  }, [])
+
+  function choose(view) {
+    setChoice(view)
+    setError('')
+  }
+
+  if (!blue && !journey && !status.multiplayer) return fallback
   return <>
     <div className="world-tabs" role="group" aria-label="World view">
-      <button aria-pressed={mode === 'map'} onClick={() => setMode('map')}><Map size={16}/>JourneyMap</button>
-      <button aria-pressed={mode !== 'map'} onClick={() => setMode('nearby')}><ScanEye size={16}/>Nearby &amp; POV</button>
+      {blue && <button aria-pressed={mode === 'blue'} onClick={() => choose('blue')}><Box size={16}/>BlueMap</button>}
+      {journey && <button aria-pressed={mode === 'map'} onClick={() => choose('map')}><Map size={16}/>JourneyMap</button>}
+      <button aria-pressed={mode === 'nearby'} onClick={() => choose('nearby')}><ScanEye size={16}/>Nearby &amp; POV</button>
+      {status.multiplayer && <ServerMap storageKey={key} url={url} onChange={next => { setUrl(next); choose(null) }}/>}
     </div>
-    {mode === 'unavailable' && <div role="status" className="journey-notice">No map tiles available here yet. Select JourneyMap to retry.</div>}
-    {mode === 'map' ? <JourneyMap status={status} onUnavailable={unavailable}/> : fallback}
+    {error && <div role="status" className="journey-notice">{error}</div>}
+    {mode === 'blue' ? <BlueMap key={local?.id || url} status={status} local={local} url={url} onUnavailable={noBlue}/> :
+      mode === 'map' ? <JourneyMap status={status} onUnavailable={noTiles}/> : fallback}
   </>
 }
 
 export function WebMap({ status, fallback }) {
-  const { journeyMap, operatorScope, dimension, position } = status
-  const identity = JSON.stringify([operatorScope, dimension])
-  if (!journeyMap || !operatorScope || !dimension || !position) return <React.Fragment key={identity}>{fallback}</React.Fragment>
+  const { operatorScope, dimension, position, multiplayer } = status
+  const identity = JSON.stringify([operatorScope, dimension, multiplayer])
+  if (!operatorScope || !dimension || !position) return <React.Fragment key={identity}>{fallback}</React.Fragment>
   return <WorldViews key={identity} status={status} fallback={fallback}/>
 }

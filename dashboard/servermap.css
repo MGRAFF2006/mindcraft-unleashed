@@ -1,0 +1,34 @@
+.world-tabs .server-map-trigger { flex: 0 0 36px }
+.server-map-dialog {
+  width: min(440px, 92vw);
+  max-height: 90dvh;
+  padding: clamp(14px, 4vw, 22px);
+  border: 1px solid var(--line-2);
+  border-radius: 16px;
+  background: var(--panel);
+  color: var(--fg);
+}
+.server-map-dialog::backdrop { background: #0009 }
+.server-map-dialog form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px }
+.server-map-dialog h2 { font-size: 18px; font-weight: 600; letter-spacing: -.025em }
+.server-map-dialog p { margin: 0; color: var(--muted) }
+.server-map-dialog input {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 10px;
+  color: inherit;
+  background: var(--bg);
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+}
+.server-map-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px }
+.world-tabs .server-map-actions button { flex: none; padding: 6px 10px }
+.server-map-actions .negative { margin-right: auto; color: var(--danger) }
+.server-map-actions button[type=submit] { background: var(--accent); color: #15241b; font-weight: 600 }
+.server-map-actions button[type=submit]:enabled:hover { background: #b7efc7; color: #15241b }
+.server-map-actions button[type=submit]:focus-visible { outline-color: #15241b }
+@media (pointer: coarse) {
+  .world-tabs .server-map-trigger { flex-basis: 44px }
+  .server-map-dialog input { font-size: 16px }
+}

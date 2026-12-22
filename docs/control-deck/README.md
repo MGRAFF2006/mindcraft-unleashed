@@ -26,6 +26,22 @@ Planning shares the gameplay model budget. A discussion request can include up t
 
 ## World map
 
+**World** opens BlueMap when available. Choose JourneyMap for a surface view or Nearby & POV for a close look. Inventory stays under **Player**.
+
+### Singleplayer
+
+The local 3D view uses [BlueMap](https://bluemap.bluecolored.de/wiki/getting-started/Installation.html) inside Minecraft's integrated server. Tested with BlueMap 5.30 for Fabric on Minecraft 26.1.2. The map needs WebGL 2 and a browser on the same machine as the game.
+
+1. Install the matching BlueMap mod. Follow its resource setup instructions. Before opening a world, configure the built-in server in `config/bluemap/webserver.conf` with `ip: "127.0.0.1"`, `port: 8100` and `enabled: true`. The map has no login. Keep it on loopback.
+2. Copy [mindcraft.js](../../dashboard/mindcraft.js) into `bluemap/web/` and add `"mindcraft.js"` to the `scripts` list in `config/bluemap/webapp.conf`. Keep live player markers enabled. One render thread in `core.conf` limits the initial render load on laptops.
+3. Restart the game and join the save. Open the deck over HTTP on localhost or 127.0.0.1. The deck asks BlueMap for the current level's map ID. Drag to explore and choose **Follow player** to return. If no terrain tile loads within 15 seconds, the deck falls back. Select **BlueMap** to retry once the initial render has caught up.
+
+### Multiplayer
+
+Use **Link BlueMap** in World and paste the server's published HTTPS map link, including the map ID after `#`. The browser remembers the site for this server and dimension and strips BlueMap camera coordinates. Only link sites you trust. The site receives a normal browser visit, without your dashboard token or position. Use the site's own player markers. If it blocks embedding, choose **Open server map** or switch views. **Edit BlueMap link** lets you remove it.
+
+### Client map
+
 Install [JourneyMap](https://modrinth.com/mod/journeymap) for your client version to use its full-screen map (J by default) and surface tiles in **World**. The optional integration targets JourneyMap 6 and needs no server mod, Web Map add-on or second port. It uses areas mapped by this client and respects JourneyMap's surface mapping permission. Drag to pan, zoom with the controls or choose **Follow player**. If the map is missing, restricted or still filling in, the nearby view and POV remain available. Follow the server's rules for client mods and automation.
 
 ## Build and install
