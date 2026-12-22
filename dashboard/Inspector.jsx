@@ -1,28 +1,9 @@
-import React, { useEffect, useState } from 'react'
+import React, { useState } from 'react'
 import { Backpack, Check, ChevronDown, Circle, Crosshair, Drumstick, Heart, ListChecks, MapPin, Moon, Sun, X } from 'lucide-react'
 import { usePoll, request, AUTH_TOKEN } from './api.js'
 import { ItemIcon, BEHAVIOR_GROUPS, BEHAVIOR_LABELS, BEHAVIOR_DESCS, PROACTIVENESS_LEVELS,
   PLAYSTYLE_PREFS, TrainingPanel, PackDevPanel } from './Panels.jsx'
 import { WebMap } from './WebMap.jsx'
-import { WorldPanel, PovPanel } from './World.jsx'
-
-function World({ status, visionSeq }) {
-  const [mode, setMode] = useState('far')
-  const [orbit, setOrbit] = useState(true)
-  const [mapRange, setMapRange] = useState(24)
-  const [map] = usePoll(mode === 'close' ? 'world/volume?r=8' : 'world/surface?r=' + mapRange)
-  const [trail, setTrail] = useState([])
-  const pos = Object.values(status.position || {}).map(Math.round)
-  useEffect(() => {
-    if (pos.length) setTrail(t => [...t.slice(-99), pos])
-  }, [status.position])
-  return <>
-    <WorldPanel status={{ ...status, pos }} trail={trail} surfaceData={map?.surface ? map : null}
-      volumeData={map?.blocks ? map : null} entities={map?.entities || []} mode={mode} setMode={setMode}
-      orbit={orbit} setOrbit={setOrbit} mapRange={mapRange} setMapRange={setMapRange}/>
-    <PovPanel visionSeq={visionSeq}/>
-  </>
-}
 
 function Behavior({ config, refresh }) {
   const [busy, setBusy] = useState(false)
@@ -161,7 +142,7 @@ function RefreshWorker({ scope, disabled }) {
   </section>
 }
 
-export function Inspector({ view, close, status, config, refresh, goalError, disabled, events, visionSeq, training, setShare, openPack }) {
+export function Inspector({ view, close, status, config, refresh, goalError, disabled, events, training, setShare, openPack }) {
   const [pack] = usePoll(view === 'Session' ? 'packdev' : null, 30000)
   const calls = events.filter(e => e.type === 'llm_response')
   const tokens = calls.reduce((sum,e) => sum + Number(e.data.prompt_tokens || 0) + Number(e.data.completion_tokens || 0), 0)
@@ -173,7 +154,7 @@ export function Inspector({ view, close, status, config, refresh, goalError, dis
         {status?.connected && <Inventory key={status.operatorScope}/>}
         <Tasks status={status || {}} goals={status?.openGoals} error={goalError}/>
       </>}
-      {view === 'World' && <WebMap status={status || {}} fallback={<World status={status || {}} visionSeq={visionSeq}/>}/>}
+      {view === 'World' && <WebMap status={status || {}}/>}
       {view === 'Behavior' && <Behavior config={config} refresh={refresh}/>}
       {view === 'Session' && <>
         <strong>Recent model usage</strong>

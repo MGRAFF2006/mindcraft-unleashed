@@ -70,7 +70,7 @@
   background: #128e6e;
   box-shadow: 0 0 0 8px #9fffd343, 0 0 0 1px #07332975;
 }
-.journey-north, .journey-zoom, .journey-follow, .journey-scale, .journey-message {
+.map-tools, .journey-north, .journey-zoom, .journey-follow, .journey-scale, .journey-message {
   position: absolute;
   background: #121916e8;
   border: 1px solid #ffffff24;
@@ -91,7 +91,7 @@
 .journey-north svg { color: var(--accent) }
 .journey button { min-height: 36px }
 .journey-zoom { right: 12px; bottom: 12px }
-.journey-zoom button { width: 36px }
+.map-tools button, .journey-zoom button { width: 36px }
 .journey-zoom button + button { border-top: 1px solid var(--border) }
 .journey-follow { left: 12px; top: 12px; padding: 0 12px; font-size: 12px; font-weight: 550 }
 .journey-follow[aria-pressed=true] { color: var(--accent) }
@@ -131,7 +131,7 @@
 .journey-location span:last-child { margin-left: auto; text-transform: capitalize; color: var(--subtle) }
 @media (pointer: coarse) {
   .journey button, .world-tabs button { min-height: 44px }
-  .journey-zoom button { width: 44px }
+  .map-tools button, .journey-zoom button { width: 44px }
 }
 .bluemap-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0 }
 .bluemap-follow, .bluemap-link {
@@ -144,4 +144,32 @@
 .bluemap-follow[aria-pressed=true], .bluemap-link { color: var(--accent) }
 @media (max-width: 600px) {
   .world-tabs button[aria-pressed] { flex-direction: column; font-size: 11px; gap: 3px; padding: 4px 1px }
+}
+.map-empty {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 8px;
+  min-height: 200px;
+  text-align: center;
+  color: var(--muted);
+}
+.map-empty svg, .map-compass { color: var(--accent) }
+.map-empty strong { color: var(--fg); font-weight: 550; font-size: 15px }
+.map-empty p { max-width: 34ch; margin: 0 }
+.map-tools {
+  display: flex;
+  top: 12px;
+  right: 12px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.map-tools button + button { border-left: 1px solid var(--border) }
+.map-compass { transition: transform .18s ease-out }
+@media (prefers-reduced-motion: reduce) {
+  .map-compass { transition: none }
+}
+@media (max-width: 360px) {
+  .journey-follow { padding: 0 7px; gap: 4px }
 }

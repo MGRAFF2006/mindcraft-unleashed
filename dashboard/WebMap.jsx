@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import { Box, ArrowUp, Crosshair, LocateFixed, Map, Minus, Plus, ScanEye } from 'lucide-react'
+import { Box, ArrowUp, Crosshair, LocateFixed, Map, Minus, Plus, MapPinned } from 'lucide-react'
 import { apiFetch } from './api.js'
 import { BlueMap, localMap } from './BlueMap.jsx'
 import { ServerMap, readServerMap, serverMapKey } from './ServerMap.jsx'
@@ -183,7 +183,15 @@ function JourneyMap({ status, onUnavailable }) {
   </section>
 }
 
-function WorldViews({ status, fallback }) {
+function MapNotice({ title, children }) {
+  return <div className="map-empty" role="status">
+    <MapPinned size={26} strokeWidth={1.5}/>
+    <strong>{title}</strong>
+    <p>{children}</p>
+  </div>
+}
+
+function WorldViews({ status }) {
   const key = serverMapKey(status)
   const local = localMap(status)
   const [url, setUrl] = useState(() => status.multiplayer ? readServerMap(key) : null)
@@ -194,16 +202,10 @@ function WorldViews({ status, fallback }) {
   const noTiles = useCallback(() => setTilesFailed(true), [])
   const blue = local || url
   const journey = status.journeyMap
-  // A slow first render is not a user preference. Let BlueMap take over when
-  // the integrated server finishes loading, unless another view was chosen.
-  let mode = 'nearby'
-  if (choice !== 'nearby') {
-    if (blue && !blueFailed && choice !== 'map') mode = 'blue'
-    else if (journey && !tilesFailed) mode = 'map'
-  }
-  let error = ''
-  if (mode === 'nearby' && tilesFailed) error = 'No map tiles available here yet. Select JourneyMap to retry.'
-  else if (blueFailed) error = 'BlueMap did not render terrain. Select BlueMap to retry.'
+  const canBlue = blue && !blueFailed
+  const canJourney = journey && !tilesFailed
+  const showBlue = canBlue && (choice !== 'map' || !canJourney)
+  const showJourney = canJourney && !showBlue
 
   function choose(view) {
     setChoice(view)
@@ -211,23 +213,30 @@ function WorldViews({ status, fallback }) {
     setTilesFailed(false)
   }
 
-  if (!blue && !journey && !status.multiplayer) return fallback
   return <>
     <div className="world-tabs" role="group" aria-label="World view">
-      {blue && <button aria-pressed={mode === 'blue'} onClick={() => choose('blue')}><Box size={16}/>BlueMap</button>}
-      {journey && <button aria-pressed={mode === 'map'} onClick={() => choose('map')}><Map size={16}/>JourneyMap</button>}
-      <button aria-pressed={mode === 'nearby'} onClick={() => choose('nearby')}><ScanEye size={16}/>Nearby &amp; POV</button>
+      <button disabled={!blue} aria-pressed={!!showBlue} onClick={() => choose('blue')}><Box size={16}/>BlueMap</button>
+      <button disabled={!journey} aria-pressed={!!showJourney} onClick={() => choose('map')}><Map size={16}/>JourneyMap</button>
       {status.multiplayer && <ServerMap storageKey={key} url={url} onChange={next => { setUrl(next); choose(null) }}/>}
     </div>
-    {error && <div role="status" className="journey-notice">{error}</div>}
-    {mode === 'blue' ? <BlueMap key={local?.id || url} status={status} local={local} url={url} onUnavailable={noBlue}/> :
-      mode === 'map' ? <JourneyMap status={status} onUnavailable={noTiles}/> : fallback}
+    {showJourney && blueFailed && <div role="status" className="journey-notice">BlueMap did not render terrain. Select BlueMap to retry.</div>}
+    {showBlue && tilesFailed && choice === 'map' && <div role="status" className="journey-notice">No map tiles available here yet. Select JourneyMap to retry.</div>}
+    {showBlue ? <BlueMap key={local?.id || url} status={status} local={local} url={url} onUnavailable={noBlue}/> :
+      showJourney ? <JourneyMap status={status} onUnavailable={noTiles}/> :
+      blue || journey ? <MapNotice title="Waiting for terrain">
+        {journey ? 'No map tiles available here yet.' : 'BlueMap did not render terrain.'} Select a map above to retry.
+      </MapNotice> :
+      <MapNotice title="No map available">
+        {status.multiplayer ? 'Link a BlueMap site with the settings button above, or use JourneyMap where the server allows it.' :
+          'Enable BlueMap or JourneyMap for this world to see the terrain.'}
+      </MapNotice>}
   </>
 }
 
-export function WebMap({ status, fallback }) {
+export function WebMap({ status }) {
   const { operatorScope, dimension, position, multiplayer } = status
-  const identity = JSON.stringify([operatorScope, dimension, multiplayer])
-  if (!operatorScope || !dimension || !position) return <React.Fragment key={identity}>{fallback}</React.Fragment>
-  return <WorldViews key={identity} status={status} fallback={fallback}/>
+  if (!operatorScope || !dimension || !position) {
+    return <MapNotice title="Waiting for Minecraft">Join a world to see the map.</MapNotice>
+  }
+  return <WorldViews key={JSON.stringify([operatorScope, dimension, multiplayer])} status={status}/>
 }

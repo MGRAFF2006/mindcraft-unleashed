@@ -52,7 +52,6 @@ export function usePoll(path, interval = 3000) {
 export function useStream(refreshStatus) {
   const [online, setOnline] = useState(false)
   const [events, setEvents] = useState([])
-  const [visionSeq, setVisionSeq] = useState(0)
   const [historyError, setHistoryError] = useState(false)
   useEffect(() => {
     let source, retry, snapshot
@@ -68,7 +67,6 @@ export function useStream(refreshStatus) {
           if (seen.has(event.id)) continue
           seen.add(event.id)
           if (seen.size > 2000) seen.delete(seen.values().next().value)
-          if (event.type === "vision_frame") setVisionSeq(event.id)
           if (["brain_token", "status_update", "vision_frame", "paused", "resumed"].includes(event.type)) continue
           fresh.push({ data: {}, ...event })
         }
@@ -128,5 +126,5 @@ export function useStream(refreshStatus) {
       snapshot?.abort()
     }
   }, [refreshStatus])
-  return { events, online, historyError, visionSeq }
+  return { events, online, historyError }
 }

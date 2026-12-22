@@ -1,5 +1,6 @@
+import { serverViewer } from './serverViewer.js'
 import React, { useEffect, useRef, useState } from 'react'
-import { ExternalLink, LocateFixed } from 'lucide-react'
+import { ArrowUp, ExternalLink, LocateFixed, Minus, Moon, Plus, SlidersHorizontal, Sun } from 'lucide-react'
 
 const origin = 'http://127.0.0.1:8100'
 
@@ -13,49 +14,98 @@ function camera(id, { x, y, z }) {
   return origin + '/#' + [id, Math.floor(x), Math.floor(y), Math.floor(z), 78, 0.45, 0.65, 0, 0, 'perspective'].join(':')
 }
 
+function CameraTools({ camera, adjust }) {
+  const flat = camera.mode === 'flat'
+  const view = flat ? 'Perspective view' : 'Top-down view'
+  const lighting = camera.day ? 'Night lighting' : 'Day lighting'
+  return <>
+    <div className="map-tools" role="group" aria-label="Map controls">
+      {camera.flat && camera.perspective &&
+        <button aria-label={view} title={view} onClick={() => adjust(flat ? 'perspective' : 'flat')}>{flat ? '3D' : '2D'}</button>}
+      <button aria-label={lighting} title={lighting} onClick={() => adjust('light')}>
+        {camera.day ? <Moon size={16}/> : <Sun size={16}/>}
+      </button>
+      <button aria-label="BlueMap menu" title="BlueMap menu" onClick={() => adjust('menu')}><SlidersHorizontal size={16}/></button>
+    </div>
+    {camera.mode !== 'free' && <div className="journey-zoom">
+      <button aria-label="Face north" title="Face north" onClick={() => adjust('north')}>
+        <ArrowUp className="map-compass" size={18} style={{ transform: 'rotate(' + -camera.rotation + 'rad)' }}/>
+      </button>
+      <button aria-label="Zoom in" onClick={() => adjust('in')}><Plus size={18}/></button>
+      <button aria-label="Zoom out" onClick={() => adjust('out')}><Minus size={18}/></button>
+    </div>}
+  </>
+}
+
 export function BlueMap({ status, local, url, onUnavailable }) {
   const { position, name, dimension } = status
   const frame = useRef(null)
   // Rewriting the hash on every poll would snap the camera back during a pan.
   const [src] = useState(() => local ? camera(local.id, position) : url)
   const [ready, setReady] = useState(false)
+  const [cameraState, setCameraState] = useState(null)
   const [following, setFollowing] = useState(false)
   const { id, player } = local || {}
+  // undefined while checking the published site, null for a native iframe.
+  const [viewer, setViewer] = useState(undefined)
+  useEffect(() => {
+    if (local) return
+    const controller = new AbortController()
+    serverViewer(url, AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]))
+      .catch(() => null)
+      .then(result => { if (!controller.signal.aborted) setViewer(result) })
+    return () => controller.abort()
+  }, [url, id])
 
-  function send(type) {
-    frame.current?.contentWindow?.postMessage({ type, id, player }, origin)
+  function send(type, action) {
+    // The sandbox has an opaque origin. Only send camera actions there.
+    if (local) frame.current?.contentWindow?.postMessage({ type, id, player, toolbar:true, action }, origin)
+    else if (viewer) frame.current?.contentWindow?.postMessage({ type:'mindcraft:camera', toolbar:true, action }, '*')
   }
 
   useEffect(() => {
-    if (!local) return
+    if (!local && !viewer) return
     function receive(event) {
-      if (event.origin !== origin || event.source !== frame.current?.contentWindow ||
-          event.data?.type !== 'mindcraft:ready' || event.data.id !== id) return
+      if (event.source !== frame.current?.contentWindow) return
+      if (local) {
+        if (event.origin !== origin || event.data?.type !== 'mindcraft:ready' || event.data.id !== id) return
+        setFollowing(event.data.following === true)
+      } else {
+        if (event.origin !== 'null' || event.data?.type !== 'mindcraft:camera' ||
+            !Number.isFinite(event.data.camera?.rotation)) return
+      }
       setReady(true)
-      setFollowing(event.data.following === true)
+      setCameraState(event.data.camera)
     }
     window.addEventListener('message', receive)
     const timer = setInterval(() => send('mindcraft:status'), 750)
     return () => { clearInterval(timer); window.removeEventListener('message', receive) }
-  }, [id, player])
+  }, [id, player, viewer])
 
   useEffect(() => {
-    if (!local || ready) return
-    const timeout = setTimeout(onUnavailable, 15000)
+    if (ready || (!local && !viewer)) return
+    const timeout = setTimeout(local ? onUnavailable : () => setViewer(null), 15000)
     return () => clearTimeout(timeout)
-  }, [id, ready, onUnavailable])
+  }, [id, viewer, ready, onUnavailable])
+
+  const follow = <button className={cameraState ? 'journey-follow' : 'bluemap-follow'} aria-pressed={following} disabled={!ready}
+    onClick={() => send(following ? 'mindcraft:stop' : 'mindcraft:follow')}>
+    <LocateFixed size={16}/>{following ? 'Following' : 'Follow player'}
+  </button>
 
   return <section className="journey" aria-label="BlueMap">
     <div className="journey-frame">
-      <iframe ref={frame} className="bluemap-frame" title="BlueMap 3D" src={src}
-        sandbox="allow-scripts allow-same-origin" referrerPolicy="no-referrer"/>
-      {local && !ready && <span className="journey-message" role="status">Loading 3D terrain…</span>}
+      {(local || viewer !== undefined) && <iframe key={viewer || src} ref={frame} className="bluemap-frame" title="BlueMap 3D"
+        src={viewer || src} referrerPolicy="no-referrer"
+        sandbox={viewer ? 'allow-scripts' : 'allow-scripts allow-same-origin'}/>}
+      {cameraState && !cameraState.menu && <>
+        {local && follow}
+        <CameraTools camera={cameraState} adjust={action => send('mindcraft:status', action)}/>
+      </>}
+      {viewer !== null && !ready && <span className="journey-message" role="status">Loading 3D terrain…</span>}
     </div>
     <div className="journey-location">
-      {local ? <button className="bluemap-follow" aria-pressed={following} disabled={!ready}
-        onClick={() => send(following ? 'mindcraft:stop' : 'mindcraft:follow')}>
-        <LocateFixed size={16}/>{following ? 'Following' : 'Follow player'}
-      </button> : <a className="bluemap-link" href={url} target="_blank" rel="noopener noreferrer">
+      {local ? !cameraState && follow : <a className="bluemap-link" href={url} target="_blank" rel="noopener noreferrer">
         Open server map <ExternalLink size={14}/>
       </a>}
       <strong>{name}</strong>
