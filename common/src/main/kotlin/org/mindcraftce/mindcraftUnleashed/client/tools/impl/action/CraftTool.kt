@@ -1,5 +1,7 @@
 package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
+import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
+import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.ItemNames
 import org.mindcraftce.mindcraftUnleashed.core.tools.intArg
 import org.mindcraftce.mindcraftUnleashed.core.tools.stringArg
@@ -25,7 +27,8 @@ object CraftTool : TypedTool {
         val count = args.intArg("count") ?: 1
         val itemId = ItemNames.resolve(itemName) ?: return ToolResult.failed("No item named '$itemName'", ToolCodes.BAD_ARGS)
 
-        val result = agent.crafting.craft(itemId, count)
+        val suggestAcquisition = onMainThread { agent.activeSurvivalHelper() }
+        val result = agent.crafting.craft(itemId, count, suggestAcquisition)
         return if (result.success) ToolResult.ok(result.message) else ToolResult.failed(result.message, ToolCodes.CRAFT_FAILED)
     }
 }
