@@ -13,8 +13,6 @@ import net.minecraft.resources.Identifier
 import net.minecraft.world.InteractionHand
 import net.minecraft.world.entity.LivingEntity
 import net.minecraft.world.entity.MobCategory
-import net.minecraft.world.inventory.ContainerInput
-import net.minecraft.world.item.ItemStack
 import net.minecraft.world.level.ClipContext
 import net.minecraft.world.level.Level
 import net.minecraft.world.phys.Vec3
@@ -149,21 +147,7 @@ internal object LavaBridge {
             val aimed = onMainThread {
                 if (!current(i)) return@onMainThread false
                 val hit = face(agent, floor, dir) ?: return@onMainThread false
-                val mode = agent.client.gameMode ?: return@onMainThread false
-                val inv = player.inventory
-                val source = (0..35).firstOrNull { inv.getItem(it).itemId == id } ?: return@onMainThread false
-                // Keep the guard and input in one main-thread callback. Never close another menu.
-                val slot = if (source < 9) source else agent.inventoryOps.tempHotbarSlot(inv.selectedSlot)
-                if (source >= 9) {
-                    val stack = inv.getItem(source).copy()
-                    val prior = inv.getItem(slot).copy()
-                    if (!current(i)) return@onMainThread false
-                    mode.handleContainerInput(player.inventoryMenu.containerId, source, slot, ContainerInput.SWAP, player)
-                    if (!ItemStack.matches(stack, inv.getItem(slot)) || !ItemStack.matches(prior, inv.getItem(source)))
-                        return@onMainThread false
-                }
-                if (!current(i)) return@onMainThread false
-                inv.selectedSlot = slot
+                if (!agent.inventoryOps.selectIfReady(id) { current(i) }) return@onMainThread false
                 player.aimAt(hit.location)
                 true
             }

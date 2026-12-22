@@ -1,6 +1,8 @@
 package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import net.minecraft.core.BlockPos
 import net.minecraft.core.Direction
 import net.minecraft.core.registries.BuiltInRegistries
@@ -16,6 +18,8 @@ import net.minecraft.world.phys.HitResult
 import net.minecraft.world.phys.Vec3
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.awaitUntil
+import org.mindcraftce.mindcraftUnleashed.client.compat.currentScreen
+import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
 import org.mindcraftce.mindcraftUnleashed.client.cleanup
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.FluidKind
@@ -437,7 +441,7 @@ object ObsidianCasting {
                 }
             } finally {
                 if (waterPlaced != null) {
-                    cleanup { recoverWaterAt(agent, waterPlaced, stand) }
+                    recoverWaterAt(agent, world, waterPlaced)
                 }
             }
             val delta = agent.inventoryOps.countItem(OBSIDIAN) - before
@@ -533,7 +537,7 @@ object ObsidianCasting {
                     val mined = mineFloodedSheet(agent, world, rimPour, n, have)
                     if (mined > 0) log += "flood-mined $mined obsidian from lava pool at Y=${rimPour.entry.y} (have ${have()}/$n)"
                 } finally {
-                    cleanup { recoverWaterAt(agent, rimPour.waterCell, rimPour.stand) }
+                    recoverWaterAt(agent, world, rimPour.waterCell)
                 }
             }
         }
@@ -742,7 +746,7 @@ object ObsidianCasting {
                     ?: run {
                         val prev = site
                         if (waterInMold && prev != null) {
-                            recoverWaterAt(agent, ObsidianCastGeometry.waterCell(prev.first, prev.second), ObsidianCastGeometry.standPosition(prev.first, prev.second))
+                            recoverWaterAt(agent, world, ObsidianCastGeometry.waterCell(prev.first, prev.second))
                             waterInMold = false
                         }
                         val found = onMainThread { findMoldSite(agent, world, triedSites) }
@@ -834,9 +838,7 @@ object ObsidianCasting {
         } finally {
             val prev = site
             if (waterInMold && prev != null) {
-                cleanup {
-                    recoverWaterAt(agent, ObsidianCastGeometry.waterCell(prev.first, prev.second), ObsidianCastGeometry.standPosition(prev.first, prev.second))
-                }
+                recoverWaterAt(agent, world, ObsidianCastGeometry.waterCell(prev.first, prev.second))
             }
         }
 
@@ -1073,20 +1075,26 @@ object ObsidianCasting {
         }
     }
 
-    private suspend fun recoverWaterAt(agent: Agent, waterCell: BlockPos, preferredStand: BlockPos) {
-        val world = agent.client.level ?: return
-        if (!onMainThread { world.getFluidState(waterCell).isSource && Hazards.isWater(world, waterCell) }) return
-        if (agent.inventoryOps.countItem(EMPTY_BUCKET) == 0) return
-
-        val here = onMainThread { agent.client.player?.blockPosition() }
-        if (here != null && here != preferredStand && here.distSqr(waterCell) > 16.0) {
-            agent.navigation.goTo(preferredStand, 15_000)
-        }
-        if (!agent.inventoryOps.equip(EMPTY_BUCKET)) return
+    // Water recovery is optional work, never a new navigation job from a finally block.
+    private suspend fun recoverWaterAt(agent: Agent, world: Level, waterCell: BlockPos) {
+        val context = currentCoroutineContext()
+        if (!context.isActive || tripBlocker(agent) != null) return
+        val player = agent.client.player ?: return
+        val directive = agent.currentDirective
+        fun ready() = context.isActive && !agent.disconnected && !BrainEventBus.isPaused.get() &&
+            agent.currentDirective === directive && agent.client.level === world && agent.client.player === player &&
+            player.isAlive && agent.client.currentScreen() == null && player.containerMenu === player.inventoryMenu &&
+            player.inventoryMenu.carried.isEmpty && !player.isUsingItem && !player.isInLava && !player.isOnFire &&
+            player.blockPosition().distSqr(waterCell) <= 16.0 && world.getFluidState(waterCell).isSource &&
+            Hazards.isWater(world, waterCell)
+        if (!onMainThread { ready() && agent.inventoryOps.selectIfReady(EMPTY_BUCKET, ::ready) }) return
         val before = agent.inventoryOps.countItem(WATER_BUCKET)
         for (oy in doubleArrayOf(0.5, 0.72, 0.3)) {
+            if (!onMainThread { ready() }) return
             val aim = Vec3(waterCell.x + 0.5, waterCell.y + oy, waterCell.z + 0.5)
-            val ok = agent.blockInteraction.useBucketAt(EMPTY_BUCKET, aim, ClipContext.Fluid.SOURCE_ONLY) { it.blockPos == waterCell }
+            val ok = agent.blockInteraction.useBucketAt(EMPTY_BUCKET, aim, ClipContext.Fluid.SOURCE_ONLY) {
+                ready() && it.blockPos == waterCell
+            }
             if (ok && awaitUntil(700, 50) { agent.inventoryOps.countItem(WATER_BUCKET) > before }) return
         }
     }
