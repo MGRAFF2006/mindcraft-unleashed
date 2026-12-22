@@ -495,7 +495,6 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
             when (step) {
                 is RoutineStep.Done -> agent.signalTaskComplete(plan.withAdvice(step.summary))
                 is RoutineStep.Blocked -> agent.signalTaskBlocked(plan.withAdvice(step.reason))
-                else -> error("Unknown routine step")
             }
             return RoutineOutcome.FINISHED
         }

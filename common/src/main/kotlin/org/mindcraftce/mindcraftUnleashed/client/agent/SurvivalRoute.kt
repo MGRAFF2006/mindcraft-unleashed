@@ -129,7 +129,8 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
             return mine("iron_ore,deepslate_iron_ore", minOf(8, rawNeeded))
         }
         if (needDiamonds > 0) {
-            if (s.y > -48) return depth(-58)
+            // Let the miner follow nearby veins from deep caves instead of forcing a second descent.
+            if (s.y > -40) return depth(-58)
             return mine("diamond_ore,deepslate_diamond_ore", minOf(8, needDiamonds - s.count("diamond")))
         }
         for (id in armor.keys) if (id !in s.worn) return Call("equip", mapOf("item" to id))

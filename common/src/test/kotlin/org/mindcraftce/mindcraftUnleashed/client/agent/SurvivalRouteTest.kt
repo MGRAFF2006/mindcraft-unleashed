@@ -58,6 +58,14 @@ class SurvivalRouteTest {
         assertEquals(64, (plan.next(State(second, 20)) as Call).args["count"])
     }
 
+    @Test fun mineFromAnExistingDeepTunnelInsteadOfForcingAnotherDescent() {
+        val plan = SurvivalRoute.parse(request)!!
+        val s = State(mapOf("diamond_pickaxe" to 1, "diamond" to 1), -45)
+        val call = plan.next(s) as Call
+        assertEquals("mine", call.name)
+        assertEquals(7, call.args["count"])
+    }
+
     @Test fun unrelatedGainsCannotTriggerAnotherMine() {
         val plan = SurvivalRoute.parse(request)!!
         val s = State(mapOf("iron_pickaxe" to 1, "diamond" to 1), -54)
