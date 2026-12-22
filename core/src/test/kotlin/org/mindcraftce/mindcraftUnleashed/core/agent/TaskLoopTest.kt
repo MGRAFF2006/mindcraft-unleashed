@@ -255,8 +255,8 @@ class TaskLoopTest {
 
     @Test fun brainCorrectionInterruptsAutomaticExecution() {
         val h = host()
-        h.onTool = { _, _ ->
-            h.loop.enqueueNote("BRAIN", "Stop mining this vein")
+        h.onTool = { name, _ ->
+            if (name == "mine") h.loop.enqueueNote("BRAIN", "Stop mining this vein")
             "Mined one stone"
         }
         h.script = { calls(done) }
