@@ -22,6 +22,7 @@ object DropPickup {
     private const val SETTLE_MS = 600L
     private const val IDLE_MS = 4_000L
     private const val MAX_DROPS = 6
+    private val offhandCandidates = setOf("stick", "feather", "flint", "bone")
 
     suspend fun collect(agent: Agent, radius: Double, center: Vec3? = null, match: (ItemEntity) -> Boolean = { true }): Int =
         afterSettling(agent, radius, center, match = match).picked
@@ -73,7 +74,6 @@ object DropPickup {
         var picked = 0
         var attempted = 0
         var missed = 0
-        var full = false
         var hazard: String? = null
         val limit = if (automatic) 1 else MAX_DROPS
         while (attempted < limit && missed < 2) {
@@ -86,10 +86,7 @@ object DropPickup {
                     val item = remaining.next()
                     if (item.isRemoved || item.position().distanceToSqr(origin) > radius * radius) continue
                     if (!agent.pickups.canApproach(item.blockPosition())) continue
-                    if (!PickupRoutes.hasRoom(player, item.item)) {
-                        full = true
-                        continue
-                    }
+                    if (!PickupRoutes.hasRoom(player, item.item)) continue
                     val id = item.item.itemId
                     return@onMainThread Approach(item.blockPosition(), id, agent.inventoryOps.countItem(id))
                 }
@@ -126,8 +123,18 @@ object DropPickup {
 
         return onMainThread {
             if (!connected()) return@onMainThread disconnected
-            val diff = InventorySnapshot.diff(before, InventorySnapshot.take(player))
-            Report(outcome(diff, ids, items.first().blockPosition(), attempted, full, hazard), picked)
+            val after = InventorySnapshot.take(player)
+            // One walk can fill the last slot and exhaust the attempt budget. Recheck the
+            // original, filtered pile now, including stacks the loop never reached.
+            val noRoom = items.asSequence()
+                .filter { !it.isRemoved && !it.item.isEmpty && it.position().distanceToSqr(origin) <= radius * radius }
+                .filterNot { PickupRoutes.hasRoom(player, it.item) }
+                .map { it.item.itemId }.toSet()
+            val spare = if (noRoom.isNotEmpty() && player.offhandItem.isEmpty) {
+                after.keys.firstOrNull { idString(it) in offhandCandidates }
+            } else null
+            val diff = InventorySnapshot.diff(before, after)
+            Report(outcome(diff, ids, items.first().blockPosition(), attempted, noRoom, hazard, spare), picked)
         }
     }
 
@@ -138,23 +145,35 @@ object DropPickup {
     }
 
     internal fun outcome(
-        diff: Map<Identifier, Int>, dropIds: Set<Identifier>, nearest: BlockPos, attempted: Int, full: Boolean,
-        hazard: String? = null
+        diff: Map<Identifier, Int>, dropIds: Set<Identifier>, nearest: BlockPos, attempted: Int,
+        noRoom: Set<Identifier>, hazard: String? = null, spare: Identifier? = null
     ): ToolResult {
         val gains = diff.filter { (id, count) -> id in dropIds && count > 0 }
-        if (gains.isNotEmpty()) {
-            val text = "Collected: ${InventorySnapshot.formatGains(gains)}"
-            return if (hazard == null) ToolResult.ok(text)
-            else ToolResult.partial("$text. Stopped for safety: $hazard", ToolCodes.BLOCKED)
+        val collected = "Collected: ${InventorySnapshot.formatGains(gains)}"
+        if (hazard != null) {
+            if (gains.isNotEmpty()) return ToolResult.partial("$collected. Stopped for safety: $hazard", ToolCodes.BLOCKED)
+            return ToolResult.blocked("Collection stopped for safety: $hazard", hazard, ToolCodes.BLOCKED)
         }
-        if (hazard != null) return ToolResult.blocked("Collection stopped for safety: $hazard", hazard, ToolCodes.BLOCKED)
+        if (noRoom.isNotEmpty()) {
+            val left = noRoom.joinToString(limit = 6, transform = ::idString)
+            val reason = "No inventory space for loose drops ($left)."
+            val advice = if (spare == null) {
+                "Stash excess supplies or wear spare armor in empty slots."
+            } else {
+                "Free one slot with equip(item=\"${spare.path}\", slot=\"offhand\")."
+            }
+            val message = "$reason $advice Check inventory before leaving."
+            if (gains.isNotEmpty()) return ToolResult.partial("$collected. $message", ToolCodes.INCOMPLETE)
+            return ToolResult.blocked(message, reason, ToolCodes.NO_PROGRESS)
+        }
+        if (gains.isNotEmpty()) return ToolResult.ok(collected)
         val at = "(${nearest.x}, ${nearest.y}, ${nearest.z})"
-        val reason = when {
-            attempted > 0 -> "Picked up nothing. Nearest observed drop at $at."
-            full -> "No room for nearby drops. Free inventory space first."
-            else -> "No available pickup route. Nearest drop at $at may be inside a block, unsafe or recently unreachable."
+        val reason = if (attempted > 0) {
+            "Picked up nothing. Nearest observed drop at $at."
+        } else {
+            "No available pickup route. Nearest drop at $at may be inside a block, unsafe or recently unreachable."
         }
-        val advice = if (full && attempted == 0) "" else " Move to new ground or gather fresh resources. Do not retry the same pile."
+        val advice = " Move to new ground or gather fresh resources. Do not retry the same pile."
         return ToolResult.blocked(reason + advice, reason, ToolCodes.NO_PROGRESS)
     }
 }
