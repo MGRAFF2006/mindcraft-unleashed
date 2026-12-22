@@ -22,7 +22,6 @@ import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
 import org.mindcraftce.mindcraftUnleashed.core.tools.parseToolArgs
 import org.mindcraftce.mindcraftUnleashed.core.tools.stringArg
 import org.slf4j.LoggerFactory
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -48,7 +47,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
 
     val isProcessing: Boolean get() = processing.get()
 
-    private val pendingSystemNotes = ConcurrentLinkedQueue<Pair<String, String>>()
+    private val pendingSystemNotes = ArrayDeque<Pair<String, String>>()
 
     private val epoch = AtomicInteger()
     private val stopEpoch = AtomicInteger()
@@ -72,25 +71,27 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
 
     // ends the turn as "stopped" without waking the brain
     fun stop() {
-        stopEpoch.incrementAndGet()
-        stopRequested = true
-        refreshRequested.set(null)
-        pendingSystemNotes.clear()
+        synchronized(pendingSystemNotes) {
+            stopEpoch.incrementAndGet()
+            stopRequested = true
+            refreshRequested.set(null)
+            pendingSystemNotes.clear()
+        }
         agent.events.resolveIntervention(InterventionResult(InterventionAction.ABORT))
     }
 
     fun enqueueNote(sender: String, content: String) {
-        pendingSystemNotes.add(sender to content)
+        synchronized(pendingSystemNotes) { pendingSystemNotes.addLast(sender to content) }
         if (!processing.get()) agent.scope.launch { run(null, null) }
     }
 
     fun removeQueuedNotesFrom(sender: String) {
-        pendingSystemNotes.removeIf { it.first == sender }
+        synchronized(pendingSystemNotes) { pendingSystemNotes.removeAll { it.first == sender } }
     }
 
     suspend fun run(sender: String?, message: String?) {
         if (!processing.compareAndSet(false, true)) {
-            if (sender != null && message != null) pendingSystemNotes.add(sender to message)
+            if (sender != null && message != null) enqueueNote(sender, message)
             return
         }
         try {
@@ -101,7 +102,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
             turnDirective = null
             agent.drainPendingVisionFrame()
             if (sender != null && message != null) agent.history.addUserMessage(sender, message)
-            val hadNotes = drainSystemNotes()
+            val hadNotes = drainSystemNotes(turnStopEpoch)
             if (message == null && !hadNotes) return
             if (stopRequested || stopEpoch.get() != turnStopEpoch) return
             if (agent.currentDirective == null) agent.history.foldIfNeeded()
@@ -125,7 +126,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
                     turnHandoff = "reset"
                     break
                 }
-                drainSystemNotes()
+                drainSystemNotes(turnStopEpoch)
                 if (stopRequested || stopEpoch.get() != turnStopEpoch) {
                     if (turnHandoff == null) turnHandoff = "stopped"
                     break
@@ -225,7 +226,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
                     turnHandoff = "reset"
                     break
                 }
-                if (stopRequested) break
+                if (stopRequested || stopEpoch.get() != turnStopEpoch) break
                 if (directiveReplaced(directive)) {
                     noteDirectiveChanged(response.toolCalls?.size ?: ToolParser.parse(response.content.orEmpty(), agent::findTool).size)
                     if (agent.currentDirective == null) break
@@ -436,9 +437,11 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
             ))
         } finally {
             processing.set(false)
+            // Early returns (including an aborted intervention) must hand off a queued replacement too.
+            if (synchronized(pendingSystemNotes) { pendingSystemNotes.isNotEmpty() }) {
+                agent.scope.launch { run(null, null) }
+            }
         }
-        // catch notes queued between the last drain and releasing processing
-        if (pendingSystemNotes.isNotEmpty()) agent.scope.launch { run(null, null) }
     }
 
     private fun directiveReplaced(directive: TaskDirective?) =
@@ -451,10 +454,15 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         agent.events.emit("tool_calls_dropped", mapOf("count" to dropped.toString(), "reason" to "directive_changed"))
     }
 
-    private fun drainSystemNotes(): Boolean {
+    private fun drainSystemNotes(turnStopEpoch: Int): Boolean {
         var any = false
         while (true) {
-            val (noteSender, noteContent) = pendingSystemNotes.poll() ?: break
+            // A replacement may already have cleared stopRequested and queued its first note.
+            // Check the turn's generation atomically with removing each note.
+            val (noteSender, noteContent) = synchronized(pendingSystemNotes) {
+                if (stopEpoch.get() != turnStopEpoch) return any
+                pendingSystemNotes.removeFirstOrNull()
+            } ?: break
             agent.history.addUserMessage(noteSender, noteContent)
             agent.events.emit("message_received", mapOf("sender" to noteSender, "content" to noteContent))
             any = true

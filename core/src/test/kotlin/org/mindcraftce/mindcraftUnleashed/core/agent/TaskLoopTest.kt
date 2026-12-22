@@ -38,6 +38,8 @@ import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
 import org.mindcraftce.mindcraftUnleashed.core.tools.listArg
 import org.mindcraftce.mindcraftUnleashed.core.tools.parseToolArgs
 import org.mindcraftce.mindcraftUnleashed.core.tools.stringArg
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class TaskLoopTest {
 
@@ -469,6 +471,57 @@ class TaskLoopTest {
         h.script = { calls(mineLog, mineLog, mineLog) }
         h.run()
         assertEquals(1, h.ran.size)
+    }
+
+    @Test
+    fun replacementStartsAfterStoppedModelReturns() {
+        val h = host()
+        val finished = CountDownLatch(1)
+        events.subscribe { if (it.type == "turn_end" && it.data["end_reason"] == "done") finished.countDown() }
+        h.directiveMessageProvider = { it.objective }
+        h.script = {
+            if (it == 0) {
+                // The operator replaces the goal while the old model is still generating.
+                h.loop.stop()
+                h.history.compactForRetask(h.directive!!.objective)
+                h.directive = TaskDirective("craft sticks")
+                h.loop.stopRequested = false
+                h.loop.enqueueNote("BRAIN", "Begin the assigned task.")
+                calls(mineLog)
+            } else calls(done)
+        }
+        h.run()
+        assertTrue(finished.await(2, TimeUnit.SECONDS), "The replacement never started")
+        assertEquals(listOf("stopped", "done"), turnEnds.map { it.data["end_reason"] })
+        assertEquals(listOf("taskDone"), h.ran.map { it.first })
+        val replacement = h.requests[1]
+        assertTrue(replacement.any { it.content == "craft sticks" })
+        assertEquals(1, replacement.count { it.content == "[BRAIN]: Begin the assigned task." })
+    }
+
+    @Test
+    fun replacementQueuedDuringNoteDrainBelongsToTheNextTurn() {
+        val h = host()
+        val finished = CountDownLatch(1)
+        events.subscribe {
+            if (it.type == "message_received" && it.data["content"] == "first note") {
+                h.loop.stop()
+                h.directive = TaskDirective("craft sticks")
+                h.loop.stopRequested = false
+                h.loop.enqueueNote("BRAIN", "Begin the assigned task.")
+            }
+            if (it.type == "turn_end" && it.data["end_reason"] == "done") finished.countDown()
+        }
+        h.script = {
+            if (it == 0) {
+                h.loop.enqueueNote("BRAIN", "first note")
+                calls(mineLog)
+            } else calls(done)
+        }
+        h.run()
+        assertTrue(finished.await(2, TimeUnit.SECONDS), "The previous note drain took the replacement's wake-up")
+        assertEquals(listOf("stopped", "done"), turnEnds.map { it.data["end_reason"] })
+        assertEquals(listOf("mine", "taskDone"), h.ran.map { it.first })
     }
 
     @Test
