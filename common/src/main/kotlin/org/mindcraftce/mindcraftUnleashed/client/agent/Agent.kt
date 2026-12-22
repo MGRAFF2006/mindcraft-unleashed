@@ -386,6 +386,12 @@ class Agent(
     }
 
     private fun refreshWorldPulseOnMainThread() {
+        try {
+            observeSurvival()
+        } catch (e: RuntimeException) {
+            memoryBank.survival.suspendSampling()
+            logger.warn("Survival observation skipped: {}", e.toString())
+        }
         val player = client.player
         if (player == null || client.level == null) {
             worldPulse = null

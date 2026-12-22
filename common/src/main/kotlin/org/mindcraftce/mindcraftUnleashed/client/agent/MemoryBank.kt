@@ -8,6 +8,7 @@ import org.mindcraftce.mindcraftUnleashed.core.agent.MemoryGrade as CoreMemoryGr
 import org.mindcraftce.mindcraftUnleashed.core.agent.PlaceCategory
 import org.mindcraftce.mindcraftUnleashed.core.agent.WorldMemory
 import org.mindcraftce.mindcraftUnleashed.core.agent.WorldPos
+import org.mindcraftce.mindcraftUnleashed.core.arr
 
 class MemoryBank(val world: WorldMemory = WorldMemory()) {
     companion object {
@@ -28,7 +29,8 @@ class MemoryBank(val world: WorldMemory = WorldMemory()) {
         val anchorPos: BlockPos? = null
     )
 
-    val isEmpty: Boolean get() = world.isEmpty
+    internal val survival = SurvivalMemory()
+    val isEmpty: Boolean get() = world.isEmpty && survival.isEmpty
 
     fun remember(
         name: String,
@@ -81,7 +83,10 @@ class MemoryBank(val world: WorldMemory = WorldMemory()) {
     fun allLocations(): Map<String, BlockPos> = world.allPlaces().associate { it.name to it.pos.toBlockPos() }
     fun allNotes(): Map<String, String> = world.allNotes().associate { it.key to it.value }
 
-    fun clear() = world.clear()
+    fun clear() {
+        world.clear()
+        survival.load(null)
+    }
 
     fun recordDeath(record: DeathRecord) = world.recordDeath(record)
     fun recentDeaths(): List<DeathRecord> = world.recentDeaths()
@@ -93,9 +98,16 @@ class MemoryBank(val world: WorldMemory = WorldMemory()) {
 
     fun toCompactText(currentPos: WorldPos? = null): String = world.toCompactText(currentPos)
 
-    fun toJson(): JsonObject = world.toJson()
+    fun toJson(): JsonObject {
+        val observations = survival.toJson()
+        return if (observations.isEmpty()) world.toJson()
+        else JsonObject(world.toJson() + ("observations" to observations))
+    }
 
-    fun loadFromJson(json: JsonObject) = world.loadFromJson(json)
+    fun loadFromJson(json: JsonObject) {
+        world.loadFromJson(json)
+        survival.load(json.arr("observations"))
+    }
 
     private fun MemoryGrade.toCore(): CoreMemoryGrade = when (this) {
         MemoryGrade.TEMPORARY -> CoreMemoryGrade.TEMPORARY
