@@ -113,7 +113,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
             turnDirective = null
             agent.drainPendingVisionFrame()
             if (sender != null && message != null) {
-                routine.get()?.let(::retireRoutine)
+                if (sender != "BRAIN") routine.get()?.let(::retireRoutine)
                 agent.history.addUserMessage(sender, message)
             }
             val hadNotes = drainSystemNotes(turnStopEpoch)
