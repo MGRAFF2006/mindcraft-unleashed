@@ -1,0 +1,64 @@
+package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
+
+import net.minecraft.core.BlockPos
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.mindcraftce.mindcraftUnleashed.client.skills.DiscardedPiles
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
+
+class ClutterTest {
+    private val rock = "cobbled_deepslate"
+    private val full = Bag(0, listOf(
+        JunkStack(4, "cobblestone", 64),
+        JunkStack(5, rock, 64), JunkStack(6, rock, 64), JunkStack(12, rock, 64),
+        JunkStack(13, rock, 56), JunkStack(17, rock, 64),
+        JunkStack(18, "diamond", 4), JunkStack(24, "cobblestone", 64)
+    ))
+
+    @Test
+    fun onlySpendEnoughWholeStacksToReachTheRequestedSpace() {
+        val sent = full.plan(3)
+        assertEquals(listOf(13, 5, 6), sent.map { it.slot })
+        assertEquals(184, sent.sumOf { it.count })
+        assertEquals(1, full.copy(free = 2).plan(3).size)
+        assertTrue(full.copy(free = 3).plan(3).isEmpty())
+        val left = full.stacks - full.plan(18).toSet()
+        assertEquals(listOf(rock, "diamond"), left.map { it.id })
+        assertEquals(64, left.first().count)
+    }
+
+    @Test
+    fun neverRoundAnAllowanceUpToTheNextStackOrTouchTools() {
+        val bag = Bag(0, listOf(JunkStack(1, rock, 48), JunkStack(2, rock, 48),
+            JunkStack(3, "diamond_pickaxe", 1), JunkStack(4, "bread", 12), JunkStack(5, "poppy", 1)))
+        assertEquals(listOf(5), bag.plan(3).map { it.slot })
+    }
+
+    @Test
+    fun countOnlyNetLossAfterThePickupDelay() {
+        val sent = full.plan(3)
+        assertFalse(ToolResult.fromText(full.report(full, sent)).succeeded)
+        val after = Bag(2, full.stacks - sent.take(2).toSet())
+        val report = full.report(after, sent)
+        assertTrue(report.contains("x120, 2 slots free"))
+        assertFalse(ToolResult.fromText(full.report(after.copy(free = 0), sent)).succeeded)
+    }
+
+    @Test
+    fun ignoreOnlyDiscardedMaterialAtTheSameSiteInTheSameWorldTemporarily() {
+        val level = Any()
+        val piles = DiscardedPiles()
+        val point = BlockPos(277, -54, -633)
+        piles.remember(level, point, rock, 1000)
+        assertTrue(piles.near(level, point, null, 1500))
+        assertTrue(piles.near(level, point.north(4), rock, 2000))
+        assertFalse(piles.near(level, point.north(4), "obsidian", 2000))
+        assertFalse(piles.near(level, point.north(7), rock, 2000))
+        assertFalse(piles.near(Any(), point, rock, 2000))
+        assertFalse(piles.near(level, point, rock, 91000))
+        piles.clear()
+        assertFalse(piles.near(level, point, rock, 2500))
+    }
+}

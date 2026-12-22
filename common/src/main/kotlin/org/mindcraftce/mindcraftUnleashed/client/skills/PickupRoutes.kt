@@ -36,10 +36,49 @@ internal class PickupMisses {
     fun clear() = cells.clear()
 }
 
+// Suppress generic collection near a deliberate toss. A later request for that material still works.
+internal class DiscardedPiles {
+    private data class Pile(val origin: BlockPos, val id: String, val until: Long)
+    private var world = WeakReference<Any>(null)
+    private val piles = mutableSetOf<Pile>()
+
+    @Synchronized
+    fun remember(level: Any, origin: BlockPos, id: String, now: Long) {
+        if (world.get() !== level) {
+            piles.clear()
+            world = WeakReference(level)
+        }
+        piles.removeIf { now >= it.until }
+        piles += Pile(origin, id, now + 90_000L)
+    }
+
+    @Synchronized
+    fun near(level: Any, pos: BlockPos, id: String?, now: Long): Boolean =
+        world.get() === level && piles.any {
+            now < it.until && (id == null || it.id == id) && pos.distSqr(it.origin) <= 36.0
+        }
+
+    @Synchronized
+    fun clear() = piles.clear()
+}
+
 internal class PickupRoutes(private val client: Minecraft, private val navigation: Navigation) {
     private val misses = PickupMisses()
 
-    fun reset() = misses.clear()
+    private val piles = DiscardedPiles()
+
+    fun reset() {
+        misses.clear()
+        piles.clear()
+    }
+
+    fun discarded(origin: BlockPos, id: String) {
+        piles.remember(client.level ?: return, origin, id, System.currentTimeMillis())
+    }
+
+    fun recentDump(pos: BlockPos, id: String? = null): Boolean {
+        return piles.near(client.level ?: return false, pos, id, System.currentTimeMillis())
+    }
 
     // Called on the client thread by the task, auto-collection and the nearby state snapshot.
     fun canApproach(pos: BlockPos): Boolean {

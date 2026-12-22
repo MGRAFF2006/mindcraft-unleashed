@@ -5,6 +5,7 @@ import kotlinx.coroutines.CancellationException
 import net.minecraft.core.BlockPos
 import net.minecraft.resources.Identifier
 import net.minecraft.world.entity.item.ItemEntity
+import org.mindcraftce.mindcraftUnleashed.client.world.idString
 import org.mindcraftce.mindcraftUnleashed.client.skills.PickupRoutes
 import net.minecraft.world.phys.Vec3
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
@@ -45,7 +46,7 @@ object DropPickup {
 
     internal suspend fun sweep(
         agent: Agent, radius: Double, center: Vec3? = null,
-        automatic: Boolean = false, match: (ItemEntity) -> Boolean = { true }
+        automatic: Boolean = false, match: ((ItemEntity) -> Boolean)? = null
     ): Report {
         val disconnected = Report(ToolResult.cancelled("Collection interrupted by player or world change.", ToolCodes.NOT_CONNECTED))
         val player = agent.client.player ?: return disconnected
@@ -55,7 +56,8 @@ object DropPickup {
             if (!connected()) return@onMainThread null
             val point = center ?: player.position()
             val nearby = world.entitiesForRendering().filterIsInstance<ItemEntity>()
-                .filter { !it.isRemoved && it.position().distanceToSqr(point) <= radius * radius && match(it) }
+                .filter { !it.isRemoved && it.position().distanceToSqr(point) <= radius * radius &&
+                    (match?.invoke(it) ?: !agent.pickups.recentDump(it.blockPosition(), idString(it.item.itemId))) }
                 .sortedBy { it.distanceToSqr(player) }
             Scan(point, InventorySnapshot.take(player), nearby, nearby.mapTo(mutableSetOf()) { it.item.itemId })
         } ?: return disconnected

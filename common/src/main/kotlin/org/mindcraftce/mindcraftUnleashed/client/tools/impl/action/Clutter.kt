@@ -1,0 +1,143 @@
+package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
+
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import net.minecraft.client.player.LocalPlayer
+import net.minecraft.core.BlockPos
+import net.minecraft.core.Direction
+import net.minecraft.world.inventory.ContainerInput
+import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.awaitUntil
+import org.mindcraftce.mindcraftUnleashed.client.cleanup
+import org.mindcraftce.mindcraftUnleashed.client.onMainThread
+import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
+import org.mindcraftce.mindcraftUnleashed.client.skills.playerHandlerSlot
+import org.mindcraftce.mindcraftUnleashed.client.skills.yawToward
+import org.mindcraftce.mindcraftUnleashed.core.agent.InventoryItemSummary
+import org.mindcraftce.mindcraftUnleashed.core.agent.LoadoutPolicy
+
+internal data class JunkStack(val slot: Int, val id: String, val count: Int)
+
+internal data class Bag(val free: Int, val stacks: List<JunkStack>) {
+    fun plan(target: Int): List<JunkStack> {
+        if (free >= target) return emptyList()
+        // The policy budgets items. Only an entire stack actually buys a slot.
+        val items = stacks.map { InventoryItemSummary(it.id, it.count) }
+        val budgets = LoadoutPolicy.computeDropJunkPlan(items, free, target)
+        val result = mutableListOf<JunkStack>()
+        for (budget in budgets) {
+            var left = budget.count
+            for (stack in stacks.filter { it.id == budget.itemId }.sortedBy { it.count }) {
+                if (stack.count > left) break
+                result += stack
+                if (result.size + free >= target) return result
+                left -= stack.count
+            }
+        }
+        return result
+    }
+
+    private fun total(id: String) = stacks.filter { it.id == id }.sumOf { it.count }
+
+    fun report(after: Bag, sent: List<JunkStack>): String {
+        val lost = sent.groupBy { it.id }.mapNotNull { (id, slots) ->
+            val count = minOf(total(id) - after.total(id), slots.sumOf { it.count })
+            if (count > 0) "$id x$count" else null
+        }
+        val advice = "Avoid the pile. Stash in a chest or move to another safe spot before retrying."
+        if (after.free <= free || lost.isEmpty())
+            return "Error: no lasting space verified (${after.free} slots free). $advice"
+        return "Cleared clutter: ${lost.joinToString()}, ${after.free} slots free. Avoid walking back through the pile."
+    }
+}
+
+private fun LocalPlayer.bag(): Bag {
+    var free = 0
+    val stacks = mutableListOf<JunkStack>()
+    for (index in 0..35) {
+        val stack = inventory.getItem(index)
+        if (stack.isEmpty) free++
+        else if (stack.isStackable && stack.itemId.namespace == "minecraft" && stack.componentsPatch.isEmpty)
+            stacks += JunkStack(index, stack.itemId.path, stack.count)
+    }
+    return Bag(free, stacks)
+}
+
+internal suspend fun clearClutter(agent: Agent, target: Int): String {
+    val client = agent.client
+    val interrupted = "Error: cleanup interrupted. Check inventory before retrying."
+    val player = client.player ?: return interrupted
+    val world = client.level ?: return interrupted
+    val context = currentCoroutineContext()
+    fun connected() = client.player === player && client.level === world && player.isAlive
+    fun ready() = connected() && player.containerMenu === player.inventoryMenu &&
+        player.inventoryMenu.carried.isEmpty && client.gameMode != null && !player.isSpectator
+
+    val before = onMainThread { if (ready()) player.bag() else null } ?: return interrupted
+    if (before.free >= target) return "Already have ${before.free} free slots."
+    val plan = before.plan(target)
+    if (plan.isEmpty()) return "Error: no safe whole stacks to drop. Stash supplies in a chest."
+
+    // Toss down an open lane, preferably behind us. A wall bounces the pile back into pickup range.
+    fun lane(origin: BlockPos, dir: Direction) = (1..3).all {
+        val feet = origin.relative(dir, it)
+        world.isEmptyBlock(feet) && world.isEmptyBlock(feet.above())
+    }
+    data class Aim(val origin: BlockPos, val dir: Direction, val yaw: Float, val pitch: Float) {
+        val facing = yawToward(dir.stepX.toDouble(), dir.stepZ.toDouble())
+        fun unchanged() = player.yRot == facing && player.xRot == 0f
+    }
+    val aim = onMainThread {
+        if (!ready()) return@onMainThread null
+        val origin = player.blockPosition()
+        if (agent.pickups.recentDump(origin)) return@onMainThread null
+        val ahead = player.direction
+        val dir = listOf(ahead.opposite, ahead.clockWise, ahead.counterClockWise, ahead)
+            .firstOrNull { lane(origin, it) } ?: return@onMainThread null
+        Aim(origin, dir, player.yRot, player.xRot)
+    } ?: return "Error: need a new safe spot with three clear blocks to toss clutter. Stash or relocate."
+
+    val sent = mutableListOf<JunkStack>()
+    val tick = try {
+        val turned = onMainThread {
+            context.ensureActive()
+            if (!ready() || player.yRot != aim.yaw || player.xRot != aim.pitch) return@onMainThread null
+            player.yRot = aim.facing
+            player.xRot = 0f
+            player.tickCount
+        } ?: return interrupted
+        // Give normal movement packets a chance to send the new look before the inventory clicks.
+        awaitUntil(750, 50) { onMainThread { !connected() || player.tickCount >= turned + 2 } }
+        onMainThread {
+            if (!ready() || !aim.unchanged() || player.tickCount < turned + 2 ||
+                player.blockPosition() != aim.origin || !lane(aim.origin, aim.dir) || player.bag() != before)
+                return@onMainThread null
+            for (stack in plan) {
+                context.ensureActive()
+                if (!ready() || stack !in player.bag().stacks) break
+                client.gameMode!!.handleContainerInput(
+                    player.inventoryMenu.containerId, playerHandlerSlot(stack.slot), 1, ContainerInput.THROW, player
+                )
+                if (!player.inventory.getItem(stack.slot).isEmpty) break
+                sent += stack
+                agent.pickups.discarded(aim.origin, stack.id)
+            }
+            player.tickCount
+        }
+    } finally {
+        cleanup {
+            onMainThread {
+                if (connected() && aim.unchanged()) {
+                    player.yRot = aim.yaw
+                    player.xRot = aim.pitch
+                }
+            }
+        }
+    } ?: return interrupted
+    if (sent.isEmpty()) return interrupted
+    // Vanilla player throws cannot be picked up for 40 ticks. Include that window in verification.
+    awaitUntil(3500, 100) { onMainThread { !connected() || player.tickCount >= tick + 45 } }
+    return onMainThread {
+        if (connected() && player.tickCount >= tick + 45) before.report(player.bag(), sent) else interrupted
+    }
+}
