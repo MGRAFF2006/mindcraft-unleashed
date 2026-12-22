@@ -23,7 +23,7 @@ class DropPickupTest {
         assertEquals(ToolCodes.NOT_FOUND, empty.code)
         assertTrue(empty.text.contains("collect()"))
 
-        val walked = DropPickup.outcome(emptyMap(), setOf(log), pile, 1, false)
+        val walked = DropPickup.outcome(emptyMap(), setOf(log), pile, 1, emptySet())
         assertEquals(ToolStatus.BLOCKED, walked.status)
         assertEquals(ToolCodes.NO_PROGRESS, walked.code)
         assertTrue(walked.blocker!!.contains("(4, 65, 6)"))
@@ -31,9 +31,9 @@ class DropPickupTest {
 
     @Test
     fun onlyObservedDropsWithPositiveInventoryChangeAreReported() {
-        val collateral = DropPickup.outcome(mapOf(dirt to 1, log to -1), setOf(log), pile, 1, false)
+        val collateral = DropPickup.outcome(mapOf(dirt to 1, log to -1), setOf(log), pile, 1, emptySet())
         assertFalse(collateral.succeeded)
-        val acquired = DropPickup.outcome(mapOf(dirt to 1, log to 3), setOf(log), pile, 1, false)
+        val acquired = DropPickup.outcome(mapOf(dirt to 1, log to 3), setOf(log), pile, 1, emptySet())
         assertEquals(ToolStatus.OK, acquired.status)
         assertTrue(acquired.text.contains("3 mangrove_log"))
         assertFalse(acquired.text.contains("dirt"))
@@ -41,20 +41,38 @@ class DropPickupTest {
 
     @Test
     fun blockedDropsAndFullInventorySuggestDifferentRecovery() {
-        val blocked = DropPickup.outcome(emptyMap(), setOf(log), pile, 0, false)
-        val full = DropPickup.outcome(emptyMap(), setOf(log), pile, 0, true)
+        val blocked = DropPickup.outcome(emptyMap(), setOf(log), pile, 0, emptySet())
+        val full = DropPickup.outcome(emptyMap(), setOf(log), pile, 0, setOf(log))
         assertEquals(ToolStatus.BLOCKED, blocked.status)
         assertTrue(blocked.text.contains("inside a block"))
         assertEquals(ToolStatus.BLOCKED, full.status)
         assertTrue(full.text.contains("inventory space"))
+        assertFalse(full.text.contains("offhand"))
+        val missed = DropPickup.outcome(emptyMap(), setOf(log), pile, 1, setOf(log))
+        assertTrue(missed.text.contains("mangrove_log"))
+        assertFalse(missed.text.contains("Move to new ground"))
+    }
+
+    @Test
+    fun fullBagAfterArrivingAtAPileIsNotCompleteRecovery() {
+        val leggings = Identifier.parse("diamond_leggings")
+        val result = DropPickup.outcome(
+            mapOf(dirt to 3), setOf(dirt, leggings), pile, 1, setOf(leggings), spare = Identifier.parse("stick")
+        )
+        assertEquals(ToolStatus.PARTIAL, result.status)
+        assertTrue(result.text.contains("3 dirt"))
+        assertTrue(result.text.contains("inventory space"))
+        assertTrue(result.text.contains("diamond_leggings"))
+        assertTrue(result.text.contains("offhand"))
+        assertFalse(result.text.contains("3 diamond_leggings"))
     }
 
     @Test
     fun safetyAbortPreservesVerifiedPartialGains() {
-        val blocked = DropPickup.outcome(emptyMap(), setOf(log), pile, 1, false, "lava")
+        val blocked = DropPickup.outcome(emptyMap(), setOf(log), pile, 1, emptySet(), "lava")
         assertEquals(ToolStatus.BLOCKED, blocked.status)
         assertEquals("lava", blocked.blocker)
-        val partial = DropPickup.outcome(mapOf(log to 1), setOf(log), pile, 2, false, "lava")
+        val partial = DropPickup.outcome(mapOf(log to 1), setOf(log), pile, 2, setOf(dirt), "lava")
         assertEquals(ToolStatus.PARTIAL, partial.status)
         assertTrue(partial.text.contains("1 mangrove_log"))
         assertTrue(partial.text.contains("lava"))
