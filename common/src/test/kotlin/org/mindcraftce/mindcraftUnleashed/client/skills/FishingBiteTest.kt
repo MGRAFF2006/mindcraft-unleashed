@@ -1,5 +1,6 @@
 package org.mindcraftce.mindcraftUnleashed.client.skills
 
+import kotlinx.coroutines.runBlocking
 import net.minecraft.core.BlockPos
 import net.minecraft.resources.Identifier
 import net.minecraft.world.phys.Vec3
@@ -46,6 +47,15 @@ class FishingBiteTest {
         assertNull(FishTool.visibleTarget(from, listOf(blocked, far)) { false })
         assertEquals(visible, FishTool.visibleTarget(from, listOf(blocked, visible)) { it == visible })
         assertEquals(far, FishTool.visibleTarget(from, listOf(far)) { error("too far to cast") })
+    }
+
+    @Test
+    fun recastWaitsForTheHandAndStopsIfTheMealDoesNotFinish() = runBlocking {
+        val meal = ArrayDeque(listOf(true, true, false))
+        assertTrue(FishTool.awaitMeal { meal.removeFirst() })
+        assertTrue(meal.isEmpty())
+        assertFalse(FishTool.awaitMeal(timeoutMs = 0) { true })
+        assertTrue(FishTool.awaitMeal(timeoutMs = 0) { false })
     }
 
     private fun FishingBite.feed(fromMs: Long, vararg samples: Pair<Boolean, Double>): List<Boolean> =

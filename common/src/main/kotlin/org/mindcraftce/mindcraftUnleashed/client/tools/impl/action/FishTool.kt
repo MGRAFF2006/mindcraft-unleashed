@@ -120,6 +120,14 @@ object FishTool : TypedTool {
                         caught++
                         idle = 0
                         misses = 0
+                        // A fresh catch can trigger auto-eat. Equipping the rod mid-bite cancels
+                        // the meal and makes a hand swap look like a missed cast.
+                        if (caught < catches && !enough()) {
+                            val ready = awaitMeal {
+                                onMainThread { agent.activeSurvivalHelper() && agent.modeRunner.mealPending() }
+                            }
+                            if (!ready) stop = ToolResult.failed("let auto-eat finish before fishing again", ToolCodes.INCOMPLETE)
+                        }
                     }
                     Cast.Escaped -> idle = 0
                     Cast.NoBite -> if (++idle >= 2) {
@@ -154,6 +162,9 @@ object FishTool : TypedTool {
             else -> stop.mapText { "$summary Stopped: $it." }
         }
     }
+
+    internal suspend fun awaitMeal(timeoutMs: Long = 4_500, pending: suspend () -> Boolean): Boolean =
+        awaitUntil(timeoutMs, 100) { !pending() }
 
     internal fun mealHint(delta: Map<Identifier, Int>, food: Int, health: Float, maxHealth: Float): String {
         if (!FoodPolicy.shouldEat(food, health, maxHealth, hostileClose = false)) return ""
