@@ -32,6 +32,17 @@ data class CraftResult @JvmOverloads constructor(
 )
 data class SmeltResult(val success: Boolean, val amountSmelted: Int, val message: String, val needsFuel: Boolean = false)
 
+// A table left standing is reusable. A loose table beside a full pack will despawn.
+internal suspend fun recoverTable(
+    canCollect: suspend () -> Boolean,
+    approach: suspend () -> Unit,
+    dig: suspend () -> Unit
+) {
+    if (!canCollect()) return
+    approach()
+    if (canCollect()) dig()
+}
+
 private fun outputFailure(item: String, total: Int, full: Boolean): CraftResult {
     val progress = if (total > 0) "Collected $total $item so far. " else ""
     val reason = if (full) "Inventory full. No room for $item. Free slots by stashing spare stacks " +
@@ -196,7 +207,7 @@ class Crafting(
 
         navigation.goToGetBlock(tablePos)
         if (!navigation.isWithinReach(tablePos)) {
-            if (placedTable) cleanupTable(tablePos)
+            if (placedTable) cleanupTable(player, tablePos)
             val dist = sqrt(player.blockPosition().distSqr(tablePos))
             return CraftResult(false, 0, "Could not reach the crafting table at (${tablePos.x}, ${tablePos.y}, ${tablePos.z}); " +
                 "you are ~${dist.fixed(0)} blocks away. The path may be blocked; move next to it and try again.")
@@ -209,7 +220,7 @@ class Crafting(
             for (step in steps) {
                 val result = craftDirect(step.item, step.count)
                 if (!result.success) {
-                    cleanupTable(tablePos)
+                    cleanupTable(player, tablePos)
                     return result.copy(amountCrafted = 0,
                         message = "Restocking ${step.item.path} for $itemName failed. ${result.message}")
                 }
@@ -218,7 +229,7 @@ class Crafting(
 
         val handler = blockInteraction.interactAndAwait(tablePos) as? CraftingMenu
         if (handler == null) {
-            if (placedTable) cleanupTable(tablePos)
+            if (placedTable) cleanupTable(player, tablePos)
             return CraftResult(false, 0, "Failed to open crafting table")
         }
 
@@ -228,7 +239,7 @@ class Crafting(
 
         delay(50)
         onMainThread { player.closeContainer() }
-        if (placedTable) cleanupTable(tablePos)
+        if (placedTable) cleanupTable(player, tablePos)
         return result
     }
 
@@ -346,10 +357,20 @@ class Crafting(
         return true
     }
 
-    private suspend fun cleanupTable(pos: BlockPos) {
-        navigation.goToGetBlock(pos)
-        blockInteraction.dig(pos)
-        delay(500)
+    private suspend fun cleanupTable(player: LocalPlayer, pos: BlockPos) {
+        val world = client.level ?: return
+        fun canCollect() = client.player === player && client.level === world && player.isAlive &&
+            world.getBlockState(pos).block == Blocks.CRAFTING_TABLE &&
+            (!inventoryOps.privateSurvivalHelper() ||
+                PickupRoutes.hasRoom(player, Blocks.CRAFTING_TABLE.asItem().defaultInstance))
+        recoverTable(
+            canCollect = { onMainThread { canCollect() } },
+            approach = { navigation.goToGetBlock(pos) },
+            dig = {
+                blockInteraction.dig(pos, abortIf = { !canCollect() })
+                delay(500)
+            }
+        )
     }
 
     private val LOG_BLOCKS = FuelPolicy.burnableLogs + listOf("crimson_stem", "warped_stem")

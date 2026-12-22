@@ -9,6 +9,17 @@ import org.junit.jupiter.api.Test
 
 class CraftOutputTest {
     @Test
+    fun leaveTheTableForReuseIfThePackFillsDuringCraftOrOnTheWayBack() = runBlocking {
+        var room = false
+        recoverTable({ room }, { error("Full pack should skip the trip") }, { error("Cannot pick it up") })
+        room = true
+        recoverTable({ room }, { room = false }, { error("Last slot filled en route") })
+        var dug = false
+        recoverTable({ true }, {}, { dug = true })
+        assertTrue(dug)
+    }
+
+    @Test
     fun fullBagBlocksTableAndFurnaceWithoutGatheringMoreStone() = runBlocking {
         val table = collectCraftOutput("crafting_table", 1, 0, CraftSpace(held = 0, room = 0)) {
             error("A full bag cannot take the table")
