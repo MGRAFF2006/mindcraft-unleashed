@@ -29,6 +29,25 @@ internal class SurvivalRoutine private constructor(
                 currentDimension() == WorldPos.OVERWORLD && !disconnected && !recoveryInFlight
         }
 
+        internal fun foodBlocker(food: Int): String? =
+            if (food < 8) "Food is $food/20. Recover food and eat before continuing." else null
+
+        // Keep the existing worker handoff for missing supplies. No automatic action is safe at low food.
+        internal fun checkSupplies(next: RoutineStep, food: Int, canEat: Boolean, y: Int): RoutineStep {
+            val warning = foodBlocker(food) ?: return next
+            if (next is RoutineStep.Done || next is RoutineStep.Blocked) return next
+            if (next !is RoutineStep.ContinueWithWorker || food <= 0) return RoutineStep.Blocked(warning)
+            val action = when {
+                canEat -> "Check for danger and eat available food when safe."
+                y < 0 -> "No suitable food on hand. If safe, ascend in stages with goToYLevel before searching for livestock or crops."
+                else -> "No suitable food on hand. Look for nearby livestock or crops when safe."
+            }
+            return RoutineStep.ContinueWithWorker(
+                "$warning $action Check hunger again. If recovery is unsafe, use taskBlocked. " +
+                    "Resume the equipment task only after recovery. ${next.briefing}"
+            )
+        }
+
         internal fun checkSpace(action: String, freeSlot: Int): String? =
             if (action == "mine" && freeSlot < 0) "Inventory full. Make room safely before mining." else null
 
@@ -54,7 +73,7 @@ internal class SurvivalRoutine private constructor(
             level !== agent.client.level || player == null || player !== agent.client.player || !player.isAlive ||
             agent.currentDirective !== directive || agent.goalManager.getActiveGoal()?.id != goalId)
             return "World, goal, player or automation settings changed. Reassess."
-        if (player.health < 14 || player.foodData.foodLevel < 8 || player.isInLava || player.isOnFire ||
+        if (player.health < 14 || player.isInLava || player.isOnFire ||
             player.containerMenu !== player.inventoryMenu || !player.inventoryMenu.carried.isEmpty)
             return "Check health, food, danger and open menus before continuing."
         return null
@@ -62,7 +81,11 @@ internal class SurvivalRoutine private constructor(
 
     private fun bind(directive: TaskDirective) = TaskRoutine(directive, goalId, close = { planning?.cancel() },
         advice = { advice }, recheck = { action ->
-            onMainThread { safetyCheck(directive) ?: checkSpace(action, requireNotNull(player).inventory.freeSlot) }
+            onMainThread {
+                safetyCheck(directive) ?: requireNotNull(player).let {
+                    foodBlocker(it.foodData.foodLevel) ?: checkSpace(action, it.inventory.freeSlot)
+                }
+            }
         }) {
         onMainThread {
             safetyCheck(directive)?.let { return@onMainThread RoutineStep.Blocked(it) }
@@ -93,7 +116,10 @@ internal class SurvivalRoutine private constructor(
             val offhand = player.offhandItem.itemId.takeIf { it.namespace == "minecraft" }?.path
             val state = SurvivalRoute.State(counts, player.blockPosition().y, log, worn, enchanted, table,
                 player.experienceLevel, offhand)
-            val next = route.next(state)
+            val step = route.next(state)
+            val food = player.foodData.foodLevel
+            val canEat = step is RoutineStep.ContinueWithWorker && foodBlocker(food) != null && agent.inventoryOps.findFood() != null
+            val next = checkSupplies(step, food, canEat, state.y)
             if (next is RoutineStep.Call) {
                 checkSpace(next.name, player.inventory.freeSlot)?.let { return@onMainThread RoutineStep.Blocked(it) }
                 if (next.name == "mine" && next.args["block"].toString().contains("diamond_ore") &&
