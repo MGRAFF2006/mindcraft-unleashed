@@ -66,7 +66,7 @@ private fun LocalPlayer.bag(): Bag {
 }
 
 // A pickup filter cannot prevent vanilla collecting the pile on the walk back out.
-// Leave a separate, supported two-step exit and prefer a side pocket over a through route.
+// Leave a separate, supported exit and prefer a side pocket over a through route.
 internal fun tossDirection(
     origin: BlockPos,
     ahead: Direction,
@@ -76,12 +76,25 @@ internal fun tossDirection(
     val directions = listOf(ahead.opposite, ahead.clockWise, ahead.counterClockWise, ahead)
     fun clear(p: BlockPos) = air(p) && air(p.above())
     fun open(p: BlockPos) = clear(p) && walkable(p)
-    val exits = directions.filter { dir ->
-        val step = origin.relative(dir)
-        open(step) && directions.any { it != dir.opposite && open(step.relative(it)) }
+    fun hasExit(toss: Direction): Boolean {
+        // Only explore the side away from the pile. A short alcove is not an exit.
+        val seen = mutableSetOf(origin)
+        val pending = ArrayDeque<BlockPos>()
+        pending.add(origin)
+        while (pending.isNotEmpty()) {
+            val p = pending.removeFirst()
+            for (dir in directions) {
+                val next = p.relative(dir)
+                val forward = (next.x - origin.x) * toss.stepX + (next.z - origin.z) * toss.stepZ
+                if (forward > 0 || !seen.add(next) || !open(next)) continue
+                if (next.distSqr(origin) >= 16.0) return true
+                pending.add(next)
+            }
+        }
+        return false
     }
     return directions.filter { dir ->
-        exits.any { it != dir } && (1..3).all { clear(origin.relative(dir, it)) }
+        (1..3).all { clear(origin.relative(dir, it)) } && hasExit(dir)
     }.minByOrNull { dir ->
         val end = origin.relative(dir, 3)
         directions.count { it != dir.opposite && open(end.relative(it)) }

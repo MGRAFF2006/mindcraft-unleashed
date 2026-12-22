@@ -23,11 +23,12 @@ class ClutterTest {
     fun neverTossIntoTheOnlyWayOutEvenIfTheLaneIsLongEnough() {
         val feet = BlockPos(195, -14, -555)
         val tunnel = (1..5).map { feet.east(it) }.toSet()
-        val cells = tunnel + feet.west() + feet.west().north()
+        val cells = tunnel + (0..4).map { feet.west().north(it) }
         fun choose(supported: Set<BlockPos>) = tossDirection(feet, Direction.WEST,
             { it in cells || it.below() in cells }, supported::contains)
         assertEquals(null, choose(tunnel))
         assertEquals(null, choose(tunnel + feet.west()))
+        assertEquals(null, choose(tunnel + feet.west() + feet.west().north()))
         assertEquals(Direction.EAST, choose(cells))
     }
 
