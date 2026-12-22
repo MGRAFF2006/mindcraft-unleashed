@@ -23,7 +23,7 @@ internal data class Bag(val free: Int, val stacks: List<JunkStack>) {
         if (free >= target) return emptyList()
         // The policy budgets items. Only an entire stack actually buys a slot.
         val items = stacks.map { InventoryItemSummary(it.id, it.count) }
-        val budgets = LoadoutPolicy.computeDropJunkPlan(items, free, target)
+        val budgets = LoadoutPolicy.computeDropJunkPlan(items, free, free + stacks.size)
         val result = mutableListOf<JunkStack>()
         for (budget in budgets) {
             var left = budget.count

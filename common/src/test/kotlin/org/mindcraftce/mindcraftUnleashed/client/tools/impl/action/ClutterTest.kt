@@ -1,6 +1,7 @@
 package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
 import net.minecraft.core.BlockPos
+import net.minecraft.resources.Identifier
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -34,6 +35,22 @@ class ClutterTest {
         val bag = Bag(0, listOf(JunkStack(1, rock, 48), JunkStack(2, rock, 48),
             JunkStack(3, "diamond_pickaxe", 1), JunkStack(4, "bread", 12), JunkStack(5, "poppy", 1)))
         assertEquals(listOf(5), bag.plan(3).map { it.slot })
+    }
+
+    @Test
+    fun skipUnusablePartialAllowanceAndConsiderOtherRock() {
+        val bag = Bag(1, listOf(JunkStack(1, rock, 48), JunkStack(2, rock, 48),
+            JunkStack(3, "cobblestone", 64)))
+        assertEquals(listOf(3), bag.plan(2).map { it.slot })
+    }
+
+    @Test
+    fun onlyExplicitMaterialTargetsOverrideTheDiscardFilter() {
+        val stone = Identifier.parse(rock)
+        assertFalse(DropPickup.wanted(stone, emptySet(), discarded = true))
+        assertTrue(DropPickup.wanted(stone, setOf(stone), discarded = true))
+        assertFalse(DropPickup.wanted(stone, setOf(Identifier.parse("obsidian")), discarded = false))
+        assertTrue(DropPickup.wanted(stone, emptySet(), discarded = false))
     }
 
     @Test

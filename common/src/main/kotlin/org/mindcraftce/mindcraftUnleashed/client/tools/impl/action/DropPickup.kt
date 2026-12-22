@@ -24,13 +24,14 @@ object DropPickup {
     private const val MAX_DROPS = 6
 
     suspend fun collect(agent: Agent, radius: Double, center: Vec3? = null, match: (ItemEntity) -> Boolean = { true }): Int =
-        afterSettling(agent, radius, center, match).picked
+        afterSettling(agent, radius, center, match = match).picked
 
     internal suspend fun afterSettling(
-        agent: Agent, radius: Double, center: Vec3? = null, match: (ItemEntity) -> Boolean
+        agent: Agent, radius: Double, center: Vec3? = null,
+        targets: Set<Identifier> = emptySet(), match: (ItemEntity) -> Boolean = { true }
     ): Report {
         delay(SETTLE_MS)
-        return sweep(agent, radius, center, match = match)
+        return sweep(agent, radius, center, targets = targets, match = match)
     }
 
     private data class Scan(
@@ -44,9 +45,12 @@ object DropPickup {
 
     internal data class Report(val result: ToolResult, val picked: Int = 0)
 
+    internal fun wanted(id: Identifier, targets: Set<Identifier>, discarded: Boolean): Boolean =
+        if (targets.isEmpty()) !discarded else id in targets
+
     internal suspend fun sweep(
         agent: Agent, radius: Double, center: Vec3? = null,
-        automatic: Boolean = false, match: ((ItemEntity) -> Boolean)? = null
+        automatic: Boolean = false, targets: Set<Identifier> = emptySet(), match: (ItemEntity) -> Boolean = { true }
     ): Report {
         val disconnected = Report(ToolResult.cancelled("Collection interrupted by player or world change.", ToolCodes.NOT_CONNECTED))
         val player = agent.client.player ?: return disconnected
@@ -56,8 +60,11 @@ object DropPickup {
             if (!connected()) return@onMainThread null
             val point = center ?: player.position()
             val nearby = world.entitiesForRendering().filterIsInstance<ItemEntity>()
-                .filter { !it.isRemoved && it.position().distanceToSqr(point) <= radius * radius &&
-                    (match?.invoke(it) ?: !agent.pickups.recentDump(it.blockPosition(), idString(it.item.itemId))) }
+                .filter { !it.isRemoved && it.position().distanceToSqr(point) <= radius * radius && match(it) }
+                .filter {
+                    val id = it.item.itemId
+                    wanted(id, targets, agent.pickups.recentDump(it.blockPosition(), idString(id)))
+                }
                 .sortedBy { it.distanceToSqr(player) }
             Scan(point, InventorySnapshot.take(player), nearby, nearby.mapTo(mutableSetOf()) { it.item.itemId })
         } ?: return disconnected

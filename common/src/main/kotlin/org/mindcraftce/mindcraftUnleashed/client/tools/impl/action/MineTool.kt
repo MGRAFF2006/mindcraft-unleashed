@@ -12,7 +12,6 @@ import org.mindcraftce.mindcraftUnleashed.client.skills.InventorySnapshot
 import org.mindcraftce.mindcraftUnleashed.client.skills.PathResult
 import org.mindcraftce.mindcraftUnleashed.client.skills.StopKind
 import org.mindcraftce.mindcraftUnleashed.client.skills.PlacedBlocks
-import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolParameter
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
@@ -192,7 +191,7 @@ object MineTool : TypedTool {
 
     private suspend fun collectDrops(agent: Agent, drops: Set<Identifier>): ToolResult? {
         if (drops.isEmpty()) return null
-        return DropPickup.afterSettling(agent, DROP_RADIUS) { it.item.itemId in drops }.result
+        return DropPickup.afterSettling(agent, DROP_RADIUS, targets = drops).result
     }
 
     private const val DROP_RADIUS = 8.0
