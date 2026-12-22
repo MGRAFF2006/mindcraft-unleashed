@@ -43,6 +43,11 @@ class BrainPrompter(private val agent: Agent, private val knowledge: KnowledgeLi
             appendLine("=== YOUR TOOLS (call these; never act in prose) ===")
             appendLine(brainToolDocs)
             appendLine()
+            appendLine("Keep the end goal and operator constraints. Assign one observable milestone at a time.")
+            appendLine("For unknown recipes use planObtain. Ask planStep about a specific obstacle when needed.")
+            appendLine("Each planStep has fresh context. Pass relevant constraints. Do not repeat a settled question.")
+            appendLine("Leave local choices to the worker. Check actual gains before advancing or changing the plan.")
+            appendLine()
             appendLine("=== TASK TOOLS ===")
             appendLine("The Task always runs with a fixed slim core schema (movement, mining, obtain, craft, smelt,")
             appendLine("place/activate, combat, eat/sleep/shelter, equip/drop/container, memory, recipe, knowledge,")
@@ -98,7 +103,10 @@ class BrainPrompter(private val agent: Agent, private val knowledge: KnowledgeLi
     fun buildStatusNote(wakeNote: String?): String {
         val sb = StringBuilder()
         sb.appendLine("=== CURRENT GOALS ===")
-        sb.appendLine(agent.goalManager.toText().ifEmpty { "No goals set" })
+        // Dormant projects stay in the dashboard and storage without replaying every old milestone.
+        val goals = agent.goalManager.toText()
+        val active = goals.substringBefore("\nPaused goals:")
+        sb.appendLine(if (active.startsWith("Active goals:")) active else goals.take(1200).ifEmpty { "No goals set" })
         sb.appendLine()
         sb.appendLine("=== TASK STATUS (what your Task agent is doing right now) ===")
         sb.appendLine(agent.taskStatusDigest())
@@ -155,11 +163,11 @@ class BrainPrompter(private val agent: Agent, private val knowledge: KnowledgeLi
 
     private fun brainToolDocs(): String =
         if (agent.llmConfig.nativeToolCalls) {
-            val modelInstruction = if (agent.hasMultipleTaskModels()) " add a model= id from the model choices;"
+            val modelInstruction = if (agent.hasMultipleTaskModels()) " Choose a model id if needed."
                 else ""
             """
                 |Act through native tool calls only. You may issue several in one reply (like say +
-                |directTask). Give directTask a concrete objective and a thorough knowledge briefing;$modelInstruction
+                |directTask). Give directTask one outcome, its success check and hard constraints.$modelInstruction
                 |add a tools= list only to pre-authorize a specialist in the Task's directive (like tools="trade" or
                 |"travelToDimension").
             """.trimMargin()

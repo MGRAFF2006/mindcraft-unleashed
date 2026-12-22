@@ -62,6 +62,58 @@ class HistoryTest {
     }
 
     @Test
+    fun workerRefreshPreservesBatchesAndVerifiedResultsWithoutPersistingWorkerNotes() {
+        val h = history()
+        h.restoreSummary("Prior conversation")
+        h.addUserMessage("dashboard", "Leave the oak tree standing")
+        h.addUserMessage("SYSTEM", "Old nudge")
+        repeat(5) { h.addUserMessage("BRAIN", "Use local wood") }
+        repeat(4) { i ->
+            h.addToolExchange("discard this idea", listOf(call("old$i") to ToolResult.ok("Gathered log $i")))
+        }
+        h.addToolExchange(null, listOf(call("blocked") to ToolResult.blocked("No progress", "unsafe route", ToolCodes.BLOCKED)))
+        h.addToolExchange(null, listOf(call("last1") to ToolResult.ok("Seen stone")))
+        h.addToolExchange(null, listOf(call("last2") to ToolResult.ok("Mined stone"), call("last3") to ToolResult.ok("Made sticks")))
+        h.addUserMessage("SYSTEM", "New nudge")
+        val facts = h.recentOutcomes(16)
+        assertTrue(h.refreshWorkerIfNeeded(requested = false))
+        val messages = h.getMessages()
+        val text = messages.mapNotNull { it.content }.joinToString("\n")
+        assertTrue("unsafe route" in text && "Gathered log 3" in text)
+        assertTrue("Leave the oak tree standing" in text && "New nudge" in text)
+        assertTrue("Old nudge" !in text && "discard this idea" !in text)
+        assertEquals(4, messages.count { it.content == "[BRAIN]: Use local wood" })
+        assertEquals(listOf("last1", "last2", "last3"), messages.mapNotNull { it.toolCallId })
+        assertEquals(listOf("last2", "last3"), messages.last { it.role == "assistant" }.toolCalls!!.map { it.id })
+        assertEquals(facts, h.recentOutcomes(16))
+        assertEquals("Prior conversation", h.getSummary())
+        assertTrue(!h.refreshWorkerIfNeeded(requested = false))
+        h.compactForRetask("gather supplies")
+        assertTrue(h.getMessages().none { it.content.orEmpty().contains("unsafe route") })
+    }
+
+    @Test
+    fun aLateRefreshLeavesTheNextTaskIntact() {
+        val h = history()
+        h.addToolExchange(null, listOf(call("old") to ToolResult.ok("Mined stone")))
+        h.compactForRetask("gather supplies")
+        h.addToolExchange(null, listOf(call("new") to ToolResult.ok("Built shelter")))
+        val before = h.getMessages()
+        assertTrue(!h.refreshWorkerIfNeeded(requested = true) { false })
+        assertEquals(before, h.getMessages())
+    }
+
+    @Test
+    fun oversizedWorkerOutputDoesNotKeepReenteringThePrompt() {
+        val h = history()
+        h.addToolExchange(null, listOf(call("atlas") to ToolResult.ok("Looked up stone\n" + "x".repeat(16_000))))
+        assertTrue(h.refreshWorkerIfNeeded(requested = false))
+        val checkpoint = h.getMessages().single().content!!
+        assertTrue("Looked up stone" in checkpoint && checkpoint.length < 500)
+        assertTrue(!h.refreshWorkerIfNeeded(requested = false))
+    }
+
+    @Test
     fun foldsOldMessagesOnlyAtTurnBoundaries() {
         var summaries = 0
         val summarizer = object : LlmClient {

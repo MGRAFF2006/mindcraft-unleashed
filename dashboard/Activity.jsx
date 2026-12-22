@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowUp, Check, ChevronRight, LoaderCircle, Pickaxe, SquareTerminal, UserRound } from 'lucide-react'
+import { ArrowDown, Check, ChevronRight, LoaderCircle, Pickaxe, SquareTerminal, UserRound } from 'lucide-react'
 import { request } from './api.js'
 
 const clock = new Intl.DateTimeFormat([], { hour:'2-digit', minute:'2-digit' })
@@ -23,6 +23,7 @@ function activity(events, detailed) {
         if (detailed && type === 'llm_response') add('Model', (data.prompt_tokens || 0) + ' input · ' + (data.completion_tokens || 0) + ' output tokens', 'detail')
         break
       case 'message_received': add(data.sender, data.content, 'user'); break
+      case 'operator_goal': add('You', data.goal, 'user'); break
       case 'dashboard_directive': add('You', data.objective, 'user'); break
       case 'response_text': stream = null; add(null, data.content); break
       case 'chat_sent': add('Game chat', data.message); break
@@ -121,33 +122,14 @@ export function Activity({ events, player, busy, detailed, recording }) {
       <div className="column">
         {!rows.length && !busy && <div className="welcome">
           <Pickaxe size={30} strokeWidth={1.6}/>
-          <h2>What should {player} do?</h2>
-          <p>Give the player a task here, or start a plan to work through the details first.</p>
+          <h2>No activity yet</h2>
+          <p>Tools and events appear here while {player} works.</p>
         </div>}
         {rows.map(row => <Row key={row.id} row={row} player={player} recording={recording}/>)}
         {busy && <div className="working"><LoaderCircle size={15}/> Working…</div>}
       </div>
     </div>
     {!follow && <button className="jump" onClick={() => setFollow(true)}><ArrowDown size={15}/> Latest</button>}
-  </div>
-}
-
-export function Composer({ draft, setDraft, send, busy, error, model, disabled }) {
-  return <div className="composer-wrap column">
-    {error && <p role="alert">{error}</p>}
-    <div className="composer">
-      <textarea aria-label="Task" rows={2} placeholder="Give the player a task…" value={draft} readOnly={busy}
-        onChange={e => setDraft(e.target.value)} onKeyDown={e => {
-          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-            e.preventDefault()
-            if (!busy && !disabled && draft.trim()) send()
-          }
-        }}/>
-      <div className="composer-actions">
-        <Pickaxe size={15}/><span>Task</span><span className="model">{model}</span>
-        <button className="send" disabled={busy || disabled || !draft.trim()} onClick={send}>Send task <ArrowUp size={16}/></button>
-      </div>
-    </div>
   </div>
 }
 

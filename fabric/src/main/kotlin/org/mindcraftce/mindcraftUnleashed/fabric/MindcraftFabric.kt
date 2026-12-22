@@ -23,12 +23,13 @@ class MindcraftFabric : ClientModInitializer {
             ClientHooks.onGameMessage(message.string, overlay, system = message)
         }
 
-        val toggleHudKey = KeyMappingHelper.registerKeyMapping(
-            ClientHooks.toggleHudKey(KeyMapping.Category.register(ClientHooks.keyCategoryId))
-        )
+        val category = KeyMapping.Category.register(ClientHooks.keyCategoryId)
+        val toggleHudKey = KeyMappingHelper.registerKeyMapping(ClientHooks.toggleHudKey(category))
+        val operatorKey = KeyMappingHelper.registerKeyMapping(ClientHooks.operatorKey(category))
 
         ClientTickEvents.END_CLIENT_TICK.register { client ->
             while (toggleHudKey.consumeClick()) ClientHooks.onHudToggle()
+            while (operatorKey.consumeClick()) ClientHooks.openOperator(client)
             ClientHooks.onClientTickEnd(client)
         }
         ClientPlayConnectionEvents.JOIN.register { _, _, client -> ClientHooks.onJoin(client) }

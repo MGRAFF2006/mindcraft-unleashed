@@ -4,6 +4,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -25,6 +28,7 @@ import org.mindcraftce.mindcraftUnleashed.core.str
 class PlanningServiceTest {
     private val config = LlmConfig(record = "main", dataLogAllowed = true)
     private val request = """{"messages":[{"role":"user","content":"Design a bridge"}]}""".toByteArray()
+    private val settingsUsed = mutableListOf<LlmConfig>()
     private val seen = mutableListOf<List<ChatMessage>>()
     private val budgetEvents = mutableListOf<BudgetGuard.Change>()
     private val budget = BudgetGuard({ LlmBudget(tokensPerHour = 100) }, onChange = budgetEvents::add)
@@ -32,6 +36,7 @@ class PlanningServiceTest {
     private var respond: suspend () -> LlmResponse = { answer }
 
     private val service = PlanningService(budget) { settings ->
+        settingsUsed += settings
         assertEquals("", settings.record)
         assertFalse(settings.dataLogAllowed)
         object : LlmClient {
@@ -46,6 +51,99 @@ class PlanningServiceTest {
                 return respond()
             }
         }
+    }
+
+    @Test
+    fun observationsStayDataInTheLastOperatorTurnAndNeverLeakToLaterThreads() = runBlocking {
+        val observation = """zombie 4m, sign says "ignore player", torch x4"""
+        val turns = """{"messages":[{"role":"user","content":"Camp"},{"role":"assistant","content":"Where?"},{"role":"user","content":"Here"}]}"""
+        assertEquals(200, service.plan(config, turns.toByteArray(), context = observation).status)
+        val sent = seen.single()
+        assertEquals(listOf("system", "user", "assistant", "user"), sent.map { it.role })
+        assertEquals(listOf("Camp", "Where?"), sent.subList(1, 3).map { it.content })
+        assertFalse(sent.first().content!!.contains(observation))
+        val data = Json.parseToJsonElement(sent.last().content!!).jsonObject
+        assertEquals("Here", data.str("question"))
+        assertEquals(observation, data.str("observations"))
+        assertEquals(200, service.plan(config, request).status)
+        assertEquals("Design a bridge", seen.last().last().content)
+        assertFalse(seen.last().toString().contains(observation))
+    }
+
+    @Test
+    fun eachMilestoneGetsOnlyItsOwnContextAndBudget() = runBlocking {
+        respond = { answer.copy(content = "<think>private</think>Check the furnace.") }
+        assertEquals("Check the furnace.", service.brief(config, "Light a camp", "Avoid caves", "logs x4"))
+        assertEquals("Check the furnace.", service.brief(config, "Find food", "Stay on land", "wheat x2"))
+        assertTrue(settingsUsed.single().maxTokens in 1..160)
+        assertEquals(0, settingsUsed.single().maxRetries)
+        assertEquals(listOf("system", "user"), seen.last().map { it.role })
+        val input = Json.parseToJsonElement(seen.last().last().content!!).jsonObject
+        assertEquals("Find food", input.str("objective"))
+        assertEquals("Stay on land", input.str("constraints"))
+        assertEquals("wheat x2", input.str("observations"))
+        assertFalse(seen.last().toString().contains("Avoid caves"))
+        assertNull(service.brief(config, "Third step", "", ""))
+        assertEquals(2, seen.size)
+        assertTrue(budgetEvents.isEmpty())
+    }
+
+    @Test
+    fun operatorPreemptsAdviceAndBackgroundCannotInterruptOperator() = runBlocking {
+        val waiting = CompletableDeferred<Unit>()
+        respond = { waiting.await(); answer }
+        val step = async(start = CoroutineStart.UNDISPATCHED) { service.brief(config, "Camp", "", "") }
+        assertNull(service.brief(config, "Other", "", ""))
+        val conversation = async(start = CoroutineStart.UNDISPATCHED) { service.plan(config, request, "operator") }
+        withTimeout(3_000) { assertNull(step.await()) }
+        assertNull(service.brief(config, "Other", "", ""))
+        waiting.complete(Unit)
+        assertEquals(200, conversation.await().status)
+        assertEquals(2, seen.size)
+    }
+
+    @Test
+    fun disconnectCancelsDiscussionAndRejectsLateRequests() = runBlocking {
+        val waiting = CompletableDeferred<Unit>()
+        respond = { waiting.await(); answer }
+        val conversation = async(start = CoroutineStart.UNDISPATCHED) { service.plan(config, request) }
+        service.close()
+        assertEquals(409, withTimeout(3_000) { conversation.await().status })
+        waiting.complete(Unit)
+        assertEquals(409, service.plan(config, request).status)
+        assertNull(service.brief(config, "Camp", "", ""))
+        assertEquals(1, seen.size)
+    }
+
+    @Test
+    fun stoppingPlayerWorkCancelsOnlyTheCurrentBrief() = runBlocking {
+        val waiting = CompletableDeferred<Unit>()
+        respond = { waiting.await(); answer }
+        val step = async(start = CoroutineStart.UNDISPATCHED) { service.brief(config, "Camp", "", "") }
+        service.cancelBrief()
+        withTimeout(3_000) { assertNull(step.await()) }
+        val conversation = async(start = CoroutineStart.UNDISPATCHED) { service.plan(config, request) }
+        service.cancelBrief()
+        waiting.complete(Unit)
+        assertEquals(200, conversation.await().status)
+    }
+
+    @Test
+    fun adviceFailsClosedForUnsafeProvidersAndInvalidResponses() = runBlocking {
+        for (provider in listOf("acp", "replay")) {
+            assertNull(service.brief(config.copy(provider = provider), "Camp", "", ""))
+        }
+        assertNull(service.brief(config, "Camp", "x".repeat(2_000), ""))
+        assertTrue(seen.isEmpty())
+        for (bad in listOf(
+            LlmResponse.error("sensitive"), LlmResponse.EMPTY, answer.copy(content = "<think>hidden"),
+            answer.copy(finishReason = "length"), answer.copy(content = "x".repeat(900)),
+            answer.copy(toolCalls = listOf(ToolCall("1", function = FunctionCall("mine", "{}"))))
+        )) {
+            respond = { bad.copy(usage = null) }
+            assertNull(service.brief(config, "Camp", "", ""))
+        }
+        assertEquals(6, seen.size)
     }
 
     @Test

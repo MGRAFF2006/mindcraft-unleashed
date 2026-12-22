@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Activity as Pulse, FileClock, Map, PanelLeft, PanelRight, Pause, Play, Settings, SlidersHorizontal, Square, UserRound, X } from 'lucide-react'
+import { Activity as Pulse, FileClock, Map, MessageCircle, Target, PanelLeft, PanelRight, Pause, Play, Settings, SlidersHorizontal, Square, UserRound, X } from 'lucide-react'
 import { request, usePoll, useStream } from './api.js'
-import { Activity, Composer, Intervention } from './Activity.jsx'
+import { Activity, Intervention } from './Activity.jsx'
 import { Inspector } from './Inspector.jsx'
 import { SettingsModal, ShareModal, PackDevModal } from './Panels.jsx'
 import { usePlans, PlansNav, PlanView } from './Planning.jsx'
@@ -31,11 +31,27 @@ function useCompact() {
   return compact
 }
 
+function Progress({ status, goal }) {
+  const title = goal?.description || status.goal
+  const milestones = goal?.subGoals || []
+  const objective = status.objective || milestones.find(step => step.status === 'ACTIVE')?.description
+  const completed = milestones.filter(step => step.status === 'COMPLETED').length
+  if (!title && !objective) return null
+  return <section className="progress column" aria-label="Current work">
+    <div><Target size={16}/><strong title={title || objective}>{title || objective}</strong>
+      {milestones.length > 0 && <span>{completed} / {milestones.length} done</span>}
+    </div>
+    {title && objective && title !== objective && <p title={objective}><b>Now</b> {objective}</p>}
+    {goal?.lastProgress && <p title={goal.lastProgress}><b>Latest</b> {goal.lastProgress}</p>}
+  </section>
+}
+
 function App() {
   const compact = useCompact()
   const [nav, setNav] = useState(!compact)
   const [view, setView] = useState(compact ? null : 'Player')
-  const [draft, setDraft] = useState('')
+  const [diagnostics, setDiagnostics] = useState(false)
+  const [loadedBuild, setLoadedBuild] = useState(null)
   const [settings, setSettings] = useState(false)
   const [share, setShare] = useState(null)
   const [pack, setPack] = useState(false)
@@ -43,24 +59,46 @@ function App() {
   const [error, setError] = useState('')
   const [pending, setPending] = useState(false)
   const [stopping, setStopping] = useState(false)
-  const [sending, setSending] = useState(false)
-  const [sendError, setSendError] = useState('')
   const [status, refresh, statusError] = usePoll('status')
   const [config, loadConfig] = usePoll('config', 30000)
   const [training, loadTraining] = usePoll('training', 30000)
   const { events, online, historyError, visionSeq } = useStream(refresh)
-  const plans = usePlans(status?.name)
+  const scope = status?.connected ? status.operatorScope : null
+  const plans = usePlans(status?.name, scope)
+  const goal = status?.openGoals?.find(g => g.status === 'ACTIVE')
   const player = status?.name || 'the player'
   const disabled = !status?.connected || !!statusError || !online
   const pause = status?.paused
   const waiting = status?.intervention
   const closeNav = () => { if (compact) setNav(false) }
-  const main = () => { plans.select(null); closeNav() }
+  const main = () => { plans.select(null); setDiagnostics(false); closeNav() }
+  const unavailable = disabled || !plans.ready ? 'Wait for the player to connect before running a goal.' :
+    waiting ? 'Review the pending action first.' : status.brain_enabled === false ? 'Enable the coordinator to run a goal.' : ''
   const inspect = name => { setView(view === name ? null : name); closeNav() }
   useEffect(() => {
     setNav(!compact)
     setView(compact ? null : 'Player')
   }, [compact])
+  useEffect(() => {
+    // Restore only navigation after a build update. Conversation drafts stay in their world store.
+    const saved = history.state?.deckUpdate
+    if (!saved) return
+    history.replaceState({ ...history.state, deckUpdate: null }, '')
+    setView(saved.view)
+    setDiagnostics(saved.diagnostics)
+  }, [])
+  useEffect(() => {
+    if (!status?.commit || disabled) return
+    if (!loadedBuild) {
+      setLoadedBuild(status.commit)
+      return
+    }
+    if (loadedBuild === status.commit || pending || stopping || waiting || plans.pending || plans.temporary) return
+    // A review, settings dialog or intervention can contain unsaved edits.
+    if (document.querySelector('dialog[open],.modal-back')) return
+    history.replaceState({ ...history.state, deckUpdate: { view, diagnostics } }, '')
+    location.reload()
+  }, [status, disabled, loadedBuild, pending, stopping, waiting, plans.pending, plans.temporary, view, diagnostics])
   useEffect(() => {
     const key = e => {
       if (e.key !== 'Escape' || document.querySelector('dialog[open],.modal-back')) return
@@ -82,43 +120,41 @@ function App() {
     finally { markBusy(false) }
   }
 
-  async function submit(objective) {
-    if (disabled) throw new Error('Wait for the player to connect before sending a task.')
-    if (waiting) throw new Error('Review the pending action in Main first.')
-    if (sending) throw new Error('Another task is being sent. Check Main before continuing.')
-    setSending(true)
-    try {
-      await request('brain/directive', { objective })
-      refresh()
-    } finally { setSending(false) }
+  async function runGoal(message, review) {
+    if (unavailable) throw new Error(unavailable)
+    const result = await request('operator', { message }, undefined, { 'X-Operator-Scope': scope })
+    if (result.status !== 'accepted') throw new Error('Check the current goal before trying again.')
+    refresh()
+    if (!plans.accepted(message, review)) {
+      setError('Goal accepted. Another tab edited this conversation, so the new goal is only shown in player status.')
+    }
+    main()
   }
 
-  async function sendDraft() {
-    setSendError('')
-    try {
-      await submit(draft.trim())
-      setDraft('')
-    } catch (e) { setSendError(e.message) }
-  }
-
+  const intervention = waiting && <Intervention key={waiting.id} current={waiting} refresh={refresh} disabled={disabled}/>
   return <div className="deck">
     {compact && (nav || view) && <button className="shade" aria-label="Dismiss panel" onClick={() => { setNav(false); setView(null) }}/>}
     {nav && <nav aria-label="Navigation">
       <div className="nav-head"><Brand/>{compact && <button onClick={closeNav} aria-label="Close navigation"><X size={17}/></button>}</div>
-      <button className="nav-row" aria-current={!plans.active ? 'page' : undefined} onClick={main}>
-        <Pulse size={16}/>Main{waiting && <span className="notice" aria-hidden="true"/>}
+      <button className="nav-row" aria-current={!plans.archived && !diagnostics ? 'page' : undefined} onClick={main}>
+        <MessageCircle size={16}/>Conversation{waiting && <span className="notice" aria-hidden="true"/>}
       </button>
-      <PlansNav plans={plans} onSelect={closeNav}/>
+      {[[UserRound,'Player'], [Map,'World']].map(([Icon,name]) =>
+        <button className="nav-row" key={name} aria-pressed={view === name} onClick={() => inspect(name)}><Icon size={16}/>{name}</button>)}
+      <PlansNav plans={plans} onSelect={() => { setDiagnostics(false); closeNav() }}/>
       <div className="tools">
-        {[[UserRound,'Player'], [Map,'World'], [SlidersHorizontal,'Behavior'], [FileClock,'Session']].map(([Icon,name]) =>
+        <button className="nav-row" aria-current={diagnostics ? 'page' : undefined}
+          onClick={() => { main(); setDiagnostics(true) }}><Pulse size={16}/>Activity</button>
+        {[[SlidersHorizontal,'Behavior'], [FileClock,'Session']].map(([Icon,name]) =>
           <button className="nav-row" key={name} aria-pressed={view === name} onClick={() => inspect(name)}><Icon size={16}/>{name}</button>)}
         <button className="nav-row" onClick={() => { closeNav(); setSettings(true) }}><Settings size={16}/>Settings</button>
+        {loadedBuild && <div className="build" title={loadedBuild}>Build {loadedBuild.slice(0, 7)}</div>}
       </div>
     </nav>}
     <main>
       <header>
         <button className="icon" aria-label="Toggle navigation" title="Toggle navigation" onClick={() => setNav(!nav)}><PanelLeft size={17}/></button>
-        <h1>{plans.active?.title || 'Main'}</h1>
+        <h1>{plans.archived?.title || (diagnostics ? 'Activity' : 'Conversation')}</h1>
         <span className={'state ' + (!disabled && !pause ? 'live' : '')}>
           {!online || statusError ? 'Reconnecting' : !status?.connected ? 'Out of world' : pause ? 'Paused' : 'Live'}
         </span>
@@ -131,23 +167,24 @@ function App() {
           <button className="icon" title="Toggle player panel" aria-label="Toggle player panel" onClick={() => setView(view ? null : 'Player')}><PanelRight size={17}/></button>
         </div>
       </header>
-      {(error || statusError || historyError || (online && status && !status.connected)) &&
-        <div className="banner" role="alert">{error || statusError || (historyError ? 'Activity history unavailable' : 'Player is out of world. You can still plan.')}</div>}
-      {plans.active ? <>
-        {waiting && <button className="banner" onClick={main}>Review {waiting.tool} in Main</button>}
-        <PlanView key={plans.active.id} plans={plans} onHandoff={async text => { await submit(text); main() }}/>
-      </> : <>
+      {(error || statusError || (online && status && !status.connected)) &&
+        <div className="banner" role="alert">{error || statusError || 'Player is out of world.'}</div>}
+      {diagnostics ? <>
+        {historyError && <div className="banner" role="alert">Activity history unavailable</div>}
         <div className="feed-head column">
-          <strong>Activity</strong>
+          <strong>Tools and events</strong>
           <button aria-pressed={detail} onClick={() => setDetail(!detail)}>{detail ? 'Hide details' : 'Show details'}</button>
         </div>
         <Activity events={events} player={player} busy={status?.is_processing && !waiting && !disabled} detailed={detail} recording={training?.recording}/>
-        {waiting ? <Intervention key={waiting.id} current={waiting} refresh={refresh} disabled={disabled}/> :
-          <Composer draft={draft} setDraft={setDraft} send={sendDraft} busy={sending} error={sendError} model={status?.taskModel || config?.llm?.model} disabled={disabled}/>}
+        {intervention}
+      </> : <>
+        {!plans.archived && status?.connected && <Progress status={status} goal={goal}/>}
+        <PlanView key={JSON.stringify([status?.name, scope, plans.archived?.id])} plans={plans} onRun={runGoal}
+          unavailable={unavailable} currentGoal={goal?.description || status?.goal} intervention={intervention}/>
       </>}
     </main>
     {view && <Inspector view={view} close={() => setView(null)} status={status} config={config} refresh={loadConfig}
-      events={events} visionSeq={visionSeq} training={training} setShare={setShare} openPack={() => setPack(true)}/>}
+      goalError={statusError} disabled={disabled} events={events} visionSeq={visionSeq} training={training} setShare={setShare} openPack={() => setPack(true)}/>}
     <SettingsModal open={settings} onClose={() => setSettings(false)} onSaved={loadConfig}/>
     {share && <ShareModal mode={share} onClose={() => setShare(null)} onChanged={loadTraining}/>}
     {pack && <PackDevModal onClose={() => setPack(false)} onChanged={() => {}}/>}

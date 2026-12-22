@@ -61,9 +61,9 @@ svg { flex-shrink: 0 }
 .deck { height: 100dvh; display: flex; isolation: isolate }
 nav, main, .inspector, .feed-wrap, .column { display: flex; flex-direction: column; min-width: 0; min-height: 0 }
 nav, .inspector { flex: none; background: var(--rail) }
-nav { width: clamp(210px, 18vw, 276px); border-right: 1px solid var(--border); padding: 0 12px 12px }
+nav { width: clamp(184px, 15vw, 223px); overflow: auto; border-right: 1px solid var(--border); padding: 0 12px 12px }
 header, .nav-head, .brand, .controls, .controls button, .icon, .nav-row, .inspector-head,
-.state, .feed-head, .byline, .composer-actions, .send, .working, .jump, .choices, .place, .vitals,
+.state, .feed-head, .byline, .working, .jump, .choices, .place, .vitals,
 .player-name, .task, .item, .section > summary, .tool summary, .behavior label {
   display: flex; align-items: center; gap: 9px;
 }
@@ -73,9 +73,13 @@ header, .nav-head, .inspector-head { min-height: 58px; flex: none }
 .brand { font-size: 17px; font-weight: 650; letter-spacing: -.5px; gap: 10px }
 .nav-row { flex: none; padding: 9px 10px; width: 100%; color: var(--muted); font-size: 13px }
 .nav-row[aria-current] { color: var(--fg); background: var(--hover); font-weight: 550 }
+.nav-row[aria-pressed=true] { color: var(--fg) }
 .nav-row[aria-current] svg, .nav-row[aria-pressed=true] svg { color: var(--accent) }
+.build { padding: 8px 11px 0; color: var(--subtle); font: 11px var(--mono) }
 .tools { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border) }
-.plans-nav { margin-bottom: 12px }
+.plans-nav { margin-block: 4px 12px; overflow-y: auto }
+.plans-nav summary svg:last-child { margin-left: auto }
+.plans-nav:not([open]) summary svg:last-child { transform: rotate(-90deg) }
 main { flex: 1; position: relative }
 header { padding: 0 16px; border-bottom: 1px solid var(--border) }
 h1 { font-size: 15px; font-weight: 600; letter-spacing: -.25px }
@@ -120,35 +124,44 @@ details[open] > summary .chevron { transform: rotate(90deg) }
 pre { margin: 5px 0; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: var(--panel); border-radius: 6px; color: var(--muted); font: 12px/1.6 var(--mono) }
 .working { margin: 12px 0 }
 .jump { background: var(--panel); position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%) }
-.composer-wrap { padding: 12px 0 24px; flex: none }
-.composer, .intervention {
-  border-radius: 16px; background: var(--panel); border: 1px solid #3b413c; padding: 14px; box-shadow: 0 3px 14px #0001;
-}
-.composer:focus-within { border-color: #738678 }
-.composer textarea { display: block; width: 100%; background: none; border: none; padding: 0 2px; font-size: 15px; color: inherit; resize: vertical; min-height: 46px; max-height: 27dvh; outline: none }
-.composer-actions { color: var(--muted); margin-top: 8px; font-size: 13px; gap: 7px }
-.model { padding-left: 10px; margin-left: 3px; border-left: 1px solid var(--line-2) }
-.send { background: var(--accent); color: #17241b; padding: 7px 11px; font-size: 13px; font-weight: 600; flex: none; margin-left: auto }
-.send:enabled:hover { color: #17241b; background: #b6efc5 }
-.send:disabled { opacity: .68 }
+.progress { flex: none; padding: 18px 0; border-bottom: 1px solid var(--border) }
+.progress > div { display: flex; align-items: center; gap: 9px }
+.progress svg { color: var(--accent) }
+.progress strong { font-size: 15px; font-weight: 580 }
+.progress span { flex: none; margin-left: auto; color: var(--accent); font-size: 12px }
+.progress p, .progress strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.progress p { margin: 5px 0 0 25px; color: var(--muted); font-size: 13px }
+.progress b { display: inline-block; font-weight: 500; width: 48px; color: var(--subtle) }
+.intervention { border-radius: 16px; background: var(--panel); border: 1px solid #3b413c; padding: 14px }
 .intervention { gap: 10px; margin-bottom: 20px; border-color: #8e7547; max-height: 48dvh; overflow-y: auto; flex: none }
 .intervention strong { color: var(--task); overflow-wrap: anywhere }
 .intervention input, .intervention textarea, select {
   border-radius: 6px; padding: 7px; background: var(--bg); color: var(--fg); border: 1px solid var(--line-2);
 }
 .intervention textarea { flex: none; max-width: 100%; font: 13px var(--mono) }
-.inspector { width: clamp(280px, 23vw, 340px); border-left: 1px solid var(--border) }
+.inspector { width: clamp(300px, 25vw, 384px); border-left: 1px solid var(--border) }
+.inspector[aria-label="World"] { width: min(50vw, 920px) }
+.inspector[aria-label="World"] .inspect-body { display: flex; flex-direction: column; padding: 14px; gap: 14px; flex: 1 }
+.inspector[aria-label="World"] .inspect-body .pnl { margin: 0; flex-shrink: 0 }
 .inspector-head { padding: 0 14px 0 20px; border-bottom: 1px solid var(--border) }
 .inspect-body { overflow: auto; padding: 18px; font-size: 13px; overflow-wrap: anywhere }
 .inspect-body .pnl { margin: 14px 0 }
 .inspect-body .pnl:first-child { min-height: 340px !important; margin-top: 0 }
 .scene { width: 100%; display: block; border-radius: 8px }
-.player-name { margin: 12px 0 7px; font-size: 15px }
-.player-name span { text-align: right }
+.player-name { margin: 14px 0 7px; font-size: 16px }
+.player-name strong { font-weight: 600 }
+.player-name span { text-transform: capitalize; text-align: right }
+.vitals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 11px }
+.vitals > div { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: 12px; --meter: #ec918b }
+.vitals > div + div { --meter: #e8ba81 }
+.vitals b { font-weight: 500; margin-left: auto; font-size: 11px; font-variant-numeric: tabular-nums }
+.vitals svg { color: var(--meter) }
+.inspector progress { background: var(--line-2); color: var(--meter, var(--accent)); appearance: none; height: 4px; width: 100%; border: 0; border-radius: 3px; overflow: hidden }
+.inspector progress::-webkit-progress-bar { background: var(--line-2) }
+.inspector progress::-webkit-progress-value { background: currentColor }
+.inspector progress::-moz-progress-bar { background: currentColor }
 .vitals, .place { text-transform: capitalize; padding: 4px 0; color: var(--muted) }
 .place svg { color: var(--subtle) }
-.vitals svg:first-child { color: #ef918f }
-.vitals svg:nth-child(2) { color: #e8ba81; margin-left: 12px }
 .section, .behavior section { margin-top: 17px; border-top: 1px solid var(--border); padding-top: 15px }
 .section > summary { margin-bottom: 11px; font-size: 14px }
 .section > summary svg:last-child { margin-left: auto; color: var(--subtle) }
@@ -158,6 +171,13 @@ pre { margin: 5px 0; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12
 .task { align-items: baseline }
 .task svg { color: var(--accent) }
 .sub { margin-left: 18px }
+.inventory { margin: 0; padding: 0 }
+.item { gap: 11px; padding-block: 5px }
+.item-icon { width: 36px; height: 36px; display: grid; place-items: center; background: var(--hover); border-radius: 8px; flex: none }
+.item-info { min-width: 0; flex: 1; color: var(--fg) }
+.item-info small { display: flex; white-space: nowrap; align-items: center; gap: 7px; font-size: 11px }
+.item-info progress { max-width: 60px }
+.refresh-worker { font-size: 13px; border: 1px solid var(--line-2); padding: 7px 10px; margin-bottom: 12px }
 .item b { margin-left: auto; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums }
 .behavior label, .behavior h3 { text-transform: capitalize; padding: 5px 0 }
 .behavior h3 { font-size: 13px; color: var(--subtle) }
@@ -179,7 +199,7 @@ pre { margin: 5px 0; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12
   .inspector { right: 0; width: min(370px, 96vw) }
   .shade { position: absolute; inset: 0; z-index: 2; background: #0008 !important }
   .nav-row { min-height: 40px }
-  .plans-nav { min-height: 104px }
+  .inspector[aria-label="World"] { width: min(96vw, 900px) }
 }
 @media (max-width: 600px) {
   .column { width: calc(100% - 28px) }
@@ -188,8 +208,7 @@ pre { margin: 5px 0; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12
   header { padding: 0 7px }
   h1 { margin-right: 3px; font-size: 14px }
   .controls button:not(.icon) { padding: 8px; gap: 4px }
-  .composer-wrap { padding-bottom: 12px }
-  .composer textarea { font-size: 16px }
+  .progress { padding: 11px 0 }
   .feed-head { padding-top: 8px }
   .welcome h2 { font-size: 19px }
 }

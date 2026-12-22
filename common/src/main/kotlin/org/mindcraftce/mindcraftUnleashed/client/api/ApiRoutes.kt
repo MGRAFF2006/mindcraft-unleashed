@@ -24,7 +24,8 @@ import org.mindcraftce.mindcraftUnleashed.client.knowledge.research.ResearchQues
 import org.mindcraftce.mindcraftUnleashed.client.knowledge.research.ResearchState
 import org.mindcraftce.mindcraftUnleashed.client.knowledge.research.ResearchStatus
 import org.mindcraftce.mindcraftUnleashed.client.llm.EndpointProbe
-import org.mindcraftce.mindcraftUnleashed.client.llm.LlmProvider
+import org.mindcraftce.mindcraftUnleashed.client.agent.OperatorSession
+import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.platform.BuildInfo
 import org.mindcraftce.mindcraftUnleashed.client.platform.Platform
 import org.mindcraftce.mindcraftUnleashed.client.scripting.LayerChange
@@ -37,6 +38,8 @@ import org.mindcraftce.mindcraftUnleashed.client.training.Consent
 import org.mindcraftce.mindcraftUnleashed.client.training.ShareOptions
 import org.mindcraftce.mindcraftUnleashed.client.voice.VoiceProbe
 import org.mindcraftce.mindcraftUnleashed.core.WireJson
+import org.mindcraftce.mindcraftUnleashed.core.agent.Goal
+import org.mindcraftce.mindcraftUnleashed.core.agent.GoalStatus
 import org.mindcraftce.mindcraftUnleashed.core.agent.TaskDirective
 import org.mindcraftce.mindcraftUnleashed.core.api.BrainEvent
 import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
@@ -101,6 +104,25 @@ object ApiRoutes {
         ?.firstOrNull { it.startsWith("$name=") }?.substringAfter("=")
         ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
 
+    private fun goalsJson(goals: List<Goal>) = buildJsonArray {
+        for (goal in goals) addJsonObject {
+            put("id", goal.id)
+            put("description", goal.description)
+            put("priority", goal.priority)
+            put("status", goal.status.name)
+            goal.waitingOn?.let { put("waitingOn", it) }
+            putJsonArray("subGoals") {
+                for (sub in goal.subGoals) addJsonObject {
+                    put("id", sub.id)
+                    put("description", sub.description)
+                    put("status", sub.status.name)
+                    sub.waitingOn?.let { put("waitingOn", it) }
+                }
+            }
+            goal.progressLog.lastOrNull()?.let { put("lastProgress", it) }
+        }
+    }
+
     fun register(server: HttpServer, agent: Agent, authKey: String) = with(server) {
         val config = agent.config
 
@@ -111,6 +133,11 @@ object ApiRoutes {
                 put("version", BuildInfo.version)
                 put("commit", BuildInfo.commit)
                 put("connected", player != null)
+                agent.operator.scope?.let { scope ->
+                    put("operatorScope", scope)
+                    put("journeyMap", runBlocking { onMainThread { JourneyMapTiles.source(agent.client) != null } })
+                }
+                put("planning", agent.brain.isThinking)
                 put("paused", BrainEventBus.isPaused.get())
                 BrainEventBus.pendingIntervention?.let { request ->
                     putJsonObject("intervention") {
@@ -130,11 +157,15 @@ object ApiRoutes {
                     }
                 }
                 put("action", agent.actionManager.currentAction ?: "idle")
-                put("goal", agent.selfPrompter.currentGoal ?: "")
+                val openGoals = agent.goalManager.getAllGoals().filter {
+                    it.status == GoalStatus.ACTIVE || it.status == GoalStatus.PAUSED
+                }
+                put("goal", openGoals.firstOrNull { it.status == GoalStatus.ACTIVE }?.description ?: "")
+                put("openGoals", goalsJson(openGoals))
                 put("objective", agent.currentDirective?.objective ?: "")
                 put("taskModel", agent.taskModelLabelFor(agent.currentDirective))
                 put("brain_enabled", config.behavior.brainEnabled)
-                put("dimension", agent.client.level?.dimension()?.identifier()?.path ?: "unknown")
+                put("dimension", agent.client.level?.dimension()?.identifier()?.toString() ?: "unknown")
                 put("biome", agent.worldReader.getBiome())
                 put("time", agent.worldReader.getTimeOfDayName())
                 put("weather", agent.worldReader.getWeather())
@@ -148,6 +179,23 @@ object ApiRoutes {
                     put("home", "${h.name} ${h.pos.shortText(true)}")
                 }
             })
+        }
+
+        route("/api/world/tile", authKey, "GET") { ex ->
+            val scope = ex.requestHeaders.getFirst("X-Operator-Scope") ?: throw BadRequest("Missing world scope")
+            val dimension = ex.query("dimension") ?: throw BadRequest("Missing dimension")
+            fun region(key: String) = ex.query(key)?.toIntOrNull()?.takeIf { it in -58594..58593 }
+                ?: throw BadRequest("Invalid region coordinate")
+            val x = region("x")
+            val z = region("z")
+            fun matches() = scope == agent.operator.scope && dimension == agent.client.level?.dimension()?.identifier()?.toString()
+            val source = runBlocking { onMainThread { if (matches()) JourneyMapTiles.source(agent.client) else null } }
+            val tile = source?.let { JourneyMapTiles.tile(it, x, z) }
+            ex.responseHeaders.set("Cache-Control", "no-store")
+            if (tile == null || !matches()) return@route sendError(ex, 404, "Surface tile unavailable")
+            ex.responseHeaders.set("Content-Type", "image/png")
+            ex.sendResponseHeaders(200, tile.size.toLong())
+            ex.responseBody.use { it.write(tile) }
         }
 
         route("/api/inventory", authKey, "GET") { ex -> sendText(ex, 200, agent.botState.getInventoryText()) }
@@ -185,7 +233,7 @@ object ApiRoutes {
             })
         }
 
-        val planner = PlanningService(agent.budget) { LlmProvider.create(it) }
+        val planner = agent.planner
         route("/api/plan", authKey, "POST") { ex ->
             val type = ex.requestHeaders.getFirst("Content-Type")?.substringBefore(';')?.trim()
             if (!type.equals("application/json", ignoreCase = true)) {
@@ -193,13 +241,43 @@ object ApiRoutes {
             }
             val body = ex.requestBody.readNBytes(PlanningService.MAX_BYTES + 1)
             val requestId = ex.requestHeaders.getFirst("X-Plan-Request")
-            val result = runBlocking { planner.plan(agent.llmConfig, body, requestId) }
+            val scope = ex.requestHeaders.getFirst("X-Operator-Scope")
+            val snapshot = if (scope == null) null else {
+                runBlocking { onMainThread { if (agent.operator.scope == scope) agent.operator.snapshot() else null } }
+                    ?: return@route sendError(ex, 409, "World changed. Review your draft before sending.")
+            }
+            val result = runBlocking { planner.plan(agent.llmConfig, body, requestId, snapshot) }
             sendJson(ex, result.status, result.body)
         }
 
         route("/api/plan/cancel", authKey, "POST") { ex ->
             val requestId = ex.requestHeaders.getFirst("X-Plan-Request") ?: throw BadRequest("Missing request ID")
             sendJson(ex, 200, buildJsonObject { put("cancelled", planner.cancel(requestId)) })
+        }
+
+        route("/api/operator", authKey, "POST") { ex ->
+            val scope = ex.requestHeaders.getFirst("X-Operator-Scope") ?: throw BadRequest("Missing world scope")
+            val message = ex.jsonBody().required("message").trim()
+            if (message.isEmpty() || message.length > OperatorSession.MAX_GOAL_LENGTH)
+                throw BadRequest("Enter a goal of 1 to ${OperatorSession.MAX_GOAL_LENGTH} characters.")
+            val error = runBlocking {
+                onMainThread {
+                    val error = agent.operator.goalError(scope)
+                    if (error == null) agent.operator.runGoal(message)
+                    error
+                }
+            }
+            if (error != null) return@route sendError(ex, 409, error)
+            sendJson(ex, 202, buildJsonObject { put("status", "accepted"); put("goal", message) })
+        }
+
+        route("/api/worker/refresh", authKey, "POST") { ex ->
+            val scope = ex.requestHeaders.getFirst("X-Operator-Scope") ?: throw BadRequest("Missing world scope")
+            val scheduled = runBlocking {
+                onMainThread { scope == agent.operator.scope && agent.taskLoop.requestContextRefresh() }
+            }
+            if (!scheduled) return@route sendError(ex, 409, "No active worker in this world.")
+            sendJson(ex, 202, """{"status":"scheduled"}""")
         }
 
         route("/api/chat", authKey, "POST") { ex ->
@@ -210,50 +288,43 @@ object ApiRoutes {
 
         route("/api/goal", authKey, "POST") { ex ->
             val goal = ex.jsonBody().required("goal")
-            agent.maybeInferPlaystyle(goal)
-            agent.selfPrompter.start(goal)
-            if (config.behavior.brainEnabled) agent.brain.onGoalRequest(goal)
+            runBlocking { onMainThread {
+                if (agent.disconnected) throw BadRequest("Disconnected")
+                if (config.behavior.brainEnabled) agent.operator.runGoal(goal)
+                else {
+                    agent.maybeInferPlaystyle(goal)
+                    agent.selfPrompter.start(goal)
+                }
+            } }
             sendJson(ex, 200, """{"status":"goal set"}""")
         }
 
         route("/api/brain/directive", authKey, "POST") { ex ->
             val body = ex.jsonBody()
             val tools = body.str("tools")?.split(',')?.map { it.trim() }?.filter { it.isNotBlank() }?.toSet()?.ifEmpty { null }
-            agent.submitDirective(TaskDirective(
+            val directive = TaskDirective(
                 objective = body.required("objective"),
                 briefing = body.str("briefing") ?: "",
                 directive = body.str("approach") ?: "",
                 allowedTools = tools,
                 modelId = body.str("model")?.trim()?.ifBlank { null }
-            ))
+            )
+            runBlocking { onMainThread {
+                if (agent.disconnected) throw BadRequest("Disconnected")
+                agent.brain.preempt()
+                agent.planner.cancelBrief()
+                agent.submitDirective(directive)
+            } }
             BrainEventBus.emit("dashboard_directive", mapOf("objective" to body.required("objective")))
             sendJson(ex, 200, """{"status":"directive submitted"}""")
         }
 
         route("/api/goals", authKey, "GET") { ex ->
-            sendJson(ex, 200, buildJsonArray {
-                for (goal in agent.goalManager.getAllGoals()) addJsonObject {
-                    put("id", goal.id)
-                    put("description", goal.description)
-                    put("priority", goal.priority)
-                    put("status", goal.status.name)
-                    goal.waitingOn?.let { put("waitingOn", it) }
-                    putJsonArray("subGoals") {
-                        for (sub in goal.subGoals) addJsonObject {
-                            put("id", sub.id)
-                            put("description", sub.description)
-                            put("status", sub.status.name)
-                            sub.waitingOn?.let { put("waitingOn", it) }
-                        }
-                    }
-                    goal.progressLog.lastOrNull()?.let { put("lastProgress", it) }
-                }
-            })
+            sendJson(ex, 200, goalsJson(agent.goalManager.getAllGoals()))
         }
 
         route("/api/stop", authKey) { ex ->
-            agent.stopTask()
-            agent.selfPrompter.stop()
+            runBlocking { onMainThread { agent.operator.stop() } }
             sendJson(ex, 200, """{"status":"stopped"}""")
         }
 
@@ -436,7 +507,7 @@ object ApiRoutes {
         }
 
         route("/api/brain/history", authKey, "GET") { ex ->
-            val events = BrainEventBus.getRecentEvents(ex.query("since")?.toLongOrNull() ?: 0)
+            val events = BrainEventBus.getRecentEvents(maxOf(agent.firstEventBoundary, ex.query("since")?.toLongOrNull() ?: 0))
             sendJson(ex, 200, buildJsonArray { events.forEach { add(WireJson.encodeToJsonElement(BrainEvent.serializer(), it)) } })
         }
 

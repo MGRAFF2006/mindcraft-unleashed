@@ -12,6 +12,23 @@ object CraftGrid {
         return recipe.ingredients.sumOf { it.perCraft } > 4
     }
 
+    // Never start another table acquisition or a partial chain to restock a placed table.
+    internal fun refillAfterPlacement(
+        plan: CraftPlanner.Plan, recipeFor: (Identifier) -> CraftPlanner.Recipe?
+    ): List<CraftStep> {
+        if (plan !is CraftPlanner.Plan.Ready) return emptyList()
+        return plan.steps.takeIf { steps ->
+            steps.all { recipeFor(it.item)?.let(::needsTable) == false }
+        }.orEmpty()
+    }
+
+    internal fun ingredientLabel(ingredient: CraftPlanner.Ingredient): String {
+        val choices = ingredient.accepted
+        if (choices.size == 1) return choices.first().path
+        if (choices.all { it.path.endsWith("_planks") }) return "compatible planks"
+        return choices.joinToString(" or ", limit = 3) { it.path }
+    }
+
     fun cells(recipe: CraftPlanner.Recipe, gridSize: Int): List<GridCell> {
         val shaped = recipe.shaped
         if (shaped != null) {

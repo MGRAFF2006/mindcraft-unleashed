@@ -9,15 +9,40 @@ import org.mindcraftce.mindcraftUnleashed.core.config.PlaystyleSnapshot
 import org.slf4j.LoggerFactory
 import java.nio.file.Path
 import java.time.Instant
+import java.util.Base64
+import java.util.UUID
+import net.minecraft.world.level.storage.LevelResource
+import org.mindcraftce.mindcraftUnleashed.client.agent.OperatorSession
 import kotlin.io.path.*
 
 class BotStorage(private val agent: Agent) {
     private val logger = LoggerFactory.getLogger("MindcraftStorage")
 
-    private val stateFile: Path
-        get() = agent.dataDir.resolve("bot-state.json")
+    // Pin the destination at join. Minecraft can clear its server reference before disconnect.
+    private val directory = worldDirectory(
+        agent.client.singleplayerServer?.getWorldPath(LevelResource.ROOT)?.normalize()?.fileName?.toString(),
+        agent.client.currentServer?.ip
+    )
+    private val stateFile = statePath(agent.dataDir, directory, agent.config.server.persistAgentState)
+
+    companion object {
+        internal fun statePath(root: Path, directory: String, persist: Boolean): Path? =
+            if (persist) root.resolve("worlds").resolve(directory).resolve("bot-state.json") else null
+
+        // Match existing per-world saves. Never import an unscoped save into an arbitrary server.
+        internal fun worldDirectory(save: String?, server: String?): String {
+            val identity = when {
+                !save.isNullOrBlank() -> "save:$save"
+                !server.isNullOrBlank() -> "server:$server"
+                else -> return "temporary-" + UUID.randomUUID()
+            }
+            val key = Base64.getUrlEncoder().withoutPadding().encodeToString(identity.toByteArray())
+            return if (key.length <= 240) key else "long-" + OperatorSession.scopeFor(save, server)
+        }
+    }
 
     fun save() {
+        if (stateFile == null) return
         try {
             val state = BotStateData(
                 version = 7,
@@ -41,7 +66,7 @@ class BotStorage(private val agent: Agent) {
     }
 
     fun loadIfExists() {
-        if (!stateFile.exists()) return
+        if (stateFile == null || !stateFile.exists()) return
         try {
             val state = FileJson.decodeFromString(BotStateData.serializer(), stateFile.readText())
             agent.memoryBank.loadFromJson(state.memoryBank)

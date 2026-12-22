@@ -31,30 +31,67 @@ internal suspend fun <T> awaitWithCancelGrace(job: Deferred<T>, graceMs: Long = 
     return job.await()
 }
 
+// Include actions waiting for safety or the execution lock in Stop's cancellation boundary.
+internal class ActionGate {
+    private var generation = 0L
+    @Volatile var current: Job? = null
+        private set
+
+    @Synchronized fun ticket() = ++generation
+
+    @Synchronized fun interrupt() {
+        generation++
+        current?.cancel()
+    }
+
+    @Synchronized fun replacePrevious(ticket: Long): Boolean {
+        if (ticket != generation) return false
+        current?.cancel()
+        return true
+    }
+
+    @Synchronized fun register(ticket: Long, job: Job): Boolean {
+        if (ticket != generation) {
+            job.cancel()
+            return false
+        }
+        current = job
+        return true
+    }
+
+    @Synchronized fun clear(job: Job) {
+        if (current === job) current = null
+    }
+}
+
 class ActionManager(private val agent: Agent) {
     private val logger = LoggerFactory.getLogger("MindcraftAction")
     private val executeLock = Mutex()
-    @Volatile private var currentJob: Job? = null
+    private val gate = ActionGate()
     @Volatile private var currentActionName: String? = null
     @Volatile private var startedAtMs = 0L
 
-    val isBusy: Boolean get() = currentJob?.isActive == true
+    val isBusy: Boolean get() = gate.current?.isActive == true
     val currentAction: String? get() = currentActionName
 
     val currentActionAgeMs: Long
         get() = if (isBusy && startedAtMs != 0L) System.currentTimeMillis() - startedAtMs else -1L
 
     suspend fun execute(tool: Tool, args: Map<String, Any?>): ToolResult {
+        fun interrupted() = ToolResult.cancelled("Action '${tool.name}' was interrupted", ToolCodes.INTERRUPTED)
+        val ticket = gate.ticket()
         agent.modeRunner.awaitSafetyIdle()
-        interrupt()
+        if (!gate.replacePrevious(ticket)) return interrupted()
+        cancelBaritone()
         return executeLock.withLock {
-            BrainEventBus.emit("action_start", mapOf("action_name" to tool.name, "args" to args.toString()))
             val idleTimeout = tool.timeoutFor(agent, args).takeIf { it > 0 } ?: agent.config.behavior.actionTimeoutMs
             // on agent.scope so a stuck cleanup can be abandoned
-            val job = agent.scope.async { tool.perform(agent, args) }
-            currentJob = job
+            val job = agent.scope.async(start = CoroutineStart.LAZY) { tool.perform(agent, args) }
+            if (!gate.register(ticket, job)) return@withLock interrupted()
             currentActionName = tool.name
             startedAtMs = System.currentTimeMillis()
+            BrainEventBus.emit("action_start", mapOf("action_name" to tool.name, "args" to args.toString()))
+            job.start()
             coroutineScope {
                 var timedOut = false
                 val watchdog = launch {
@@ -77,7 +114,7 @@ class ActionManager(private val agent: Agent) {
                     result
                 } catch (e: CancellationException) {
                     job.cancel()
-                    if (currentJob === job) cancelBaritone()
+                    if (gate.current === job) cancelBaritone()
                     if (e is ActionAbandonedException) {
                         logger.warn("Action '{}' ignored cancellation for {}ms, abandoning wait", tool.name, CANCEL_GRACE_MS)
                     }
@@ -88,17 +125,15 @@ class ActionManager(private val agent: Agent) {
                     if (timedOut) ToolResult.failed(msg, ToolCodes.ACTION_TIMEOUT) else ToolResult.cancelled(msg, ToolCodes.INTERRUPTED)
                 } finally {
                     watchdog.cancel()
-                    if (currentJob === job) {
-                        currentJob = null
-                        currentActionName = null
-                    }
+                    gate.clear(job)
+                    currentActionName = null
                 }
             }
         }
     }
 
     fun interrupt() {
-        currentJob?.cancel()
+        gate.interrupt()
         cancelBaritone()
     }
 

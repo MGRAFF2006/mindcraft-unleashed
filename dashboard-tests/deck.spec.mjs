@@ -32,6 +32,7 @@ const button = (page, name) => page.getByRole('button', { name, exact: true });
 const textbox = (page, name) => page.getByRole('textbox', { name, exact: true });
 
 test('dropped streams reconnect once and render tokens, actions and interventions once', async ({ page, deck }) => {
+  await button(page, 'Activity').click();
   for (let count = 2; count <= 3; count++) {
     deck.disconnect();
     await expect.poll(() => deck.connections, { timeout: 8000 }).toBe(count);
@@ -62,78 +63,16 @@ test('dropped streams reconnect once and render tokens, actions and intervention
   expect(deck.connections).toBe(3);
 
   await page.reload();
+  await button(page, 'Activity').click();
   await expect(page.getByText('collectBlock', { exact: true })).toBeVisible();
   await expect(skip).toHaveCount(0);
 });
 
-test('two plans stay separate from each other and Main until an edited handoff', async ({ page, deck }) => {
-  const first = 'Plan a cabin';
-  const second = 'Plan a bridge';
-  const roof = deck.reply;
-  const ask = async prompt => {
-    await textbox(page, 'Planning message').fill(prompt);
-    await button(page, 'Ask planner').click();
-    await expect(page.getByText(deck.reply, { exact: true })).toBeVisible();
-  };
-
-  let finish;
-  deck.reply = new Promise(resolve => { finish = resolve; });
-  await button(page, 'New plan').click();
-  await textbox(page, 'Planning message').fill(first);
-  await button(page, 'Ask planner').click();
-  await expect.poll(() => deck.posts.length).toBe(1);
-
-  await button(page, 'New plan').click();
-  await textbox(page, 'Planning message').fill(second);
-  await expect(button(page, 'Ask planner')).toBeDisabled();
-  finish(roof);
-  await expect(button(page, first)).toBeVisible();
-  await expect(textbox(page, 'Planning message')).toHaveValue(second);
-  deck.reply = 'Start with the center pillar.';
-  await ask(second);
-  await expect(page.getByText(roof)).toHaveCount(0);
-  await button(page, 'Main').click();
-  await expect(page.getByText(deck.reply)).toHaveCount(0);
-  await expect(page.getByText(roof)).toHaveCount(0);
-
-  await page.reload();
-  await button(page, first).click();
-  await expect(page.getByText(roof)).toBeVisible();
-  deck.reply = 'Use a steep gable.';
-  await ask('Which shape?');
-  expect(deck.posts.map(p => p.path)).toEqual(['/api/plan', '/api/plan', '/api/plan']);
-  const user = content => ({ role: 'user', content });
-  expect(deck.posts.map(p => p.body.messages)).toEqual([
-    [user(first)],
-    [user(second)],
-    [user(first), { role: 'assistant', content: roof }, user('Which shape?')],
-  ]);
-
-  await button(page, 'Review handoff').last().click();
-  const task = textbox(page, 'Main task');
-  await expect(task).toHaveValue(deck.reply);
-  const objective = 'Build only the spruce roof.';
-  await task.fill(objective);
-  deck.pause('before-handoff');
-  const review = page.getByText('Review craftRecipe in Main');
-  await expect(review).toBeVisible();
-  await button(page, 'Send to Main').click();
-  await expect(page.getByRole('dialog').getByRole('alert')).toContainText('pending action');
-  expect(deck.posts).toHaveLength(3);
-  deck.resolve('SKIP');
-  await expect(review).toHaveCount(0);
-  await button(page, 'Send to Main').click();
-  await expect.poll(() => deck.posts.slice(3)).toEqual([{ path: '/api/brain/directive', body: { objective } }]);
-  await expect(textbox(page, 'Task')).toBeVisible();
-  await expect(page.getByText(roof)).toHaveCount(0);
-});
-
 test('a failed plan stays editable and retry sends the prompt once', async ({ page, deck }) => {
   deck.reply = null;
-  await button(page, 'New plan').click();
-  const input = textbox(page, 'Planning message');
+  const input = textbox(page, 'Message');
   await input.fill('Which wood?');
-  await button(page, 'Ask planner').click();
+  await button(page, 'Discuss').click();
   await expect(button(page, 'Retry')).toBeVisible();
   await expect(input).toHaveValue('Which wood?');
   deck.reply = 'Oak.';
@@ -144,7 +83,7 @@ test('a failed plan stays editable and retry sends the prompt once', async ({ pa
   }));
 });
 
-test('Main sends a local directive, pauses, resumes and stops without chat', async ({ page, deck }) => {
+test('a reviewed goal goes to the coordinator and controls stay independent of chat', async ({ page, deck }) => {
   const item = page.getByText('Oak Log', { exact: true });
   await expect(item).toBeVisible();
   await expect(page.getByText('×12', { exact: true })).toBeVisible();
@@ -153,37 +92,22 @@ test('Main sends a local directive, pauses, resumes and stops without chat', asy
   await button(page, 'Inventory').click();
   await expect(item).toBeVisible();
   const objective = 'Collect four oak logs';
-  await textbox(page, 'Task').fill(objective);
-  await button(page, 'Send task').click();
-  await expect(textbox(page, 'Task')).toBeEmpty();
+  await textbox(page, 'Message').fill(objective);
+  await button(page, 'Review goal').click();
+  await button(page, 'Run goal').click();
+  await expect(textbox(page, 'Message')).toBeEmpty();
   await button(page, 'Pause').click();
   await button(page, 'Resume').click();
   await expect(button(page, 'Pause')).toBeVisible();
   await button(page, 'Stop').click();
   await expect.poll(() => deck.posts.map(p => p.path)).toEqual([
-    '/api/brain/directive', '/api/brain/pause', '/api/brain/unpause', '/api/stop',
+    '/api/operator', '/api/brain/pause', '/api/brain/unpause', '/api/stop',
   ]);
-  expect(deck.posts[0].body).toEqual({ objective });
-});
-
-test('phone layout keeps planning and task controls reachable', async ({ page, deck }) => {
-  await page.setViewportSize({ width: 375, height: 720 });
-  await expect(textbox(page, 'Task')).toBeInViewport();
-  await button(page, 'Toggle navigation').click();
-  await button(page, 'New plan').click();
-  const message = textbox(page, 'Planning message');
-  await message.fill('What resources should I gather?');
-  deck.reply = 'Oak. '.repeat(80) + 'x'.repeat(120);
-  await button(page, 'Ask planner').click();
-  await expect(button(page, 'Review handoff')).toBeVisible();
-  await expect(message).toBeInViewport();
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
-  await button(page, 'Toggle navigation').click();
-  await button(page, 'Main').click();
-  await expect(textbox(page, 'Task')).toBeInViewport();
+  expect(deck.posts[0].body).toEqual({ message: objective });
 });
 
 test('a resolution during a disconnect clears the prompt and replay overlaps live history only once', async ({ page, deck }) => {
+  await button(page, 'Activity').click();
   deck.pause('offline');
   await expect(button(page, 'Skip')).toBeVisible();
   deck.disconnect();
@@ -225,6 +149,7 @@ test('Stop stays available while the stream is reconnecting', async ({ page, dec
 });
 
 test('hidden Brain tokens never evict tasks and blocked actions are identified', async ({ page, deck }) => {
+  await button(page, 'Activity').click();
   deck.emit('dashboard_directive', { objective: 'Find iron.' });
   await expect(page.getByText('Find iron.')).toBeVisible();
   for (let i = 0; i < 510; i++) deck.emit('brain_token', { text: 'hidden' });
@@ -238,10 +163,9 @@ test('hidden Brain tokens never evict tasks and blocked actions are identified',
 test('cancelling a plan only targets the pending request and keeps its draft', async ({ page, deck }) => {
   let finish;
   deck.reply = new Promise(resolve => { finish = resolve; });
-  await button(page, 'New plan').click();
-  const input = textbox(page, 'Planning message');
+  const input = textbox(page, 'Message');
   await input.fill('Which route is shorter?');
-  await button(page, 'Ask planner').click();
+  await button(page, 'Discuss').click();
   await expect.poll(() => deck.requestId).toBeTruthy();
   await button(page, 'Cancel request').click();
   await expect.poll(() => deck.cancelled).toBe(deck.requestId);
@@ -251,21 +175,359 @@ test('cancelling a plan only targets the pending request and keeps its draft', a
   expect(deck.posts.map(post => post.path)).toEqual(['/api/plan', '/api/plan/cancel']);
 });
 
-test('finishing a slow Main submission leaves the selected plan and its draft intact', async ({ page, deck }) => {
-  let release;
-  const wait = new Promise(resolve => { release = resolve; });
-  await page.route('**/api/brain/directive', async route => {
-    await wait;
-    await route.continue();
-  });
-  await textbox(page, 'Task').fill('Gather oak');
-  await button(page, 'Send task').click();
-  await button(page, 'New plan').click();
-  const input = textbox(page, 'Planning message');
-  await input.fill('Bridge design');
-  release();
+test('one saved discussion shares only the reviewed goal with the player', async ({ page, deck }) => {
+  const prompt = 'Plan a cabin. My private notes stay here.';
+  const reply = deck.reply;
+  const input = textbox(page, 'Message');
+  await input.fill(prompt);
+  await input.press('Enter');
+  await expect(page.getByText(reply, { exact: true })).toBeVisible();
+  expect(deck.posts.map(p => p.path)).toEqual(['/api/plan']);
+  await page.reload();
+  await expect(page.getByText(reply, { exact: true })).toBeVisible();
+  deck.reply = 'Start with the roof.';
+  await input.fill('Which part first?');
+  await button(page, 'Discuss').click();
+  await expect(page.getByText(deck.reply, { exact: true })).toBeVisible();
+  expect(deck.posts[1].body.messages).toEqual([
+    { role: 'user', content: prompt }, { role: 'assistant', content: reply },
+    { role: 'user', content: 'Which part first?' },
+  ]);
+  await input.fill('Next question');
+  await page.locator('.plan-reply').last().getByRole('button', { name: 'Review goal' }).click();
+  const goal = textbox(page, 'Goal');
+  await expect(goal).toHaveValue(deck.reply);
+  const message = 'Build a spruce roof over the door.';
+  await goal.fill(message);
+  deck.pause('before-handoff');
+  await expect(button(page, 'Run goal')).toBeDisabled();
+  await expect(page.getByRole('dialog')).toContainText('pending action');
+  deck.resolve('SKIP');
+  await button(page, 'Run goal').click();
+  await expect(page.getByText('Goal accepted for planning.')).toBeVisible();
+  await expect(input).toHaveValue('Next question');
+  expect(deck.posts.slice(2)).toEqual([{ path: '/api/operator', body: { message } }]);
+  deck.emit('tool_call', { tool_call_id: 'a', tool_name: 'secretTool', arguments: '{}' });
+  await expect(page.getByText('secretTool')).toHaveCount(0);
+  await button(page, 'Activity').click();
+  await expect(page.getByText('secretTool')).toBeVisible();
+  await button(page, 'Conversation').click();
+  await expect(input).toHaveValue('Next question');
+  await input.fill('Remember the door?');
+  await button(page, 'Discuss').click();
+  await expect.poll(() => deck.posts.length).toBe(4);
+  expect(deck.posts.at(-1).body.messages.at(-2)).toEqual({ role: 'assistant', content: 'Goal accepted for planning.' });
+});
+
+test('world changes isolate drafts and reject stale goal submissions', async ({ page, deck }) => {
+  const input = textbox(page, 'Message');
+  await input.fill('Private in world A');
+  await button(page, 'Review goal').click();
+  deck.status.operatorScope = 'world-b';
+  await button(page, 'Run goal').click();
   await expect.poll(() => deck.posts.length).toBe(1);
-  await expect(input).toHaveValue('Bridge design');
-  await button(page, 'Main').click();
-  await expect(textbox(page, 'Task')).toBeEmpty();
+  expect(deck.status.goal).toBeUndefined();
+  await page.reload();
+  await expect(input).toBeEnabled();
+  await expect(input).toBeEmpty();
+  await input.fill('Private in world B');
+  await button(page, 'Discuss').click();
+  await expect(page.getByText(deck.reply, { exact: true })).toBeVisible();
+  expect(deck.posts.at(-1).body.messages).toEqual([{ role: 'user', content: 'Private in world B' }]);
+  deck.status.operatorScope = 'world-a';
+  await page.reload();
+  await expect(input).toHaveValue('Private in world A');
+  await expect(page.getByText(deck.reply, { exact: true })).toHaveCount(0);
+});
+
+test('progress and worker refresh leave the saved conversation alone', async ({ page, deck }) => {
+  deck.status.objective = 'Smelt three iron ingots';
+  deck.goals.push({ id: 'a', status: 'ACTIVE', description: 'Reach the Nether', lastProgress: 'Found iron',
+    subGoals: [{ id:'s', status:'COMPLETED', description:'Mine iron' }, { id:'t', status:'ACTIVE', description:'Craft a bucket' }] });
+  await page.reload();
+  const progress = page.getByRole('region', { name: 'Current work' });
+  await expect(progress).toContainText('Reach the Nether');
+  await expect(progress).toContainText('Smelt three iron ingots');
+  await expect(progress).toContainText('1 / 2 done');
+  await expect(progress).toContainText('Found iron');
+  await textbox(page, 'Message').fill('How do we get there?');
+  await button(page, 'Discuss').click();
+  await expect(page.getByText(deck.reply, { exact: true })).toBeVisible();
+  await button(page, 'Session').click();
+  await button(page, 'Refresh worker').click();
+  await expect(page.getByText('Refresh scheduled.')).toBeVisible();
+  await expect(page.getByText(deck.reply, { exact: true })).toBeVisible();
+  expect(deck.posts.at(-1)).toEqual({ path: '/api/worker/refresh', body: {} });
+  await button(page, 'Clear conversation').click();
+  await button(page, 'Delete permanently').click();
+  await page.reload();
+  await expect(progress).toContainText('Found iron');
+  await expect(page.getByText(deck.reply, { exact: true })).toHaveCount(0);
+  expect(deck.posts.map(p => p.path)).toEqual(['/api/plan', '/api/worker/refresh']);
+});
+
+test('old browser plans stay accessible but are excluded from discussion', async ({ page, deck }) => {
+  await page.evaluate(() => localStorage.setItem('mindcraft.plans.v1:"Birch":abc', JSON.stringify({
+    id: 'abc', title: 'Bridge', draft: 'Original draft',
+    messages: [{ role: 'user', content: 'A new bridge' }, { role: 'assistant', content: 'Use granite' }],
+  })));
+  await page.reload();
+  await page.getByText('Earlier plans').click();
+  await button(page, 'Bridge').click();
+  await expect(page.getByText('Use granite')).toBeVisible();
+  await expect(page.getByText('Original draft')).toBeVisible();
+  await button(page, 'Conversation').click();
+  await textbox(page, 'Message').fill('How do we make glass?');
+  await button(page, 'Discuss').click();
+  await expect(page.getByText(deck.reply, { exact: true })).toBeVisible();
+  expect(deck.posts[0].body.messages).toEqual([{ role: 'user', content: 'How do we make glass?' }]);
+});
+
+test('phone layout keeps the conversation and active controls within reach', async ({ page, deck }) => {
+  await page.setViewportSize({ width: 375, height: 720 });
+  deck.status.goal = 'Long goal '.repeat(60);
+  await page.reload();
+  const input = textbox(page, 'Message');
+  await expect(input).toBeInViewport();
+  await input.fill('How do we gather wood?');
+  deck.reply = 'Oak. '.repeat(80) + 'x'.repeat(120);
+  await button(page, 'Discuss').click();
+  await expect(page.locator('.plan-reply')).toContainText('Oak.');
+  await expect(input).toBeInViewport();
+  await expect(button(page, 'Stop')).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+  await button(page, 'Toggle navigation').click();
+  await button(page, 'Player').click();
+  await expect(page.getByText('Oak Log')).toBeInViewport();
+});
+
+test('goal review protects a running goal and keeps oversized messages editable', async ({ page, deck }) => {
+  deck.status.goal = 'Gather stone';
+  deck.status.planning = true;
+  await page.reload();
+  await expect(page.getByText('Planning', { exact: true })).toBeVisible();
+  const draft = 'A'.repeat(4001);
+  await textbox(page, 'Message').fill(draft);
+  await button(page, 'Review goal').click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('current goal will pause');
+  await expect(dialog).toContainText('4000');
+  await expect(button(page, 'Run goal')).toBeDisabled();
+  await textbox(page, 'Goal').fill('Gather stone');
+  await expect(dialog).not.toContainText('current goal will pause');
+  await expect(button(page, 'Run goal')).toBeEnabled();
+  await button(page, 'Cancel').click();
+  await expect(textbox(page, 'Message')).toHaveValue(draft);
+  expect(deck.posts).toHaveLength(0);
+});
+
+test('inventory exposes durability and remains usable with long item names', async ({ page, deck }) => {
+  await page.route('**/api/inventory.json', route => route.fulfill({ json: [
+    { slot:0, id:'wooden_axe', name:'Wooden Axe', durability:54, maxDurability:59, count:1 },
+    { slot:1, id:'oak_log', name:'Oak'.repeat(48), count:64 },
+  ] }));
+  await page.reload();
+  await expect(page.getByRole('progressbar', { name:'Durability' })).toHaveJSProperty('value', 54);
+  await expect(page.getByText('×64')).toBeInViewport();
+  expect(await page.locator('.inspect-body').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
+async function mapTiles(page, deck) {
+  const tile = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 512;
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#52754d';
+    context.fillRect(0, 0, 400, 512);
+    return canvas.toDataURL().split(',')[1];
+  });
+  const calls = [];
+  await page.route('**/api/world/tile?*', async route => {
+    const request = route.request();
+    const query = Object.fromEntries(new URL(request.url()).searchParams);
+    calls.push({ query, scope: request.headers()['x-operator-scope'], auth: request.headers().authorization });
+    if (deck.noTiles) return route.fulfill({ status:404 });
+    return route.fulfill({ contentType:'image/png', body:Buffer.from(tile, 'base64') });
+  });
+  deck.status.journeyMap = true;
+  await page.reload();
+  if (page.viewportSize().width <= 1000) await button(page, 'Toggle navigation').click();
+  await button(page, 'World').click();
+  return calls;
+}
+
+test('world map uses scoped private tiles, signed regions, pan, zoom and live follow', async ({ page, deck }) => {
+  deck.status.position = { x:-256.1, y:64, z:768.5 };
+  deck.status.dimension = 'minecraft:the_end';
+  const calls = await mapTiles(page, deck);
+  const viewport = page.getByRole('region', { name:/World map/ });
+  await expect(viewport.locator('img')).toHaveCount(1);
+  expect(calls).toEqual([{ query:{ x:'-1', z:'1', dimension:'minecraft:the_end' }, scope:'world-a', auth:'Bearer fixture' }]);
+  await expect(page.getByText('X -257', { exact:true })).toBeVisible();
+  await expect(page.getByText('Z 768', { exact:true })).toBeVisible();
+  await button(page, 'Zoom in').click();
+  await expect(page.getByText('8 blocks')).toBeVisible();
+  await viewport.press('ArrowRight');
+  await expect(page.getByText('X -247', { exact:true })).toBeVisible();
+  const bounds = await viewport.boundingBox();
+  await page.mouse.move(bounds.x + 100, bounds.y + 100);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + 100, bounds.y + 180);
+  await page.mouse.up();
+  await expect(page.getByText('Z 758', { exact:true })).toBeVisible();
+  await button(page, 'Follow player').click();
+  await expect(page.getByText('X -257', { exact:true })).toBeVisible();
+  deck.status.position.x = -512.5;
+  deck.emit('resumed', {});
+  await expect(page.getByText('X -513', { exact:true })).toBeVisible();
+  await expect(viewport.locator('img')).toHaveCount(2);
+  expect(calls.at(-1).query.x).toBe('-2');
+  const player = page.getByRole('img', { name:'Player Birch' });
+  const marker = await player.boundingBox();
+  expect(marker.x + marker.width / 2).toBeCloseTo(bounds.x + bounds.width / 2, 0);
+  await button(page, 'Nearby & POV').click();
+  await expect(button(page, 'SNAP')).toBeVisible();
+  await expect(viewport).toHaveCount(0);
+});
+
+test('world switches discard old tiles and a missing map automatically opens nearby view', async ({ page, deck }) => {
+  const calls = await mapTiles(page, deck);
+  const viewport = page.getByRole('region', { name:/World map/ });
+  await expect(viewport.locator('img')).toHaveCount(1);
+  const firstUrl = await viewport.locator('img').getAttribute('src');
+  deck.status.operatorScope = 'world-b';
+  deck.status.dimension = 'the_nether';
+  deck.emit('resumed', {});
+  await expect.poll(() => calls.at(-1).scope).toEqual('world-b');
+  expect(calls.at(-1).query.dimension).toBe('the_nether');
+  await expect(viewport.locator('img')).toHaveCount(1);
+  expect(await viewport.locator('img').getAttribute('src')).not.toEqual(firstUrl);
+  deck.noTiles = true;
+  deck.status.dimension = 'the_end';
+  deck.emit('resumed', {});
+  await expect(page.getByText(/No map tiles available/)).toBeVisible();
+  await expect(button(page, 'SNAP')).toBeVisible();
+  deck.noTiles = false;
+  await button(page, 'JourneyMap').click();
+  await expect(viewport.locator('img')).toHaveCount(1);
+  deck.status.journeyMap = false;
+  deck.emit('resumed', {});
+  await expect(button(page, 'JourneyMap')).toHaveCount(0);
+  await expect(button(page, 'SNAP')).toBeVisible();
+});
+
+test('the mobile world map limits loaded regions and fits the available screen', async ({ page, deck }) => {
+  await page.setViewportSize({ width:375, height:720 });
+  deck.status.position = { x:0, y:70, z:0 };
+  const calls = await mapTiles(page, deck);
+  const viewport = page.getByRole('region', { name:/World map/ });
+  await expect(viewport.locator('img')).toHaveCount(4);
+  await expect(button(page, 'Follow player')).toBeInViewport();
+  for (let n = 0; n < 3; n++) await button(page, 'Zoom out').click();
+  await expect(button(page, 'Zoom out')).toBeDisabled();
+  const bounds = await viewport.boundingBox();
+  const visible = 4 * Math.ceil(bounds.height / 512) * Math.ceil(bounds.width / 512);
+  await expect(viewport.locator('img')).toHaveCount(visible);
+  expect(calls).toHaveLength(visible);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+});
+
+test('clearing a first pending discussion in another tab prevents its reply from restoring it', async ({ page, deck }) => {
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  let finish;
+  deck.reply = new Promise(resolve => { finish = resolve; });
+  const question = 'Private plan for the first day';
+  await textbox(page, 'Message').fill(question);
+  await button(page, 'Discuss').click();
+  await expect.poll(() => deck.requestId).toBeTruthy();
+  await expect(textbox(other, 'Message')).toHaveValue(question);
+  await button(other, 'Clear conversation').click();
+  await button(other, 'Delete permanently').click();
+  await expect(textbox(other, 'Message')).toBeEmpty();
+  finish('Old reply');
+  await expect(button(page, 'Discuss')).toBeVisible();
+  await expect(page.getByText(question)).toHaveCount(0);
+  await other.reload();
+  await expect(textbox(other, 'Message')).toBeEnabled();
+  await expect(other.getByText('Old reply')).toHaveCount(0);
+  await expect(other.getByText(question)).toHaveCount(0);
+});
+
+test('accepting a reviewed goal preserves a newer draft from another tab', async ({ page, deck }) => {
+  const other = await page.context().newPage();
+  await other.goto(page.url());
+  const first = 'Build a safe house';
+  const next = 'Look for a village';
+  await textbox(page, 'Message').fill(first);
+  await button(page, 'Review goal').click();
+  await expect(textbox(other, 'Message')).toHaveValue(first);
+  await textbox(other, 'Message').fill(next);
+  await expect(page.locator('.plan-composer textarea')).toHaveValue(next);
+  await expect(textbox(page, 'Goal')).toHaveValue(first);
+  await button(page, 'Run goal').click();
+  await expect(page.getByText('Goal accepted for planning.')).toBeVisible();
+  expect(deck.posts).toEqual([{ path:'/api/operator', body:{ message:first } }]);
+  await expect(textbox(page, 'Message')).toHaveValue(next);
+  await other.reload();
+  await expect(textbox(other, 'Message')).toHaveValue(next);
+});
+
+test('typing before a storage event preserves latest messages and respects deletion', async ({ page, deck }) => {
+  const box = textbox(page, 'Message');
+  await box.fill('First draft');
+  // Simulate another tab writing before this tab receives its queued storage event.
+  const key = await page.evaluate(() => {
+    const key = Object.keys(localStorage).find(k => k.endsWith(':operator'));
+    const record = JSON.parse(localStorage.getItem(key));
+    record.revision = 'newer';
+    record.messages = [{ role: 'user', content: 'New goal' }, { role: 'assistant', content: 'Confirmed' }];
+    localStorage.setItem(key, JSON.stringify(record));
+    return key;
+  });
+  await box.fill('Second draft');
+  await expect(page.getByText('Confirmed', { exact: true })).toBeVisible();
+  await page.evaluate(key => localStorage.removeItem(key), key);
+  await box.fill('Third draft');
+  await expect(page.getByText('Confirmed', { exact: true })).toHaveCount(0);
+  await page.reload();
+  await expect(box).toHaveValue('Third draft');
+  await expect(page.getByText('Confirmed', { exact: true })).toHaveCount(0);
+});
+
+test('a new build reloads the connected deck once after review and restores the map and draft', async ({ page, deck }) => {
+  deck.status.commit = '123abcd111';
+  await mapTiles(page, deck);
+  await expect(page.getByText('Build 123abcd')).toBeVisible();
+  await textbox(page, 'Message').fill('Finish the dock');
+  await button(page, 'Review goal').click();
+  await textbox(page, 'Goal').fill('Unsaved edit');
+  const before = deck.connections;
+  deck.status.commit = '765fedc222';
+  deck.status.action = 'building';
+  const refresh = page.waitForResponse(r => r.url().endsWith('/api/status'));
+  await refresh;
+  await expect(textbox(page, 'Goal')).toHaveValue('Unsaved edit');
+  await button(page, 'Cancel').click();
+  await expect(page.getByText('Build 765fedc')).toBeVisible({ timeout: 10000 });
+  await expect(textbox(page, 'Message')).toHaveValue('Finish the dock');
+  await expect(page.getByRole('region', { name:/World map/ })).toBeVisible();
+  expect(deck.connections).toBe(before + 1);
+  expect(deck.posts).toEqual([]);
+});
+
+test('switching servers replaces progress and goal warnings with the status snapshot', async ({ page, deck }) => {
+  deck.goals = [{ id:'a', status:'ACTIVE', description:'Mine stone', lastProgress:'Found a cave' }];
+  await page.reload();
+  const work = page.getByRole('region', { name:'Current work' });
+  await expect(work).toContainText('Found a cave');
+  await page.route('**/api/goals', route => route.abort());
+  deck.status.operatorScope = 'world-b';
+  deck.goals = [{ id:'b', status:'ACTIVE', description:'Build shelter' }];
+  await expect(work).toContainText('Build shelter', { timeout:8000 });
+  await expect(work).not.toContainText('Found a cave');
+  await textbox(page, 'Message').fill('Mine stone');
+  await button(page, 'Review goal').click();
+  await expect(page.getByRole('dialog')).toContainText('current goal will pause');
+  expect(deck.posts).toHaveLength(0);
 });

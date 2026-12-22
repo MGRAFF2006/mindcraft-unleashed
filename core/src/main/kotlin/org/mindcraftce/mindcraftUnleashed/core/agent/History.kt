@@ -32,6 +32,9 @@ class History(
         const val TRIMMED_LINES = 2
         const val TRIMMED_CHARS = 240
         const val KEPT_OUTCOMES = 16
+        const val WORKER_EXCHANGES = 8
+        const val WORKER_CHARS = 12_000
+        const val WORKER_NOTES = 4
     }
 
     data class ToolOutcome(val name: String, val status: ToolStatus, val code: String?, val blocker: String?, val line: String) {
@@ -149,6 +152,58 @@ class History(
                 "[SYSTEM]: [previous task: $prevObjective; outcome: $outcome]"))
             return outcome
         }
+    }
+
+    // Only the executor uses this short window. Its directive, world state and inventory are
+    // rebuilt by TaskLoop. Never persist the checkpoint as a conversation summary.
+    internal fun refreshWorkerIfNeeded(requested: Boolean, stillCurrent: () -> Boolean = { true }): Boolean = synchronized(lock) {
+        // A retask can compact this same history before we acquire the lock.
+        if (!stillCurrent()) return false
+        val replies = messages.indices.filter { messages[it].role == "assistant" }
+        val toolCount = messages.count { it.role == "tool" }
+        val limit = windowSize().coerceIn(3, WORKER_EXCHANGES)
+        val large = messages.asSequence().filter { it.role != "user" }.sumOf { m ->
+            m.content.orEmpty().length + m.toolCalls.orEmpty().sumOf { it.function.arguments.length }
+        } >= WORKER_CHARS
+        if (!requested && !large && replies.size < limit && toolCount < limit) return false
+
+        // Keep complete exchanges, never split a multi-call assistant reply from its results.
+        // On demand, drop even the latest proposed strategy and carry only observed facts.
+        val cutoff = if (requested || large) messages.size else replies.takeLast(2).firstOrNull() ?: messages.size
+        val tail = messages.drop(cutoff)
+        val retained = if (tail.count { it.role == "tool" } >= limit) emptyList() else tail
+        val earlier = messages.dropLast(retained.size)
+        val observed = outcomes.dropLast(retained.count { it.role == "tool" }).takeLast(FULL_RESULTS)
+        val checkpoint = buildString {
+            appendLine("[Task checkpoint] Reassess the objective from current state. Change approach after a blocked attempt.")
+            for (outcome in observed) {
+                val detail = outcome.blocker ?: outcome.line
+                appendLine("- ${outcome.name} (${outcome.status.wire}) ${detail.take(180)}")
+            }
+        }.trimEnd()
+
+        // Keep steering in the user's own words. Old synthetic nudges and earlier checkpoints
+        // expire, but notes after the last reply haven't been read yet.
+        val lastReply = replies.lastOrNull() ?: -1
+        val steering = earlier.indices.filter {
+            earlier[it].role == "user" && earlier[it].content.orEmpty().startsWith("[BRAIN]:")
+        }.takeLast(WORKER_NOTES)
+        val notes = earlier.filterIndexed { i, m ->
+            val text = m.content.orEmpty()
+            m.role == "user" && when {
+                text.startsWith("[Task checkpoint]") -> false
+                i > lastReply -> true
+                text.startsWith("[SYSTEM]:") -> false
+                text.startsWith("[BRAIN]:") -> i in steering
+                else -> true
+            }
+        }
+        messages.clear()
+        messages.add(ChatMessage("user", checkpoint))
+        messages.addAll(notes)
+        messages.addAll(retained)
+        generation++
+        true
     }
 
     suspend fun foldIfNeeded(midTurn: Boolean = false) {

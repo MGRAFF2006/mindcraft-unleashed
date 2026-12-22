@@ -26,6 +26,8 @@ import org.mindcraftce.mindcraftUnleashed.client.knowledge.Knowledge
 import org.mindcraftce.mindcraftUnleashed.client.knowledge.packdev.PackDevLane
 import org.mindcraftce.mindcraftUnleashed.client.knowledge.research.ResearchBot
 import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
+import org.mindcraftce.mindcraftUnleashed.core.api.PlanningService
+import org.mindcraftce.mindcraftUnleashed.client.llm.LlmProvider
 import org.mindcraftce.mindcraftUnleashed.client.awaitUntil
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.core.config.AgentMode
@@ -119,18 +121,19 @@ class Agent(
     val config: MindcraftConfig,
     val profile: BotProfile,
     val client: Minecraft,
-    configRefs: ConfigRefs = ConfigRefs.NONE
+    val budget: BudgetGuard = createBudget(config, client.gameDirectory.toPath())
 ) : TaskHost<Tool>, BrainHost<Tool> {
     private val logger = LoggerFactory.getLogger("MindcraftAgent")
     override val events = BrainEventBus
+    internal val firstEventBoundary = BrainEventBus.lastEventId
 
-    @Volatile var configRefs: ConfigRefs = configRefs
-        private set
+    val configRefs: ConfigRefs get() = config.references
 
     val gameDir: Path = client.gameDirectory.toPath()
     val dataDir: Path = gameDir.resolve("mindcraft")
 
-    val budget = BudgetGuard({ config.llm.budget }, store = BudgetDayFile(dataDir.resolve("budget.json")), onChange = ::onBudgetChange)
+    internal val planner = PlanningService(budget) { LlmProvider.create(it) }
+    internal val operator = OperatorSession(this)
     override val llmPaused: Boolean get() = budget.paused
 
     // has to exist before llms since it wraps every role's client
@@ -164,7 +167,7 @@ class Agent(
     }
     @Volatile private var decisionService = buildDecisions()
     override val decisions: DecisionService get() = decisionService
-    private val settingsLock = Any()
+    private val settingsLock = config
 
     val worldReader = WorldReader(client)
     val botState = BotState(client, worldReader)
@@ -424,7 +427,7 @@ class Agent(
 
     override val behavior get() = config.behavior
 
-    fun saveConfig() = config.save(gameDir, configRefs)
+    fun saveConfig() = synchronized(settingsLock) { config.save(gameDir) }
 
     fun updateBehavior(transform: (BehaviorConfig) -> BehaviorConfig): BehaviorConfig = synchronized(settingsLock) {
         val prev = config.behavior
@@ -451,16 +454,7 @@ class Agent(
         val next = update.config
         val voiceWas = config.voice
         val behaviorWas = config.behavior
-        config.llm = next.llm
-        config.taskLlm = next.taskLlm
-        config.rpLlm = next.rpLlm
-        config.modelSelection = next.modelSelection
-        config.brainModelSelection = next.brainModelSelection
-        config.rpModelSelection = next.rpModelSelection
-        config.decisions = next.decisions
-        config.voice = next.voice
-        config.behavior = next.behavior
-        configRefs = update.refs
+        config.applySettings(update)
         syncBehaviorSubsystems(behaviorWas, next.behavior)
         if (update.changed.any { it in LLM_SETTING_KEYS }) {
             llms = roster.build(llms)
@@ -529,6 +523,7 @@ class Agent(
     override fun madeProgressWithin(ms: Long) = navigation.madeProgressWithin(ms)
 
     fun start() {
+        worldPulse = null
         navigation.forgetFailedTargets()
         pickups.reset()
         ConfigValidation.warningsFor(config, configRefs.warnings).forEach { logger.warn("Config: {}", it) }
@@ -977,10 +972,10 @@ class Agent(
             route = route,
             intent = intent,
             message = message,
-            busy = currentDirective != null || actionManager.isBusy,
+            busy = currentDirective != null || actionManager.isBusy || brain.isThinking,
             botNames = setOf(profile.name, client.user.name)
         )
-        if (preempt != PreemptReason.NONE) stopTask()
+        if (preempt != PreemptReason.NONE) preemptTask()
         val hint = buildString {
             append("Intuition about $sender's last message (decision model): ")
             append(intent?.let { "intent=$it" } ?: "intent unclear")
@@ -1012,11 +1007,11 @@ class Agent(
                 route = route,
                 intent = null,
                 message = message,
-                busy = currentDirective != null || actionManager.isBusy,
+                busy = currentDirective != null || actionManager.isBusy || brain.isThinking,
                 botNames = setOf(profile.name, client.user.name)
             )
             if (preempt != PreemptReason.NONE) {
-                stopTask()
+                preemptTask()
                 if (preempt == PreemptReason.STOP) {
                     val stopNote = "The Task was already stopped as asked; acknowledge it."
                     effectiveHint = listOfNotNull(effectiveHint, stopNote).joinToString(" ")
@@ -1116,7 +1111,13 @@ class Agent(
         return warning
     }
 
+    private fun preemptTask() {
+        brain.preempt()
+        stopTask()
+    }
+
     fun stopTask() {
+        planner.cancelBrief()
         taskLoop.stop()
         retireDirective(currentDirective, "stopped")
         lastBlockedReason = null
@@ -1452,26 +1453,6 @@ class Agent(
         return last.takeIf { judged }
     }
 
-    private fun onBudgetChange(change: BudgetGuard.Change) {
-        fun number(limit: String, v: Double) = if (limit == "tokensPerHour") v.toLong().toString() else v.toString()
-        fun amount(limit: String, v: Double) = if (limit == "tokensPerHour") "${v.toLong()} tokens" else UsageFormat.cost(v, 4)
-        when (change) {
-            is BudgetGuard.Change.Warning -> {
-                logger.warn("LLM budget: {} of {} {} used", amount(change.limit, change.used), change.limit, amount(change.limit, change.max))
-                BrainEventBus.emit("budget_warning", mapOf("limit" to change.limit, "used" to number(change.limit, change.used), "max" to number(change.limit, change.max)))
-            }
-            is BudgetGuard.Change.Paused -> {
-                logger.warn("LLM budget {} reached ({}), pausing Brain and Task", change.limit, amount(change.limit, change.max))
-                BrainEventBus.emit("budget_paused", mapOf("limit" to change.limit, "used" to number(change.limit, change.used), "max" to number(change.limit, change.max)))
-                // Planning shares the budget. Keep limit notifications local to the log and dashboard.
-            }
-            BudgetGuard.Change.Resumed -> {
-                logger.info("LLM budget: calls resume")
-                BrainEventBus.emit("budget_resumed")
-            }
-        }
-    }
-
     fun sendChat(message: String) {
         val cleaned = message.filter { it.code in 32..126 || (it.code in 160..254 && it.code != 167) }
             .let { if (it.length > 256) it.take(253) + "..." else it }
@@ -1485,8 +1466,14 @@ class Agent(
             profile.temperatureOverride?.let { copy.temperature = it }
         }
 
+    @Volatile internal var disconnected = false
+        private set
+
     fun shutdown() {
+        disconnected = true
+        planner.close()
         storage.save()
+        preemptTask()
         packDev.stop()
         research.stop()
         packs.unload()
@@ -1502,6 +1489,33 @@ class Agent(
     }
 
     companion object {
+        internal fun createBudget(config: MindcraftConfig, gameDir: Path) = BudgetGuard(
+            { config.llm.budget },
+            store = BudgetDayFile(gameDir.resolve("mindcraft/budget.json")),
+            onChange = ::onBudgetChange
+        )
+
+        private fun onBudgetChange(change: BudgetGuard.Change) {
+            val logger = LoggerFactory.getLogger("MindcraftAgent")
+            fun number(limit: String, v: Double) = if (limit == "tokensPerHour") v.toLong().toString() else v.toString()
+            fun amount(limit: String, v: Double) = if (limit == "tokensPerHour") "${v.toLong()} tokens" else UsageFormat.cost(v, 4)
+            when (change) {
+                is BudgetGuard.Change.Warning -> {
+                    logger.warn("LLM budget: {} of {} {} used", amount(change.limit, change.used), change.limit, amount(change.limit, change.max))
+                    BrainEventBus.emit("budget_warning", mapOf("limit" to change.limit, "used" to number(change.limit, change.used), "max" to number(change.limit, change.max)))
+                }
+                is BudgetGuard.Change.Paused -> {
+                    logger.warn("LLM budget {} reached ({}), pausing Brain and Task", change.limit, amount(change.limit, change.max))
+                    BrainEventBus.emit("budget_paused", mapOf("limit" to change.limit, "used" to number(change.limit, change.used), "max" to number(change.limit, change.max)))
+                    // Planning shares the budget. Keep limit notifications local to the log and dashboard.
+                }
+                BudgetGuard.Change.Resumed -> {
+                    logger.info("LLM budget: calls resume")
+                    BrainEventBus.emit("budget_resumed")
+                }
+            }
+        }
+
         private const val GOAL_CHECK_INTERVAL_MS = 20_000L
         private const val PERIODIC_REFLECT_INTERVAL_MS = 12 * 60_000L
         private const val SOCIAL_FRONT_END_TIMEOUT_MS = 8_000L

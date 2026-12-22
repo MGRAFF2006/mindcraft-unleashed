@@ -71,6 +71,35 @@ class AcquisitionChainTest {
     }
 
     @Test
+    fun charcoalUsesTheLargestHeldFurnaceInputAndRefreshesBetweenPasses() {
+        val charcoal = id("charcoal")
+        val logs = setOf(id("oak_log"), id("birch_log"), id("mangrove_log"), id("stripped_spruce_wood"))
+        val view = FakeView(cooks = mapOf(charcoal to listOf(
+            CookRecipe(charcoal, 1, logs, "minecraft:smelting"),
+            CookRecipe(charcoal, 1, setOf(id("jungle_log")), "minecraft:smoking")
+        )))
+        val inventory = mutableMapOf(id("oak_log") to 1, id("mangrove_log") to 8, id("jungle_log") to 24)
+        val context = AcquisitionContext(view, { false }, inventory = { inventory })
+        fun input() = AcquisitionRegistry.resolve(charcoal, context).strategy
+
+        assertEquals(AcquisitionStrategy.Smelt("mangrove_log"), input())
+        inventory.clear()
+        inventory[id("stripped_spruce_wood")] = 2
+        assertEquals(AcquisitionStrategy.Smelt("stripped_spruce_wood"), input())
+        inventory.clear()
+        assertEquals(AcquisitionStrategy.Smelt("oak_log"), input())
+    }
+
+    @Test
+    fun charcoalWithoutRecipeDataUsesVanillaLogsButNeverNetherWood() {
+        val inventory = mutableMapOf(id("crimson_stem") to 20, id("warped_hyphae") to 12, id("othermod:fake_log") to 4)
+        val context = AcquisitionContext(FakeView(), { false }, inventory = { inventory })
+        assertEquals(AcquisitionStrategy.Smelt("oak_log"), AcquisitionRegistry.strategyFor(id("charcoal"), context))
+        inventory[id("mangrove_log")] = 1
+        assertEquals(AcquisitionStrategy.Smelt("mangrove_log"), AcquisitionRegistry.strategyFor(id("charcoal"), context))
+    }
+
+    @Test
     fun ignoresToolRecyclingSmeltRecipes() {
         val nugget = id("minecraft:iron_nugget")
         val ingot = id("minecraft:iron_ingot")

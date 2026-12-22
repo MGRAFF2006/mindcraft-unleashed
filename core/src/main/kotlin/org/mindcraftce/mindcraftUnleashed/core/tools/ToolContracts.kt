@@ -25,13 +25,13 @@ open class ToolContract(
 object BrainToolContracts {
     val DIRECT_TASK = ToolContract("directTask",
         "Assign the Task agent one concrete objective to execute now, with a " +
-            "knowledge briefing it needs and optional extra tools. Replaces the current " +
+            "short success check, constraints and optional extra tools. Replaces the current " +
             "directive; you do not need stopTask first. If the Task is mid-action and on track, " +
             "prefer wait() or injectNote() instead.",
         listOf(
             ToolParameter("objective", "string", "The concrete objective, like 'build a nether portal'"),
-            ToolParameter("briefing", "string", "Minecraft/Baritone knowledge the Task needs: prerequisites, " +
-                "quantities, recipes, techniques, gotchas. Be specific, as the Task model is weaker than you.", required = false),
+            ToolParameter("briefing", "string", "Success check and any known prerequisites. " +
+                "Leave route and material choices to the worker unless specified.", required = false),
             ToolParameter("approach", "string", "Short approach/constraints guidance (optional)", required = false),
             ToolParameter("tools", "string", "Comma-separated tool names to pre-authorize in the Task's directive " +
                 "(like trade, travelToDimension); the Task can also discover and call specialist/mod tools via findTools/useTool", required = false),

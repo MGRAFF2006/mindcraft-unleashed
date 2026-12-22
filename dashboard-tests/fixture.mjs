@@ -12,7 +12,7 @@ export async function serveDeck() {
   const streams = new Set();
   const events = [];
   const status = {
-    name: 'Birch', connected: true, paused: false, action: 'idle',
+    name: 'Birch', operatorScope: 'world-a', connected: true, paused: false, action: 'idle',
     health: 18, max_health: 20, food: 16, position: { x: 216, y: 74, z: -129 },
     dimension: 'overworld', biome: 'birch_forest', time: 'Day', weather: 'Clear',
   };
@@ -28,7 +28,7 @@ export async function serveDeck() {
     modelSelection: { enabled: false, models: [] }, decisions: {},
   };
   const deck = {
-    streams, status, posts: [], connections: 0, peak: 0,
+    streams, status, goals: [], posts: [], connections: 0, peak: 0,
     reply: 'Use spruce logs for the roof.',
     emit(type, data) {
       const event = { type, data, id: events.length + 1, timestamp: Date.now() };
@@ -75,6 +75,13 @@ export async function serveDeck() {
     if (req.method === 'POST') {
       const body = JSON.parse((await text(req)) || '{}');
       deck.posts.push({ path: pathname, body });
+      if (['/api/operator','/api/plan','/api/worker/refresh'].includes(pathname) &&
+          req.headers['x-operator-scope'] !== status.operatorScope) return json({ error: 'World changed' }, 409);
+      if (pathname === '/api/operator') {
+        status.goal = body.message;
+        return json({ status: 'accepted', goal: body.message });
+      }
+      if (pathname === '/api/worker/refresh') return json({ status: 'scheduled' });
       if (pathname === '/api/settings') {
         Object.assign(settings.roles.brain, body.roles?.brain);
         return json(settings);
@@ -97,12 +104,12 @@ export async function serveDeck() {
       return json({ paused: status.paused });
     }
     switch (pathname) {
-      case '/api/status': return json(status);
+      case '/api/status': return json({ ...status, openGoals: deck.goals });
       case '/api/brain/history': return json(events.filter(e => e.id > Number(searchParams.get('since'))));
       case '/api/config': return json(config);
       case '/api/settings': return json(settings);
       case '/api/inventory.json': return json([{ slot: 0, id: 'oak_log', name: 'Oak Log', count: 12 }]);
-      case '/api/goals': return json([]);
+      case '/api/goals': return json(deck.goals);
       case '/api/icon': return json({}, 404);
       default: return json({});
     }

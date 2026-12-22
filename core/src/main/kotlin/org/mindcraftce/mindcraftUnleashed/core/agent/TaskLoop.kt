@@ -22,9 +22,9 @@ import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
 import org.mindcraftce.mindcraftUnleashed.core.tools.parseToolArgs
 import org.mindcraftce.mindcraftUnleashed.core.tools.stringArg
 import org.slf4j.LoggerFactory
-import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipException
 
 private val thinkTagRegex = Regex("<think>(.*?)</think>", RegexOption.DOT_MATCHES_ALL)
@@ -47,10 +47,21 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
 
     val isProcessing: Boolean get() = processing.get()
 
-    private val pendingSystemNotes = ConcurrentLinkedQueue<Pair<String, String>>()
+    private val pendingSystemNotes = ArrayDeque<Pair<String, String>>()
 
     private val epoch = AtomicInteger()
     private val stopEpoch = AtomicInteger()
+    private data class Refresh(val directive: TaskDirective, val stopEpoch: Int)
+    private val refreshRequested = AtomicReference<Refresh?>()
+
+    // Queue a worker-only refresh at the next request boundary. Never interrupt an in-flight tool.
+    fun requestContextRefresh(): Boolean {
+        val whenRequested = stopEpoch.get()
+        val directive = agent.currentDirective ?: return false
+        if (stopRequested) return false
+        refreshRequested.set(Refresh(directive, whenRequested))
+        return whenRequested == stopEpoch.get() && agent.currentDirective === directive
+    }
 
     // aborts the turn and drops any in-flight reply
     fun reset() {
@@ -60,24 +71,27 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
 
     // ends the turn as "stopped" without waking the brain
     fun stop() {
-        stopEpoch.incrementAndGet()
-        stopRequested = true
-        pendingSystemNotes.clear()
+        synchronized(pendingSystemNotes) {
+            stopEpoch.incrementAndGet()
+            stopRequested = true
+            refreshRequested.set(null)
+            pendingSystemNotes.clear()
+        }
         agent.events.resolveIntervention(InterventionResult(InterventionAction.ABORT))
     }
 
     fun enqueueNote(sender: String, content: String) {
-        pendingSystemNotes.add(sender to content)
+        synchronized(pendingSystemNotes) { pendingSystemNotes.addLast(sender to content) }
         if (!processing.get()) agent.scope.launch { run(null, null) }
     }
 
     fun removeQueuedNotesFrom(sender: String) {
-        pendingSystemNotes.removeIf { it.first == sender }
+        synchronized(pendingSystemNotes) { pendingSystemNotes.removeAll { it.first == sender } }
     }
 
     suspend fun run(sender: String?, message: String?) {
         if (!processing.compareAndSet(false, true)) {
-            if (sender != null && message != null) pendingSystemNotes.add(sender to message)
+            if (sender != null && message != null) enqueueNote(sender, message)
             return
         }
         try {
@@ -88,10 +102,10 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
             turnDirective = null
             agent.drainPendingVisionFrame()
             if (sender != null && message != null) agent.history.addUserMessage(sender, message)
-            val hadNotes = drainSystemNotes()
+            val hadNotes = drainSystemNotes(turnStopEpoch)
             if (message == null && !hadNotes) return
             if (stopRequested || stopEpoch.get() != turnStopEpoch) return
-            agent.history.foldIfNeeded()
+            if (agent.currentDirective == null) agent.history.foldIfNeeded()
             var commandsRun = 0
             var iterations = 0
             var selfContinues = 0
@@ -112,7 +126,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
                     turnHandoff = "reset"
                     break
                 }
-                drainSystemNotes()
+                drainSystemNotes(turnStopEpoch)
                 if (stopRequested || stopEpoch.get() != turnStopEpoch) {
                     if (turnHandoff == null) turnHandoff = "stopped"
                     break
@@ -124,9 +138,23 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
                     turnHandoff = BudgetedLlmClient.PAUSED
                     break
                 }
-                agent.history.foldIfNeeded(midTurn = true)
+                if (agent.currentDirective == null) agent.history.foldIfNeeded(midTurn = true)
 
+                val refreshFor = refreshRequested.getAndSet(null)
                 val directive = agent.currentDirective
+                if (directive != null) {
+                    val requested = refreshFor != null && refreshFor.directive === directive &&
+                        refreshFor.stopEpoch == turnStopEpoch
+                    val refreshed = agent.history.refreshWorkerIfNeeded(requested) {
+                        agent.currentDirective === directive && !stopRequested && stopEpoch.get() == turnStopEpoch
+                    }
+                    if (refreshed) {
+                        agent.events.emit("worker_context_refreshed", mapOf(
+                            "reason" to if (requested) "requested" else "automatic"
+                        ))
+                    }
+                }
+                if (stopRequested || stopEpoch.get() != turnStopEpoch || agent.currentDirective !== directive) continue
                 turnDirective = directive
                 val selectedTaskLlmConfig = agent.taskLlmConfigFor(directive)
                 val selectedTaskLlm = agent.taskLlmFor(directive)
@@ -198,7 +226,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
                     turnHandoff = "reset"
                     break
                 }
-                if (stopRequested) break
+                if (stopRequested || stopEpoch.get() != turnStopEpoch) break
                 if (directiveReplaced(directive)) {
                     noteDirectiveChanged(response.toolCalls?.size ?: ToolParser.parse(response.content.orEmpty(), agent::findTool).size)
                     if (agent.currentDirective == null) break
@@ -377,7 +405,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
                     val directive = agent.currentDirective
                     if (!sentDirectChat && directive != null && !stopRequested && commandsRun < budget &&
                         selfContinues < agent.behavior.maxSelfContinues) {
-                        if (judgePause(directive, response.content)) break
+                        if (judgePause(directive, response.content, turnStopEpoch)) break
                         selfContinues++
                         agent.history.addUserMessage("SYSTEM",
                             "You stopped without finishing the task. If the objective is complete, call " +
@@ -409,9 +437,11 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
             ))
         } finally {
             processing.set(false)
+            // Early returns (including an aborted intervention) must hand off a queued replacement too.
+            if (synchronized(pendingSystemNotes) { pendingSystemNotes.isNotEmpty() }) {
+                agent.scope.launch { run(null, null) }
+            }
         }
-        // catch notes queued between the last drain and releasing processing
-        if (pendingSystemNotes.isNotEmpty()) agent.scope.launch { run(null, null) }
     }
 
     private fun directiveReplaced(directive: TaskDirective?) =
@@ -424,10 +454,15 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         agent.events.emit("tool_calls_dropped", mapOf("count" to dropped.toString(), "reason" to "directive_changed"))
     }
 
-    private fun drainSystemNotes(): Boolean {
+    private fun drainSystemNotes(turnStopEpoch: Int): Boolean {
         var any = false
         while (true) {
-            val (noteSender, noteContent) = pendingSystemNotes.poll() ?: break
+            // A replacement may already have cleared stopRequested and queued its first note.
+            // Check the turn's generation atomically with removing each note.
+            val (noteSender, noteContent) = synchronized(pendingSystemNotes) {
+                if (stopEpoch.get() != turnStopEpoch) return any
+                pendingSystemNotes.removeFirstOrNull()
+            } ?: break
             agent.history.addUserMessage(noteSender, noteContent)
             agent.events.emit("message_received", mapOf("sender" to noteSender, "content" to noteContent))
             any = true
@@ -558,7 +593,9 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
 
             when (intervention.action) {
                 InterventionAction.ABORT -> {
-                    agent.events.emit("turn_end", mapOf("commands_run" to "aborted"))
+                    agent.events.emit("turn_end", mapOf(
+                        "commands_run" to "aborted", "end_reason" to if (stopped()) "stopped" else "aborted"
+                    ))
                     return ToolOutcome.Aborted
                 }
                 InterventionAction.SKIP -> {
@@ -588,7 +625,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         val directiveBefore = turnDirective
 
         if (stopped()) return ToolOutcome.Aborted
-        val exec = executeToolCall(name, actualArgs, resolvedTool, isAction)
+        val exec = executeToolCall(name, actualArgs, resolvedTool, isAction, startEpoch)
         val rawResult = exec.result
         val explicitGoalProgressed = exec.explicitGoalProgressed
         val (effectiveName, canonicalArgs) = effectiveCall(name, actualArgs)
@@ -698,8 +735,9 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
     private suspend fun executeToolCall(
         name: String,
         args: Map<String, Any?>,
-        resolvedTool: T? = agent.findTool(name),
-        isAction: Boolean = resolvedTool != null && isActionCall(name, args, resolvedTool)
+        resolvedTool: T?,
+        isAction: Boolean,
+        startEpoch: Int
     ): ExecutionResult {
         val tool = resolvedTool
             ?: return ExecutionResult(ToolResult.failed(
@@ -730,13 +768,15 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         val label = if (name == TaskToolContracts.USE_TOOL.name) {
             args.stringArg("name")?.let(ToolGrants::normalizeToolName)?.takeIf { it.isNotBlank() } ?: name
         } else name
+        val goalId = agent.goalManager.getActiveGoal()?.id
         val goalProgressBefore = agent.goalManager.lastProgressAtMs
         return try {
             val result = agent.runTaskTool(tool, args)
             val explicitGoalProgressed = agent.goalManager.lastProgressAtMs > goalProgressBefore
-            if (isAction) {
-                if (result.succeeded) agent.goalManager.getActiveGoal()?.let { g ->
-                    agent.goalManager.updateProgress(g.id, "$label: ${result.text.lineSequence().first().take(160)}")
+            if (isAction && stopEpoch.get() == startEpoch && !stopRequested &&
+                goalId == agent.goalManager.getActiveGoal()?.id && directive === agent.currentDirective) {
+                if (result.succeeded && goalId != null) {
+                    agent.goalManager.updateProgress(goalId, "$label: ${result.text.lineSequence().first().take(160)}")
                 }
                 result.blocker?.let { agent.noteBlocker("$label: $it") }
             }
@@ -760,7 +800,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         }
     }
 
-    private suspend fun judgePause(directive: TaskDirective, lastReply: String?): Boolean {
+    private suspend fun judgePause(directive: TaskDirective, lastReply: String?, startEpoch: Int): Boolean {
         val decisions = agent.decisions
         if (!decisions.enabled) return false
         val recent = agent.history.recentOutcomes(6).map { it.describe() }
@@ -770,7 +810,9 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
             recent,
             agent.inventoryText(),
             agent.decisionFrame()
-        )?.takeIf { decisions.isConfident(it) } ?: return false
+        )
+        if (stopRequested || stopEpoch.get() != startEpoch || directive !== agent.currentDirective) return true
+        if (status == null || !decisions.isConfident(status)) return false
         val evidence = recent.lastOrNull() ?: lastReply?.lineSequence()?.firstOrNull()?.take(200) ?: "no actions"
         when (status.choice) {
             DecisionService.STATUS_DONE -> agent.signalTaskComplete("judged complete by the decision model (last: $evidence)")

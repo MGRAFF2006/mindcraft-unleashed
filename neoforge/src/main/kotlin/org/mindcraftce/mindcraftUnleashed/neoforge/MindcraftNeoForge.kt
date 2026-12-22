@@ -22,6 +22,7 @@ object MindcraftNeoForge {
     private val HUD_ID = Identifier.fromNamespaceAndPath("mindcraft-unleashed", "agent_hud")
 
     private val keyCategory = KeyMapping.Category(ClientHooks.keyCategoryId)
+    private val operatorKey = ClientHooks.operatorKey(keyCategory)
     private val toggleHudKey = ClientHooks.toggleHudKey(keyCategory)
 
     init {
@@ -30,6 +31,7 @@ object MindcraftNeoForge {
         MOD_BUS.addListener(RegisterKeyMappingsEvent::class.java) {
             it.registerCategory(keyCategory)
             it.register(toggleHudKey)
+            it.register(operatorKey)
         }
         MOD_BUS.addListener(RegisterGuiLayersEvent::class.java) {
             it.registerAboveAll(HUD_ID, GuiLayer { ctx, _ -> ClientHooks.renderHud(ctx) })
@@ -37,6 +39,7 @@ object MindcraftNeoForge {
 
         FORGE_BUS.addListener(ClientTickEvent.Post::class.java) { _ ->
             while (toggleHudKey.consumeClick()) ClientHooks.onHudToggle()
+            while (operatorKey.consumeClick()) ClientHooks.openOperator(Minecraft.getInstance())
             ClientHooks.onClientTickEnd(Minecraft.getInstance())
         }
         // plugin servers often send relayed player chat as System events, not Player

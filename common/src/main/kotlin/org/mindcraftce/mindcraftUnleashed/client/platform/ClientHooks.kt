@@ -156,16 +156,34 @@ object ClientHooks {
 
     fun onJoin(client: Minecraft) = AutoConnect.onJoin(client)
 
-    fun onDisconnect() = AutoConnect.onDisconnect()
+    fun onDisconnect() {
+        // Retire the entire session, including its coroutine scopes and HTTP handlers.
+        // Reconnecting creates a fresh agent and restores only the joined world's memory.
+        val previous = agent
+        agent = null
+        apiServer?.stop()
+        apiServer = null
+        previous?.shutdown()
+        HudManager.clearFeed()
+        AutoConnect.onDisconnect()
+    }
 
     val keyCategoryId: Identifier = Identifier.fromNamespaceAndPath("mindcraft-unleashed", "main")
 
     fun toggleHudKey(category: KeyMapping.Category) =
         KeyMapping("key.mindcraft-unleashed.toggle_hud", KEYBOARD_INPUT, InputConstants.KEY_F6, category)
 
+    fun operatorKey(category: KeyMapping.Category) =
+        KeyMapping("key.mindcraft-unleashed.operator", KEYBOARD_INPUT, InputConstants.KEY_F7, category)
+
+    fun openOperator(client: Minecraft) = OperatorScreen.open(client, agent)
+
     fun onHudToggle() {
         HudManager.visible = !HudManager.visible
     }
 
-    fun renderHud(ctx: GuiGraphicsExtractor) = HudManager.render(ctx)
+    fun renderHud(ctx: GuiGraphicsExtractor) {
+        OperatorScreen.onHudFrame()
+        HudManager.render(ctx)
+    }
 }

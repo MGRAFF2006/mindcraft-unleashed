@@ -38,6 +38,8 @@ import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
 import org.mindcraftce.mindcraftUnleashed.core.tools.listArg
 import org.mindcraftce.mindcraftUnleashed.core.tools.parseToolArgs
 import org.mindcraftce.mindcraftUnleashed.core.tools.stringArg
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class TaskLoopTest {
 
@@ -202,6 +204,7 @@ class TaskLoopTest {
         h.run()
         assertTrue(h.ran.isEmpty())
         assertNull(events.pendingIntervention)
+        assertEquals("stopped", endReason)
     }
 
     @Test
@@ -216,6 +219,21 @@ class TaskLoopTest {
         assertEquals("done", endReason)
         val toolResults = h.history.getMessages().filter { it.role == "tool" }
         assertEquals(listOf("call0", "call0"), toolResults.map { it.toolCallId })
+    }
+
+    @Test
+    fun anOldActionCannotReportProgressOnTheReplacementGoal() {
+        val h = host()
+        h.goalManager.addGoal("get logs")
+        h.script = { calls(mineLog) }
+        h.onTool = { _, _ ->
+            h.loop.stop()
+            h.goalManager.clear()
+            h.goalManager.addGoal("find shelter")
+            "Mined an oak log"
+        }
+        h.run()
+        assertTrue(h.goalManager.getActiveGoal()!!.progressLog.isEmpty())
     }
 
     @Test
@@ -336,6 +354,22 @@ class TaskLoopTest {
         assertTrue(h.chats.isEmpty())
         assertTrue(h.historyText().last().contains("The LLM request failed (Error: HTTP 500)"))
         assertEquals("llm_error", endReason)
+    }
+
+    @Test
+    fun replacementDuringPauseJudgmentCannotCompleteTheNewGoal() {
+        lateinit var h: FakeHost
+        val judge = DecisionClient {
+            h.loop.stop()
+            h.directive = TaskDirective("build shelter")
+            h.loop.stopRequested = false
+            DecisionResult(mapOf("status" to Answer.Choice("done", mapOf("done" to 0.95), 0.95)), model = "fake")
+        }
+        h = host(decisions = DecisionService(DecisionConfig(enabled = true), judge, events))
+        h.script = { text("I have the logs.") }
+        h.run()
+        assertNull(h.completed)
+        assertEquals("stopped", endReason)
     }
 
     @Test
@@ -469,6 +503,57 @@ class TaskLoopTest {
         h.script = { calls(mineLog, mineLog, mineLog) }
         h.run()
         assertEquals(1, h.ran.size)
+    }
+
+    @Test
+    fun replacementStartsAfterStoppedModelReturns() {
+        val h = host()
+        val finished = CountDownLatch(1)
+        events.subscribe { if (it.type == "turn_end" && it.data["end_reason"] == "done") finished.countDown() }
+        h.directiveMessageProvider = { it.objective }
+        h.script = {
+            if (it == 0) {
+                // The operator replaces the goal while the old model is still generating.
+                h.loop.stop()
+                h.history.compactForRetask(h.directive!!.objective)
+                h.directive = TaskDirective("craft sticks")
+                h.loop.stopRequested = false
+                h.loop.enqueueNote("BRAIN", "Begin the assigned task.")
+                calls(mineLog)
+            } else calls(done)
+        }
+        h.run()
+        assertTrue(finished.await(2, TimeUnit.SECONDS), "The replacement never started")
+        assertEquals(listOf("stopped", "done"), turnEnds.map { it.data["end_reason"] })
+        assertEquals(listOf("taskDone"), h.ran.map { it.first })
+        val replacement = h.requests[1]
+        assertTrue(replacement.any { it.content == "craft sticks" })
+        assertEquals(1, replacement.count { it.content == "[BRAIN]: Begin the assigned task." })
+    }
+
+    @Test
+    fun replacementQueuedDuringNoteDrainBelongsToTheNextTurn() {
+        val h = host()
+        val finished = CountDownLatch(1)
+        events.subscribe {
+            if (it.type == "message_received" && it.data["content"] == "first note") {
+                h.loop.stop()
+                h.directive = TaskDirective("craft sticks")
+                h.loop.stopRequested = false
+                h.loop.enqueueNote("BRAIN", "Begin the assigned task.")
+            }
+            if (it.type == "turn_end" && it.data["end_reason"] == "done") finished.countDown()
+        }
+        h.script = {
+            if (it == 0) {
+                h.loop.enqueueNote("BRAIN", "first note")
+                calls(mineLog)
+            } else calls(done)
+        }
+        h.run()
+        assertTrue(finished.await(2, TimeUnit.SECONDS), "The previous note drain took the replacement's wake-up")
+        assertEquals(listOf("stopped", "done"), turnEnds.map { it.data["end_reason"] })
+        assertEquals(listOf("mine", "taskDone"), h.ran.map { it.first })
     }
 
     @Test
@@ -958,6 +1043,64 @@ class TaskLoopTest {
         assertEquals("blocked", endReason)
         assertTrue(h.blocker!!.startsWith("Circuit breaker: 'mine' failed 3x"), h.blocker)
         assertTrue(h.historyText().any { "[Δ inv: no change]" in it && "Moved to" in it }, h.historyText().toString())
+    }
+
+    @Test
+    fun requestedRefreshWaitsForToolAndKeepsDirectiveAndFailureBudget() {
+        val h = host(directive = TaskDirective("collect wood", briefing = "Do not touch the house"))
+        h.directiveMessageProvider = { "${it.objective}. ${it.briefing}" }
+        h.script = { calls(mineLog) }
+        h.onTypedTool = { _, _ ->
+            if (h.ran.size == 2) {
+                assertTrue(h.loop.requestContextRefresh())
+                assertTrue(events.getRecentEvents().none { it.type == "worker_context_refreshed" })
+                h.loop.enqueueNote("BRAIN", "Stay on dry land")
+            }
+            ToolResult.blocked("No drops", "The target is inside a wall", ToolCodes.BLOCKED)
+        }
+        h.run()
+        assertEquals("blocked", endReason)
+        assertEquals(3, h.ran.size)
+        val refreshed = h.requests.last()
+        assertTrue(refreshed.none { it.role == "assistant" || it.role == "tool" })
+        assertTrue(refreshed.any { "collect wood. Do not touch the house" in it.content.orEmpty() })
+        assertTrue(refreshed.any { "The target is inside a wall" in it.content.orEmpty() })
+        assertTrue(refreshed.any { "Stay on dry land" in it.content.orEmpty() })
+        assertEquals("state", refreshed.last().content)
+        val event = events.getRecentEvents().single { it.type == "worker_context_refreshed" }
+        assertEquals(mapOf("reason" to "requested"), event.data)
+    }
+
+    @Test
+    fun periodicWorkerRefreshStaysWithinCommandBudgetAndDoesNotCallSummarizer() {
+        val h = host(BehaviorConfig(maxCommandsPerTurn = 21))
+        h.script = { calls(mineLog) }
+        h.run()
+        assertEquals("budget", endReason)
+        assertEquals(21, h.requests.size)
+        assertTrue(h.requests.all { request -> request.count { it.role == "assistant" } < 8 })
+        assertTrue(h.requests.all { request -> request.count { "[Task checkpoint]" in it.content.orEmpty() } <= 1 })
+        assertTrue(events.getRecentEvents().count { it.type == "worker_context_refreshed" && it.data["reason"] == "automatic" } >= 2)
+    }
+
+    @Test
+    fun refreshCannotLeakAcrossIdenticalRetaskOrStopOrIntoDirectChat() {
+        val h = host()
+        h.script = { calls(done) }
+        assertTrue(h.loop.requestContextRefresh())
+        h.directive = h.directive!!.copy()
+        h.run()
+        assertTrue(h.loop.requestContextRefresh())
+        h.loop.stop()
+        assertTrue(!h.loop.requestContextRefresh())
+        h.run()
+        assertTrue(h.loop.requestContextRefresh())
+        h.loop.reset()
+        h.run()
+        val chat = host(directive = null)
+        assertTrue(!chat.loop.requestContextRefresh())
+        chat.run()
+        assertTrue(events.getRecentEvents().none { it.type == "worker_context_refreshed" })
     }
 
     @Test
