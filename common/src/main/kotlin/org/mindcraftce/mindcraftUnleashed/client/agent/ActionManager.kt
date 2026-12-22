@@ -38,10 +38,26 @@ internal class ActionGate {
     @Volatile var current: Job? = null
         private set
 
-    @Synchronized fun ticket() = ++generation
+    private var pending = false
+
+    @Synchronized fun ticket(): Long {
+        pending = true
+        return ++generation
+    }
+
+    @Synchronized fun finish(ticket: Long) {
+        if (generation == ticket) pending = false
+    }
+
+    // An ordinary action or Stop always supersedes a speculative retry, even before registration.
+    @Synchronized fun reserveIdle(): Long? {
+        if (pending || current != null) return null
+        return ++generation
+    }
 
     @Synchronized fun interrupt() {
         generation++
+        pending = false
         current?.cancel()
     }
 
@@ -79,11 +95,26 @@ class ActionManager(private val agent: Agent) {
         get() = if (isBusy && startedAtMs != 0L) System.currentTimeMillis() - startedAtMs else -1L
 
     suspend fun execute(tool: Tool, args: Map<String, Any?>): ToolResult {
-        fun interrupted() = ToolResult.cancelled("Action '${tool.name}' was interrupted", ToolCodes.INTERRUPTED)
         val ticket = gate.ticket()
-        agent.modeRunner.awaitSafetyIdle()
-        if (!gate.replacePrevious(ticket)) return interrupted()
-        cancelBaritone()
+        try {
+            return dispatch(tool, args, ticket, idleOnly = false)
+        } finally {
+            gate.finish(ticket)
+        }
+    }
+
+    internal fun reserveIdle(): Long? = gate.reserveIdle()
+
+    internal suspend fun executeReserved(tool: Tool, ticket: Long) =
+        dispatch(tool, emptyMap(), ticket, idleOnly = true)
+
+    private suspend fun dispatch(tool: Tool, args: Map<String, Any?>, ticket: Long, idleOnly: Boolean): ToolResult {
+        fun interrupted() = ToolResult.cancelled("Action '${tool.name}' was interrupted", ToolCodes.INTERRUPTED)
+        if (!idleOnly) {
+            agent.modeRunner.awaitSafetyIdle()
+            if (!gate.replacePrevious(ticket)) return interrupted()
+            cancelBaritone()
+        }
         return executeLock.withLock {
             val idleTimeout = tool.timeoutFor(agent, args).takeIf { it > 0 } ?: agent.config.behavior.actionTimeoutMs
             // on agent.scope so a stuck cleanup can be abandoned
@@ -91,6 +122,10 @@ class ActionManager(private val agent: Agent) {
                 if (!args.boolArg("plan")) TravelKit.prepare(agent, tool.name)
                 ensureActive()
                 tool.perform(agent, args)
+            }
+            if (idleOnly && !currentCoroutineContext().isActive) {
+                job.cancel()
+                return@withLock interrupted()
             }
             if (!gate.register(ticket, job)) return@withLock interrupted()
             currentActionName = tool.name

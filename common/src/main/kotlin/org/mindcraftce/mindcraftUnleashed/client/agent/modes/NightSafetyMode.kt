@@ -1,5 +1,8 @@
 package org.mindcraftce.mindcraftUnleashed.client.agent.modes
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import net.minecraft.client.player.LocalPlayer
 import net.minecraft.core.BlockPos
 import net.minecraft.core.component.DataComponents
 import net.minecraft.resources.Identifier
@@ -51,6 +54,7 @@ internal object NightSchedule {
     const val EXPOSED_FALLBACK_MS = 60_000L
     const val DEFER_MAX_MS = 25_000L
     const val SAFE_BLOCK_LIGHT = 7
+    private const val RELOCATED_SQ = 8.0 * 8.0
 
     fun isNight(time: Long): Boolean {
         val t = Math.floorMod(time, 24_000L)
@@ -99,6 +103,23 @@ internal object NightSchedule {
     fun reflexDue(now: Long, duskAt: Long, brainEnabled: Boolean, brainDecidedAt: Long): Boolean =
         !brainEnabled || (now - duskAt >= REFLEX_AFTER_MS && brainDecidedAt < duskAt)
 
+    // ShelterTool returns plain text even when the site or construction failed.
+    fun shelterFailed(result: String): Boolean =
+        result.startsWith("No shelter possible here:") || result.startsWith("Shelter failed:")
+
+    fun retryShelter(
+        ctx: NightContext, raisedDay: Long?, failedAt: BlockPos, here: BlockPos,
+        activeHelper: Boolean, dryGround: Boolean, processing: Boolean, actionActive: Boolean,
+    ): Boolean {
+        if (!activeHelper || !dryGround || ctx.hostileNear || actionActive) return false
+        if (processing && ctx.health > 6f) return false
+        if (!isNight(ctx.timeOfDay) || Math.floorDiv(ctx.timeOfDay, 24_000L) != raisedDay) return false
+        if (!needsNightSafety(ctx) || canStayOut(ctx)) return false
+        val dx = (here.x - failedAt.x).toDouble()
+        val dz = (here.z - failedAt.z).toDouble()
+        return dx * dx + dz * dz >= RELOCATED_SQ
+    }
+
     fun exposedFallbackDue(now: Long, duskAt: Long, ctx: NightContext): Boolean =
         needsNightSafety(ctx) && !canStayOut(ctx) && now - duskAt >= EXPOSED_FALLBACK_MS
 }
@@ -121,15 +142,19 @@ class NightSafetyMode : Mode {
         val KNOWN_SHELTERS = listOf("shelter", "home", "base", "bed")
     }
 
+    private data class FailedShelter(val player: LocalPlayer, val at: BlockPos)
+
     @Volatile private var raisedDay: Long? = null
     @Volatile private var duskAt = 0L
     @Volatile private var reflexPending = false
+    @Volatile private var failedShelter: FailedShelter? = null
     private var level: Level? = null
 
     @Volatile private var deferredSince = 0L
 
     override fun reset() {
         raisedDay = null
+        failedShelter = null
         reflexPending = false
         deferredSince = 0L
     }
@@ -142,17 +167,15 @@ class NightSafetyMode : Mode {
             reset()
         }
         val ctx = readContext(agent) ?: return false
-        if (!NightSchedule.isDangerousTime(ctx.timeOfDay, ctx.isThundering)) {
-            reflexPending = false
-            deferredSince = 0L
-            return false
-        }
-        if (ctx.isCreativeOrSpectator || ctx.isPeaceful || !ctx.isOverworld || ctx.biome == "mushroom_fields") {
+        if (!NightSchedule.isDangerousTime(ctx.timeOfDay, ctx.isThundering) ||
+            ctx.isCreativeOrSpectator || ctx.isPeaceful || !ctx.isOverworld || ctx.biome == "mushroom_fields") {
+            failedShelter = null
             reflexPending = false
             deferredSince = 0L
             return false
         }
         if (agent.sheltered || player.isSleeping) {
+            failedShelter = null
             reflexPending = false
             return false
         }
@@ -166,7 +189,7 @@ class NightSafetyMode : Mode {
             if (deferredSince == 0L) deferredSince = now
             return NightSchedule.raiseNow(ctx.hostileNear, now - deferredSince)
         }
-        if (!reflexPending) return false
+        if (!reflexPending) return retryDue(agent, ctx)
         if (NightSchedule.canStayOut(ctx)) return false
 
         val now = System.currentTimeMillis()
@@ -182,6 +205,7 @@ class NightSafetyMode : Mode {
         }
         val day = NightSchedule.duskDue(ctx.timeOfDay, raisedDay, ctx.isThundering)
         if (day != null) {
+            failedShelter = null
             raisedDay = day
             deferredSince = 0L
             duskAt = System.currentTimeMillis()
@@ -195,7 +219,21 @@ class NightSafetyMode : Mode {
                 return
             }
         }
-        if (!reflexPending) return
+        if (!reflexPending) {
+            // Try only the new site once. Discard a pending worker reply before it can cancel shelter.
+            val context = currentCoroutineContext()
+            val ticket = onMainThread {
+                val current = readContext(agent) ?: return@onMainThread null
+                val processing = agent.isProcessing
+                if (!context.isActive || !retryDue(agent, current, processing)) return@onMainThread null
+                val reserved = agent.actionManager.reserveIdle() ?: return@onMainThread null
+                if (processing) agent.stopWorker()
+                failedShelter = null
+                reserved
+            }
+            if (ticket != null) agent.actionManager.executeReserved(ShelterTool, ticket)
+            return
+        }
         if (NightSchedule.canStayOut(ctx)) return
         reflexPending = false
         reflex(agent)
@@ -235,7 +273,34 @@ class NightSafetyMode : Mode {
             if (safeNow) return
         }
 
-        agent.actionManager.execute(ShelterTool, emptyMap())
+        val result = agent.actionManager.execute(ShelterTool, emptyMap())
+        if (NightSchedule.shelterFailed(result.text)) onMainThread {
+            // The reflex may have stopped the directive while leaving the helper goal active.
+            if (agent.client.player !== player || agent.client.level !== level || raisedDay == null) return@onMainThread
+            if (!agent.activeSurvivalHelper(requireDirective = false) || !NightSchedule.isNight(agent.worldReader.getTimeOfDay())) return@onMainThread
+            failedShelter = FailedShelter(player, player.blockPosition())
+        }
+    }
+
+    private fun retryDue(agent: Agent, ctx: NightContext, processing: Boolean = agent.isProcessing): Boolean {
+        val failed = failedShelter ?: return false
+        val player = agent.client.player ?: return false
+        val world = agent.client.level ?: return false
+        if (player !== failed.player || player.isDeadOrDying) {
+            failedShelter = null
+            return false
+        }
+        if (world !== level || !isEnabled(agent.config.behavior)) return false
+        val here = player.blockPosition()
+        val floor = here.below()
+        val ground = world.getBlockState(floor)
+        val dryGround = player.onGround() && !player.isInWater && !player.isInLava && !player.isOnFire &&
+            !player.isPassenger && ground.fluidState.isEmpty && ground.isCollisionShapeFullBlock(world, floor)
+        return NightSchedule.retryShelter(
+            ctx, raisedDay, failed.at, here, agent.activeSurvivalHelper(requireDirective = false), dryGround,
+            processing = processing,
+            actionActive = agent.actionManager.isBusy || agent.actionManager.currentAction != null,
+        )
     }
 
     private fun readContext(agent: Agent): NightContext? {
