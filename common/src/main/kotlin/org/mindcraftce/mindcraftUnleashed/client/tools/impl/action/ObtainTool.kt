@@ -9,6 +9,7 @@ import net.minecraft.resources.Identifier
 import net.minecraft.world.level.GameType
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
 import org.mindcraftce.mindcraftUnleashed.core.config.AgentMode
 import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionRegistry
 import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionStrategy
@@ -139,6 +140,10 @@ object ObtainTool : TypedTool {
         val gains = InventorySnapshot.formatGains(
             InventorySnapshot.diff(before, InventorySnapshot.take(player))
         )
+        if (depth == 0 && log.isEmpty() && before[target] == have && have >= count &&
+            onMainThread { agent.activeSurvivalHelper() }) {
+            return ToolResult.ok(alreadyHeldMessage(idString(target), have, count))
+        }
         val status = if (have >= count) "SUCCESS" else "INCOMPLETE ($have/$count)"
         val text = buildString {
             append("obtain ${idString(target)} x$count: $status. Inventory gains: $gains")
@@ -158,6 +163,13 @@ object ObtainTool : TypedTool {
             gains != "nothing" -> ToolResult.partial(text, ToolCodes.INCOMPLETE)
             else -> ToolResult.failed(text, ToolCodes.INCOMPLETE)
         }
+    }
+
+    // Keep an already-satisfied target successful without implying that we picked anything up.
+    internal fun alreadyHeldMessage(item: String, have: Int, count: Int): String {
+        val message = "No $item gathered. Already holding $have. Count is the total to hold."
+        if (have == count) return message
+        return "$message If you meant $count more, use obtain(item=\"$item\", count=${have + count})."
     }
 
     private suspend fun fromCreative(agent: Agent, target: Identifier, count: Int): ToolResult {
