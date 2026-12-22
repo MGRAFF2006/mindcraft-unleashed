@@ -26,6 +26,23 @@ import org.mindcraftce.mindcraftUnleashed.client.world.idString
 data class CraftResult(val success: Boolean, val amountCrafted: Int, val message: String)
 data class SmeltResult(val success: Boolean, val amountSmelted: Int, val message: String, val needsFuel: Boolean = false)
 
+// Craft reports deficits, but obtain takes an inventory total. Lead with the next
+// call so even a shortened tool result carries the prerequisite into the next task.
+internal fun acquisitionHint(
+    item: String,
+    missing: Map<Identifier, Int>,
+    held: (Identifier) -> Int
+): String {
+    val (id, deficit) = missing.entries.first()
+    val have = held(id)
+    val raw = idString(id)
+    val rest = missing.entries.drop(1).joinToString(", ") { "${it.value}x ${idString(it.key)}" }
+    return "Cannot craft '$item'. Next use obtain(item=\"$raw\", count=${have + deficit}) " +
+        "(have $have, need $deficit more). " +
+        (if (rest.isEmpty()) "" else "Also missing $rest. ") +
+        "Retry craft only after gathering the missing materials."
+}
+
 private data class FoundRecipe(
     val entry: RecipeDisplayEntry,
     val needs3x3: Boolean,
@@ -50,7 +67,9 @@ class Crafting(
     private val planner = CraftPlanner(client)
     private val furnaceOps = FurnaceOps(client)
 
-    suspend fun craft(itemId: Identifier, count: Int): CraftResult {
+    suspend fun craft(itemId: Identifier, count: Int): CraftResult = craft(itemId, count, suggestAcquisition = false)
+
+    internal suspend fun craft(itemId: Identifier, count: Int, suggestAcquisition: Boolean): CraftResult {
         val player = client.player ?: return CraftResult(false, 0, "Not connected")
         val itemName = itemId.path
 
@@ -61,8 +80,12 @@ class Crafting(
 
         val made = mutableListOf<String>()
         when (val plan = planner.plan(itemId, count)) {
-            is CraftPlanner.Plan.Insufficient ->
-                return CraftResult(false, 0, rawShortfallMsg(itemName, plan.missing))
+            is CraftPlanner.Plan.Insufficient -> {
+                val message = if (suggestAcquisition && plan.missing.isNotEmpty()) onMainThread {
+                    acquisitionHint(itemName, plan.missing, inventoryOps::countItem)
+                } else rawShortfallMsg(itemName, plan.missing)
+                return CraftResult(false, 0, message)
+            }
             is CraftPlanner.Plan.Ready -> {
                 for (step in plan.steps) {
                     val sub = craftDirect(step.item, step.count)
