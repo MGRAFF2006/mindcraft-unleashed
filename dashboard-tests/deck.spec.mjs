@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { test as base, expect } from '@playwright/test';
 import { serveDeck } from './fixture.mjs';
 
@@ -537,13 +538,19 @@ test('BlueMap follows on the local map without resetting the camera and leaves o
   await page.route('http://127.0.0.1:8100/**', route => {
     requests.push(route.request().headers());
     return route.fulfill({ contentType:'text/html', body:`<script>
-      let following = true;
-      window.onmessage = event => {
-        if (event.data.player !== 'player-a') return;
-        if (event.data.type === 'mindcraft:stop') following = false;
-        if (event.data.type === 'mindcraft:follow') following = true;
-        parent.postMessage({ type:'mindcraft:ready', id:'woods', following }, event.origin);
+      const controls = {
+        data: {},
+        followPlayerMarker(marker) { this.data.followingPlayer = marker },
+        stopFollowingPlayerMarker() { this.data.followingPlayer = null },
       };
+      const map = { data:{id:'woods'}, hiresTileManager:{tiles:new Map()},
+        lowresTileManager:[{tiles:new Map([[0,{loaded:true}]])}] };
+      window.bluemap = {
+        mapViewer:{ map, controlsManager:{controls} },
+        playerMarkerManager:{ getPlayerMarker:playerUuid => ({playerUuid}) },
+        async switchMap(id) { map.data.id = id },
+      };
+      ${readFileSync(new URL('../dashboard/mindcraft.js', import.meta.url), 'utf8')}
     </script>` });
   });
   deck.status.blueMap = { id:'woods', player:'player-a' };
@@ -556,9 +563,15 @@ test('BlueMap follows on the local map without resetting the camera and leaves o
   const src = await map.getAttribute('src');
   expect(src).toContain('#woods:216:74:-129:');
   expect(src).toMatch(/:perspective$/);
+  const frame = page.frames().find(frame => frame.url().startsWith('http://127.0.0.1:8100/'));
+  await frame.evaluate(() => window.bluemap.mapViewer.map.lowresTileManager[0].tiles.clear());
   await button(page, 'Following').click();
   await button(page, 'Follow player').click();
   await expect(button(page, 'Following')).toBeVisible();
+  await frame.evaluate(() => window.bluemap.switchMap('elsewhere'));
+  await button(page, 'Follow player').click();
+  await expect(button(page, 'Following')).toBeVisible();
+  expect(await frame.evaluate(() => window.bluemap.mapViewer.map.data.id)).toBe('woods');
   deck.status.position.x = 456;
   deck.emit('resumed', {});
   await expect(page.getByText('X 456', { exact:true })).toBeVisible();

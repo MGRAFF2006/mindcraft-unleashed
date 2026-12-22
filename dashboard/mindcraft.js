@@ -1,9 +1,19 @@
 // BlueMap 5.30 webapp script. Install in bluemap/web and list in webapp.conf.
-// Only respond to a local Control Deck parent. A loaded iframe can still be an
-// error page or an empty world, so wait for an actual terrain tile before ack.
+// A loaded iframe can still be an error page or an empty world. Confirm terrain
+// once, then keep reporting controls even while zooming or browsing other maps.
 if (window.parent !== window) {
   window.bluemap?.setTheme?.('dark')
   let follow = true
+  let ready = false
+
+  function hasTerrain(map) {
+    for (const manager of [map.hiresTileManager, ...(map.lowresTileManager || [])]) {
+      if (!manager) continue
+      for (const tile of manager.tiles.values()) if (tile.loaded) return true
+    }
+    return false
+  }
+
   window.addEventListener('message', event => {
     if (event.source !== window.parent || !/^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(event.origin)) return
     const { type, id, player } = event.data || {}
@@ -11,23 +21,31 @@ if (window.parent !== window) {
     const app = window.bluemap
     const viewer = app?.mapViewer
     const map = viewer?.map
-    if (!map || map.data.id !== id) return
+    if (!map) return
+    const here = map.data.id === id
+    if (type === 'mindcraft:follow') {
+      follow = true
+      if (!here) {
+        app.switchMap(id, false).catch(() => { follow = false })
+        return
+      }
+      if (!viewer.controlsManager.controls?.followPlayerMarker) app.setPerspectiveView(0)
+    }
     const controls = viewer.controlsManager.controls
-    if (type === 'mindcraft:follow') follow = true
     if (type === 'mindcraft:stop') {
       follow = false
       controls?.stopFollowingPlayerMarker?.()
     }
-    if (follow && controls?.followPlayerMarker) {
+    if (here && follow && controls?.followPlayerMarker) {
       const marker = app.playerMarkerManager?.getPlayerMarker(player)
       if (marker) {
         controls.followPlayerMarker(marker)
         follow = false
       }
     }
-    const ready = Array.from(map.hiresTileManager.tiles.values()).some(tile => tile.loaded)
+    if (!ready && here) ready = hasTerrain(map)
     if (ready) window.parent.postMessage({
-      type: 'mindcraft:ready', id, following: controls?.data?.followingPlayer?.playerUuid === player,
+      type: 'mindcraft:ready', id, following: here && controls?.data?.followingPlayer?.playerUuid === player,
     }, event.origin)
   })
 }
