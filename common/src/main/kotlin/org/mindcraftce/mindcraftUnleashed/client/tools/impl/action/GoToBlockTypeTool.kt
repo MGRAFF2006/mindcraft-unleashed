@@ -32,19 +32,21 @@ object GoToBlockTypeTool : TypedTool {
         val blockType = args.stringArg("blockType") ?: return ToolResult.failed("No block type provided", ToolCodes.BAD_ARGS)
         invalidBlock(blockType)?.let { return ToolResult.failed(it, ToolCodes.BAD_ARGS) }
         val player = agent.client.player ?: return ToolResult.failed("Not connected", ToolCodes.NOT_CONNECTED)
+        val target = Identifier.parse(blockType)
         val maxTravel = agent.navigation.maxTravelBlocks.takeIf { it > 0 } ?: Int.MAX_VALUE
         val radius = (args.intArg("radius") ?: DEFAULT_RADIUS).coerceIn(1, maxTravel)
 
         // bounded search so baritone doesn't chase far away cached blocks
-        val targets = agent.worldReader.findBlocksFast(Identifier.parse(blockType), MAX_TARGETS, radius)
+        val targets = agent.worldReader.findBlocksFast(target, MAX_TARGETS, radius)
         if (targets.isEmpty()) {
-            val station = if (StationPlacementGuard.isStation(Identifier.parse(blockType)))
+            val station = if (StationPlacementGuard.isStation(target))
                 " For a station, smelt/craft place their own, or craft and placeBlock one here." else ""
             return ToolResult.failed("No '$blockType' within $radius blocks.$station", ToolCodes.NOT_FOUND)
         }
 
         var last = PathResult.FAILED
         for (pos in targets) {
+            ObtainTool.lavaTravelBlocker(agent, target)?.let { return it }
             val nav = agent.navigation.goToGetBlockOutcome(pos)
             last = nav.result
             if (last == PathResult.SUCCESS || last == PathResult.NO_BARITONE) break
