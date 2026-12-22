@@ -1355,7 +1355,11 @@ class Agent(
     fun taskCanCaptureView(directive: TaskDirective?): Boolean =
         config.vision.enabled && config.vision.llmAttach != "off" && taskLlmConfigFor(directive).supportsVision
     fun coreSchemaTools(directive: TaskDirective?): Set<String> =
-        CoreTools.frozenCoreTools(scriptAvailable = scriptEngine.available, includeCaptureView = taskCanCaptureView(directive))
+        CoreTools.workerTools(
+            config = directive?.let(::taskLlmConfigFor),
+            scriptAvailable = scriptEngine.available,
+            includeCaptureView = taskCanCaptureView(directive)
+        )
     override fun toolSchemas(directive: TaskDirective?) =
         if (directive == null) ToolRegistry.toSchemas(null) else ToolRegistry.toSchemas(coreSchemaTools(directive))
     override fun availableTools(directive: TaskDirective?): Set<String>? = null
