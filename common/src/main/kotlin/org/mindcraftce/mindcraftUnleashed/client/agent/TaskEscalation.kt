@@ -1,11 +1,23 @@
 package org.mindcraftce.mindcraftUnleashed.client.agent
 
 import org.mindcraftce.mindcraftUnleashed.core.agent.EndedDirective
+import org.mindcraftce.mindcraftUnleashed.core.agent.History
 import org.mindcraftce.mindcraftUnleashed.core.agent.ModelRouter
 import org.mindcraftce.mindcraftUnleashed.core.agent.TaskDirective
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
 
 internal object TaskEscalation {
     private const val BLOCKED_HINT_TTL_MS = 5 * 60_000L
+
+    fun repeatedFailureWarning(recent: List<History.ToolOutcome>): String? {
+        val actions = recent.filterNot { it.name == "useTool" }
+        val name = actions.lastOrNull()?.name ?: return null
+        val failures = actions.takeLastWhile {
+            it.name == name && (it.status == ToolStatus.FAILED || it.status == ToolStatus.BLOCKED)
+        }
+        if (failures.size < 2) return null
+        return "$name failed ${failures.size} times in a row. Change the target or approach before retrying."
+    }
 
     fun similarObjectives(a: String, b: String): Boolean {
         fun tokens(s: String) = s.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length > 2 }.toSet()

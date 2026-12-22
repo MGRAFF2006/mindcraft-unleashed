@@ -86,17 +86,11 @@ class SelfPrompter(private val agent: Agent) {
             sb.append("\nLast progress: ${goal.progressLog.last()}")
         }
 
-        val recent = agent.history.recentToolResults(5)
+        val recent = agent.history.recentOutcomes(5)
         if (recent.isNotEmpty()) {
             sb.append("\nRecent action results:")
-            recent.forEach { (name, res) ->
-                sb.append("\n  - $name -> ${res.replace('\n', ' ').take(160)}")
-            }
-            val repeated = recent.groupingBy { it.first }.eachCount().filterValues { it >= 3 }
-            if (repeated.isNotEmpty()) {
-                sb.append("\nYou have called ${repeated.keys.joinToString()} ${repeated.values.maxOrNull() ?: 3}+ times in a row " +
-                    "with little to show for it. Stop repeating it and try a genuinely different approach.")
-            }
+            recent.forEach { sb.append("\n  - ${it.describe(160)}") }
+            TaskEscalation.repeatedFailureWarning(recent)?.let { sb.append("\n$it") }
         }
 
         if (promptCount > 2) {
