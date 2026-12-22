@@ -286,7 +286,7 @@ object ApiRoutes {
             )
             runBlocking { onMainThread {
                 if (agent.disconnected) throw BadRequest("Disconnected")
-                agent.brain.reset()
+                agent.brain.preempt()
                 agent.planner.cancelBrief()
                 agent.submitDirective(directive)
             } }

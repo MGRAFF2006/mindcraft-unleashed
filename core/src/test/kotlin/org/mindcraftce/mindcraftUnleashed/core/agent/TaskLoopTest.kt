@@ -204,6 +204,7 @@ class TaskLoopTest {
         h.run()
         assertTrue(h.ran.isEmpty())
         assertNull(events.pendingIntervention)
+        assertEquals("stopped", endReason)
     }
 
     @Test
@@ -338,6 +339,22 @@ class TaskLoopTest {
         assertTrue(h.chats.isEmpty())
         assertTrue(h.historyText().last().contains("The LLM request failed (Error: HTTP 500)"))
         assertEquals("llm_error", endReason)
+    }
+
+    @Test
+    fun replacementDuringPauseJudgmentCannotCompleteTheNewGoal() {
+        lateinit var h: FakeHost
+        val judge = DecisionClient {
+            h.loop.stop()
+            h.directive = TaskDirective("build shelter")
+            h.loop.stopRequested = false
+            DecisionResult(mapOf("status" to Answer.Choice("done", mapOf("done" to 0.95), 0.95)), model = "fake")
+        }
+        h = host(decisions = DecisionService(DecisionConfig(enabled = true), judge, events))
+        h.script = { text("I have the logs.") }
+        h.run()
+        assertNull(h.completed)
+        assertEquals("stopped", endReason)
     }
 
     @Test

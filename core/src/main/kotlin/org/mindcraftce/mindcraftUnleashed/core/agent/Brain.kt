@@ -157,7 +157,11 @@ class Brain<T : ToolSpec>(
         synchronized(history) { summary = s.trim().takeIf { it.isNotEmpty() } }
     }
 
-    fun reset() {
+    fun reset() = clearDecisionState(keepSummary = false)
+
+    internal fun preempt() = clearDecisionState(keepSummary = true)
+
+    private fun clearDecisionState(keepSummary: Boolean) {
         generation.incrementAndGet()
         resetAt = clock()
         wakeQueue.clear()
@@ -165,7 +169,7 @@ class Brain<T : ToolSpec>(
         synchronized(history) {
             history.clear()
             recentSocialLog.clear()
-            summary = null
+            if (!keepSummary) summary = null
             historyTrimCount++
         }
         lastPlayerMessage = null
@@ -263,8 +267,8 @@ class Brain<T : ToolSpec>(
 
     internal suspend fun handleWake(raw: String) {
         val reason = raw.substringBefore('@')
+        val wakeGen = generation.get()
         try {
-            val wakeGen = generation.get()
             val enqueuedAt = raw.substringAfter('@', "").toLongOrNull() ?: Long.MAX_VALUE
             if (enqueuedAt < resetAt) return
             if (agent.llmPaused) {
@@ -333,7 +337,7 @@ class Brain<T : ToolSpec>(
         } catch (e: Exception) {
             logger.error("Brain decision turn failed (reason=$reason)", e)
             agent.events.emit("brain_error", mapOf("message" to (e.message ?: "unknown")))
-            fallback(reason)
+            if (generation.get() == wakeGen) fallback(reason)
         }
     }
 
@@ -551,7 +555,7 @@ class Brain<T : ToolSpec>(
             if (executed.any { it in TERMINAL_TOOLS }) break
         }
 
-        if (!discarded) {
+        if (!discarded && generation.get() == turnGeneration) {
             if (reason == "player" && !playerHandled && !agent.isProcessing) {
                 if (lastPlayerAt <= turnStartedAt) {
                     lastPlayerMessage?.let { agent.submitBrainDirective(TaskDirective(objective = it)) }

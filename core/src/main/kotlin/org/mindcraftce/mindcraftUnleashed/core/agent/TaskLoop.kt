@@ -405,7 +405,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
                     val directive = agent.currentDirective
                     if (!sentDirectChat && directive != null && !stopRequested && commandsRun < budget &&
                         selfContinues < agent.behavior.maxSelfContinues) {
-                        if (judgePause(directive, response.content)) break
+                        if (judgePause(directive, response.content, turnStopEpoch)) break
                         selfContinues++
                         agent.history.addUserMessage("SYSTEM",
                             "You stopped without finishing the task. If the objective is complete, call " +
@@ -593,7 +593,9 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
 
             when (intervention.action) {
                 InterventionAction.ABORT -> {
-                    agent.events.emit("turn_end", mapOf("commands_run" to "aborted"))
+                    agent.events.emit("turn_end", mapOf(
+                        "commands_run" to "aborted", "end_reason" to if (stopped()) "stopped" else "aborted"
+                    ))
                     return ToolOutcome.Aborted
                 }
                 InterventionAction.SKIP -> {
@@ -795,7 +797,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         }
     }
 
-    private suspend fun judgePause(directive: TaskDirective, lastReply: String?): Boolean {
+    private suspend fun judgePause(directive: TaskDirective, lastReply: String?, startEpoch: Int): Boolean {
         val decisions = agent.decisions
         if (!decisions.enabled) return false
         val recent = agent.history.recentOutcomes(6).map { it.describe() }
@@ -805,7 +807,9 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
             recent,
             agent.inventoryText(),
             agent.decisionFrame()
-        )?.takeIf { decisions.isConfident(it) } ?: return false
+        )
+        if (stopRequested || stopEpoch.get() != startEpoch || directive !== agent.currentDirective) return true
+        if (status == null || !decisions.isConfident(status)) return false
         val evidence = recent.lastOrNull() ?: lastReply?.lineSequence()?.firstOrNull()?.take(200) ?: "no actions"
         when (status.choice) {
             DecisionService.STATUS_DONE -> agent.signalTaskComplete("judged complete by the decision model (last: $evidence)")

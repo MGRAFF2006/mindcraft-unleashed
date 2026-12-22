@@ -1123,7 +1123,7 @@ class Agent(
     }
 
     private fun preemptTask() {
-        brain.reset()
+        brain.preempt()
         stopTask()
     }
 

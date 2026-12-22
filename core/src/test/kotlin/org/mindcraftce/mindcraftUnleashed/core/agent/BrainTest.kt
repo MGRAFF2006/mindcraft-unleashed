@@ -3,6 +3,7 @@ package org.mindcraftce.mindcraftUnleashed.core.agent
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
@@ -361,6 +362,19 @@ class BrainTest {
         assertEquals(120, secondsToNextCheckIn())
         wake("event")
         assertEquals(60, secondsToNextCheckIn())
+    }
+
+    @Test
+    fun preemptionDropsPendingWorkButKeepsTheWorldSummary() {
+        brain.restoreSummary("camp near river")
+        brain.onEvent("SYSTEM", "build tower")
+        val previous = brain.currentGeneration()
+        brain.preempt()
+        assertNotEquals(previous, brain.currentGeneration())
+        assertNull(brain.takePendingWake())
+        assertEquals("camp near river", brain.getSummary())
+        brain.reset()
+        assertNull(brain.getSummary())
     }
 
     @Test

@@ -35,7 +35,7 @@ internal class OperatorSession(private val agent: Agent) {
 
     // Called on the game thread. Invalidate pending decisions before handing over a new goal.
     fun runGoal(message: String) {
-        agent.brain.reset()
+        agent.brain.preempt()
         agent.stopTask()
         agent.selfPrompter.stop()
         focus(agent.goalManager, message)
@@ -47,7 +47,7 @@ internal class OperatorSession(private val agent: Agent) {
     }
 
     fun stop() {
-        agent.brain.reset()
+        agent.brain.preempt()
         agent.stopTask()
         agent.selfPrompter.stop()
         focus(agent.goalManager, null)
