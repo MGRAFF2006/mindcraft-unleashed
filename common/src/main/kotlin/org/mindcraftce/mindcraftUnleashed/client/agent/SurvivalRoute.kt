@@ -54,7 +54,8 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
     data class State(
         val inventory: Map<String, Int>, val y: Int, val log: String? = null,
         val worn: Set<String> = emptySet(), val enchanted: Set<String> = emptySet(),
-        val nearbyTable: String? = null, val level: Int = 0, val offhand: String? = null
+        val nearbyTable: String? = null, val level: Int = 0, val offhand: String? = null,
+        val prepareLight: Boolean = false
     ) {
         fun count(id: String) = inventory[id] ?: 0
         fun has(id: String) = count(id) > 0
@@ -63,6 +64,7 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
     private var previous: Call? = null
     private var previousState: State? = null
     private var lastTable: String? = null
+    private var packedTorches = false
 
     fun next(state: State, bridge: (List<String>) -> Call? = { null }): RoutineStep {
         val prior = previous
@@ -83,10 +85,19 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
             if (state.offhand in required && required.none { state.count(it) > (if (it == state.offhand) 1 else 0) })
                 return RoutineStep.Blocked("Move the ${state.offhand} from the offhand to the hotbar before mining.")
         }
-        // The bridge gets its own approval and result. Always reassess inventory before the mine.
-        val next = if (step is Call && step.name == "mine" && prior?.name != "bridge")
-            bridge(step.args.getValue("block").toString().split(',')) ?: step
-        else step
+        // Each preparation is a normal tool call. Always reassess before the mine.
+        val next = when {
+            fullSet && state.prepareLight && !packedTorches && step is Call &&
+                (step.name == "mine" || step.name == "goToYLevel") && !state.has("torch") &&
+                state.count("stick") >= 3 && state.count("coal") + state.count("charcoal") >= 2 -> {
+                // Reserve fuel and two sticks for the next pick. One recipe, never a gathering trip.
+                packedTorches = true
+                Call("craft", mapOf("item" to "torch", "count" to 4))
+            }
+            step is Call && step.name == "mine" && prior?.name != "bridge" ->
+                bridge(step.args.getValue("block").toString().split(',')) ?: step
+            else -> step
+        }
         previous = next as? Call
         previousState = state
         return next

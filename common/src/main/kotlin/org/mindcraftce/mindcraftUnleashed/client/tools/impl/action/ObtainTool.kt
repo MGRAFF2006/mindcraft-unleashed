@@ -9,6 +9,7 @@ import net.minecraft.resources.Identifier
 import net.minecraft.world.level.GameType
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
 import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionRegistry
 import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionStrategy
 import org.mindcraftce.mindcraftUnleashed.client.skills.CraftPlanner
@@ -215,9 +216,32 @@ object ObtainTool : TypedTool {
 
         // A trip to a shore or lava pool can take minutes. Verify pickup capacity first.
         if (id.namespace == "minecraft" && id.path in setOf("sugar_cane", "obsidian", "leather")) {
+            if (id.path == "obsidian") onMainThread {
+                val player = agent.client.player ?: return@onMainThread "Not connected"
+                if (!agent.config.behavior.fastMacros || !agent.activeSurvivalHelper()) return@onMainThread null
+                lavaTripBlocker(player.foodData.foodLevel, player.health, player.blockPosition().y,
+                    agent.inventoryOps.findFood() != null, player.inventory.freeSlot < 0)
+            }?.let { return it }
             pickupBlocker(agent, id)?.let { return it }
         }
         return runLeaf(agent, planner, id, strategy, remaining, log, depth, pendingSteps)
+    }
+
+    // A worker can request a table recursively after the survival routine hands off.
+    // Recheck at the actual lava trip, including when a previous attempt was interrupted.
+    internal fun lavaTripBlocker(food: Int, health: Float, y: Int, canEat: Boolean, full: Boolean): String? {
+        if (food >= 8 && health >= 14f) return null
+        val recovery = when {
+            food >= 18 && health < 14f -> "Shelter safely and allow health to regenerate."
+            canEat -> "Eat available food when safe."
+            else -> buildString {
+                if (full) append("Make room with drop(junk=true,count=6) when safe. ")
+                if (y < 0) append("Ascend in stages with goToYLevel if safe. ")
+                append("Find crops or hunt nearby livestock, eat and keep spare food.")
+            }
+        }
+        return "Unsafe obsidian trip at food $food/20 and health ${health.toInt()}/20. $recovery " +
+            "Verify food >= 8 and health >= 14 before retrying. Report taskBlocked if recovery is unsafe."
     }
 
     internal suspend fun pickupBlocker(agent: Agent, id: Identifier): String? = onMainThread {
