@@ -227,6 +227,7 @@ class NightSafetyMode : Mode {
                 val processing = agent.isProcessing
                 if (!context.isActive || !retryDue(agent, current, processing)) return@onMainThread null
                 val reserved = agent.actionManager.reserveIdle() ?: return@onMainThread null
+                if (agent.config.behavior.fastMacros) agent.brain.invalidateAutomaticDecision()
                 if (processing) agent.stopWorker()
                 failedShelter = null
                 reserved
@@ -260,6 +261,12 @@ class NightSafetyMode : Mode {
         val reason = if (!agent.config.behavior.brainEnabled) "Brain disabled"
             else if (agent.brain.lastDecidedAt < duskAt) "no Brain decision in 30 s"
             else "still vulnerable outdoors at night"
+        // The dusk response can arrive after this fallback has already sealed a shelter.
+        onMainThread {
+            if (agent.config.behavior.fastMacros && agent.inventoryOps.privateSurvivalHelper()) {
+                agent.brain.invalidateAutomaticDecision()
+            }
+        }
         BrainEventBus.emit("night_reflex", mapOf("reason" to reason))
         if (agent.isProcessing) agent.stopTask()
 

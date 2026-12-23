@@ -65,7 +65,7 @@ class Brain<T : ToolSpec>(
     @Volatile private var gateHint: String? = null
 
     private val generation = AtomicInteger()
-    @Volatile private var life = Any()
+    @Volatile private var automaticDecisionToken = Any()
     @Volatile private var resetAt = 0L
     @Volatile var isThinking = false
         private set
@@ -165,10 +165,10 @@ class Brain<T : ToolSpec>(
 
     internal fun preempt() = clearDecisionState(keepSummary = true)
 
-    // Invalidate automatic decisions based on the old position, gear and threats.
-    // Keep chat, queued wakes and the recovery assignment in the same session.
-    internal fun onDeath() {
-        life = Any()
+    // Death and the night fallback can supersede an automatic turn during inference.
+    // Keep player requests, queued wakes, memory and the current safety action intact.
+    internal fun invalidateAutomaticDecision() {
+        automaticDecisionToken = Any()
     }
 
     private fun clearDecisionState(keepSummary: Boolean) {
@@ -412,8 +412,8 @@ class Brain<T : ToolSpec>(
     private suspend fun runDecisionTurn(reason: String) {
         if (!agent.behavior.brainEnabled) return
         val turnGeneration = generation.get()
-        val startingLife = life
-        fun obsolete() = generation.get() != turnGeneration || (reason != "player" && life !== startingLife)
+        val decisionToken = automaticDecisionToken
+        fun obsolete() = generation.get() != turnGeneration || (reason != "player" && automaticDecisionToken !== decisionToken)
         val turnStartedAt = clock()
         val startedInRecovery = agent.recoveryInFlight
         isThinking = true
