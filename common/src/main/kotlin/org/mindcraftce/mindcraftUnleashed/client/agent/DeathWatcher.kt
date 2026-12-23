@@ -83,6 +83,9 @@ class DeathWatcher(private val agent: Agent) {
             dead && !wasDead && !respawning -> {
                 wasDead = true
                 respawning = true
+                if (agent.config.behavior.fastMacros && agent.inventoryOps.privateSurvivalHelper()) {
+                    agent.brain.onDeath()
+                }
                 val pos = player.blockPosition()
                 val at = System.currentTimeMillis()
                 val death = PendingDeath(

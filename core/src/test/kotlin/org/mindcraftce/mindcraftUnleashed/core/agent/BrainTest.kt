@@ -311,6 +311,55 @@ class BrainTest {
     }
 
     @Test
+    fun deathDuringInferenceDiscardsOldRetaskAndPreservesRespawnEvent() {
+        brain.restoreSummary("camp near river")
+        host.script = {
+            brain.onDeath()
+            brain.onEvent("SYSTEM", "Respawned. Skip nighttime recovery.")
+            calls("directTask")
+        }
+        wake("event")
+        assertTrue(host.ran.isEmpty())
+        assertFalse(brain.isThinking)
+        host.script = { calls("wait") }
+        runBlocking { brain.handleWake(requireNotNull(brain.takePendingWake())) }
+        assertEquals(listOf("wait"), host.ran)
+        val fresh = host.requests.last()
+        assertTrue(fresh.any { "camp near river" in it.content.orEmpty() })
+        assertTrue(fresh.any { "Skip nighttime recovery" in it.content.orEmpty() })
+        assertTrue(fresh.none { it.role == "tool" })
+    }
+
+    @Test
+    fun deathDuringLookupStopsRemainingAutomaticTools() {
+        host.onTool = { brain.onDeath() }
+        host.script = { calls("recipe", "directTask") }
+        wake("event")
+        assertEquals(listOf("recipe"), host.ran)
+        assertEquals(1, host.requests.size)
+    }
+
+    @Test
+    fun deathDuringTextLookupStopsTheBatch() {
+        host.brainNativeToolCalls = false
+        host.onTool = { brain.onDeath() }
+        host.script = { text("""!recipe("stick") !stopTask()""") }
+        wake("idle")
+        assertEquals(listOf("recipe"), host.ran)
+        assertEquals(1, host.requests.size)
+    }
+
+    @Test
+    fun deathDoesNotDropAnExplicitPlayerRequest() {
+        host.script = {
+            brain.onDeath()
+            calls("directTask")
+        }
+        playerSays("meet me at spawn")
+        assertEquals(listOf("directTask"), host.ran)
+    }
+
+    @Test
     fun blocksNonPlayerReTaskDuringDeath() {
         host.recoveryInFlight = true
         host.script = { callWith("directTask", """{"objective":"go back to (150, -60, 150)","briefing":"new coords"}""") }
