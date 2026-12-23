@@ -513,6 +513,9 @@ class Agent(
         }
     }
     override fun brainStatusNote(wakeNote: String?) = brainPrompter.buildStatusNote(wakeNote)
+    override suspend fun limitStepAdvice() = onMainThread {
+        config.behavior.fastMacros && inventoryOps.privateSurvivalHelper()
+    }
     override fun brainToolSchemas() = BrainToolRegistry.schemas(
         includeModelParameter = hasMultipleTaskModels(),
         includeCaptureView = brainCanCaptureView(),

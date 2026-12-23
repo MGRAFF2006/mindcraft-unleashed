@@ -94,7 +94,8 @@ class Brain<T : ToolSpec>(
         private val TERMINAL_TOOLS = setOf("wait", "directTask", "stopTask")
         private val HANDLED_PLAYER_TOOLS = setOf("say", "directTask", "quickAction", "wait", "stopTask")
         private val HANDOFFS = setOf("done", "blocked")
-        private val LOOKUPS = setOf("planObtain", "planStep", "recipe", "knowledge", "recall", "scanArea", "environment")
+        private const val PLAN_STEP = "planStep"
+        private val LOOKUPS = setOf("planObtain", PLAN_STEP, "recipe", "knowledge", "recall", "scanArea", "environment")
         private const val DIRECT_TASK = "directTask"
         private const val INJECT_NOTE = "injectNote"
         private const val QUICK_ACTION = "quickAction"
@@ -391,8 +392,9 @@ class Brain<T : ToolSpec>(
             agent.behavior.agentMode == AgentMode.HELPER && agent.goalManager.getActiveGoal() != null
 
     // Keep creation available for player requests. A routine handoff already owns a goal.
-    private fun decisionTools(reason: String) = agent.brainToolSchemas().let { tools ->
-        if (continuingGoal(reason)) tools.filterNot { it.function.name == "setGoal" } else tools
+    private fun decisionTools(reason: String, adviceSpent: Boolean) = agent.brainToolSchemas().let { tools ->
+        val continuing = continuingGoal(reason)
+        tools.filterNot { (continuing && it.function.name == "setGoal") || (adviceSpent && it.function.name == PLAN_STEP) }
     }
 
     private suspend fun runDecisionTurn(reason: String) {
@@ -422,6 +424,7 @@ class Brain<T : ToolSpec>(
         agent.drainBrainVisionFrame() // drop leftover frame from an earlier turn
         var iters = 0
         var closing = false
+        var adviceSpent = false
         while (true) {
             if (iters >= MAX_ITERS) {
                 if (!closing && reason == "player" && executed.isNotEmpty() &&
@@ -442,6 +445,10 @@ class Brain<T : ToolSpec>(
             val iterNote = when {
                 closing -> closingNudge()
                 iters == 1 -> wakeNote
+                adviceSpent -> listOfNotNull(
+                    wakeInfo.blocker?.takeIf { executed.all { it in LOOKUPS } },
+                    "No more planStep this turn. Check the advice against current conditions and assign one safe step or wait."
+                ).joinToString("\n")
                 // A lookup should not erase the reason for this handoff. Do not replay old
                 // player instructions or repeat a blocker after a world-changing action.
                 executed.all { it in LOOKUPS } -> wakeInfo.blocker
@@ -472,7 +479,7 @@ class Brain<T : ToolSpec>(
             var activeLlm = agent.brainLlmFor(demand, hasVisionFrame = hasFrame)
             var useNativeTools = agent.brainNativeToolCallsFor(demand, hasVisionFrame = hasFrame)
             val onToken: (String) -> Unit = { agent.events.emit("brain_token", mapOf("text" to it), replay = false) }
-            var response = activeLlm.chatCompletion(messages, tools = if (useNativeTools) decisionTools(reason) else null, onToken = onToken)
+            var response = activeLlm.chatCompletion(messages, tools = if (useNativeTools) decisionTools(reason, adviceSpent) else null, onToken = onToken)
             if (response.isError && response.finishReason != BudgetedLlmClient.PAUSED && activeDemand != ModelDemand.FULL) {
                 val excluded = setOfNotNull(activeModelId)
                 val escalatedId = agent.brainModelIdFor(ModelDemand.FULL, hasVisionFrame = hasFrame, excludeModelIds = excluded)
@@ -488,7 +495,7 @@ class Brain<T : ToolSpec>(
                     activeModelId = escalatedId
                     activeLlm = agent.brainLlmFor(ModelDemand.FULL, hasVisionFrame = hasFrame, excludeModelIds = excluded)
                     useNativeTools = agent.brainNativeToolCallsFor(ModelDemand.FULL, hasVisionFrame = hasFrame, excludeModelIds = excluded)
-                    response = activeLlm.chatCompletion(messages, tools = if (useNativeTools) decisionTools(reason) else null, onToken = onToken)
+                    response = activeLlm.chatCompletion(messages, tools = if (useNativeTools) decisionTools(reason, adviceSpent) else null, onToken = onToken)
                 }
             }
             lastDemand = activeDemand
@@ -518,6 +525,19 @@ class Brain<T : ToolSpec>(
             var actedTool = false
             var preemptedMidTurn = false
 
+            // The model can still emit a hidden tool by name, or batch two calls in one reply.
+            // Record an answer for each call ID, but a reply of only refusals should yield.
+            suspend fun runTool(name: String, args: Map<String, Any?>): String {
+                if (name == PLAN_STEP && adviceSpent) return "Already consulted this turn. Use the earlier result."
+                val result = execBrainTool(name, args, reason, turnStartedAt)
+                if (name == PLAN_STEP && (reason == "task_turn_end" || reason == "idle")) {
+                    adviceSpent = agent.limitStepAdvice()
+                }
+                executed += name
+                actedTool = true
+                return result
+            }
+
             if (response.toolCalls.isNullOrEmpty()) {
                 response.content?.let { text ->
                     if (!addAssistantReply(text, expectedGeneration = turnGeneration)) {
@@ -526,14 +546,12 @@ class Brain<T : ToolSpec>(
                     }
                     emitBrainThink(text)
                     for (call in ToolParser.parse(text, agent::findBrainTool)) {
-                        val result = execBrainTool(call.name, call.args, reason, turnStartedAt)
+                        val result = runTool(call.name, call.args)
                         if (!addToolResult(call.name, result, expectedGeneration = turnGeneration)) {
                             discarded = true
                             break
                         }
-                        executed += call.name
                         if (isPlayerHandled(call.name, result)) playerHandled = true
-                        actedTool = true
                         if (call.name == QUICK_ACTION && shouldYieldAfterQuickAction(result, turnStartedAt, startedInRecovery)) {
                             preemptedMidTurn = true
                             break
@@ -545,15 +563,13 @@ class Brain<T : ToolSpec>(
                 val executedCalls = mutableListOf<Pair<ToolCall, String>>()
                 for (tc in response.toolCalls) {
                     val args = parseToolArgs(tc.function.arguments)
-                    val result = execBrainTool(tc.function.name, args, reason, turnStartedAt)
+                    val result = runTool(tc.function.name, args)
                     if (generation.get() != turnGeneration) {
                         discarded = true
                         break
                     }
                     executedCalls += tc to result
-                    executed += tc.function.name
                     if (isPlayerHandled(tc.function.name, result)) playerHandled = true
-                    actedTool = true
                     if (tc.function.name == QUICK_ACTION && shouldYieldAfterQuickAction(result, turnStartedAt, startedInRecovery)) {
                         preemptedMidTurn = true
                         break

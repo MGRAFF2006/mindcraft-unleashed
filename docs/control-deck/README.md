@@ -10,7 +10,7 @@ For discussion, open the configured dashboard URL in a modern browser. All dashb
 
 1. **Discuss** (Enter) asks the configured Brain model a question. Shift+Enter adds a line. The model receives recent complete turns, your question and a short snapshot of the goal, current task, health, inventory and equipment. Discussion has no tools and cannot start work. Hosted providers receive this content.
 2. **Review goal** opens an editable draft from your input or a reply. Include any constraints that matter. **Run goal** sends just that reviewed text to the coordinator. It pauses other active goals. Running the same goal again resumes its saved progress. The player's own speech follows its configuration.
-3. Watch the current milestone above the conversation. In helper mode a complex milestone can get a fresh advisory plan before the worker starts. The coordinator can also ask about a blocker with `planStep` or look up recipe chains with `planObtain`. Advice cannot call tools or change the assignment. The worker chooses its actions and checks results.
+3. Watch the current milestone above the conversation. In helper mode a complex milestone can get a fresh advisory plan before the worker starts. The coordinator can also ask about a blocker with `planStep` or look up recipe chains with `planObtain`. In private survival with fast macros, the helper can consult `planStep` once per idle or end-of-task decision. Player requests can still explore multiple steps. Advice cannot call tools or change the assignment. The worker chooses its actions and checks results.
 
 ### Faster survival tasks
 

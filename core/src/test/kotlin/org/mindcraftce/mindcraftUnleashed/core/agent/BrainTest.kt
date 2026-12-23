@@ -43,6 +43,8 @@ class BrainTest {
             FakeBrainTool("wait"),
             FakeBrainTool("setGoal"),
             FakeBrainTool("planObtain"),
+            FakeBrainTool("planStep", "question" to true),
+            FakeBrainTool("pauseGoal"),
             FakeBrainTool("recipe", "item" to true),
             FakeBrainTool("knowledge", "query" to true),
         ).associateBy { it.name }
@@ -94,6 +96,8 @@ class BrainTest {
             }
         }
 
+        var limitAdvice = false
+        override suspend fun limitStepAdvice() = limitAdvice
         override fun brainToolSchemas() = ToolSchemas.schemasFor(tools.values)
         override fun findBrainTool(name: String) = tools[name]
         override fun brainSystemPrompt() = "brain system"
@@ -218,6 +222,55 @@ class BrainTest {
         playerSays("start another project")
         assertTrue("setGoal" in host.advertised.last())
         assertFalse("missing stone" in statusNote(2))
+    }
+
+    @Test
+    fun pausedGoalCanHandOffAfterOneConsultationEvenIfTheModelRepeatsIt() {
+        host.limitAdvice = true
+        host.script = {
+            when (it) {
+                0 -> calls("pauseGoal")
+                1 -> callWith("planStep", """{"question":"How do I get one more obsidian?"}""")
+                2 -> calls("planStep", "directTask")
+                else -> calls("planStep", "wait")
+            }
+        }
+        wake("task_turn_end")
+        assertEquals(listOf("pauseGoal", "planStep", "directTask"), host.ran)
+        assertTrue("planStep" in host.advertised[1])
+        assertFalse("planStep" in host.advertised[2])
+        assertTrue("directTask" in host.advertised[2] && "planObtain" in host.advertised[2])
+        wake("idle")
+        val batch = host.requests.last().filter { it.role == "tool" }.takeLast(2)
+        assertEquals(listOf("call0", "call1"), batch.map { it.toolCallId })
+        assertTrue("Already consulted" in batch.first().content.orEmpty())
+        assertTrue("planStep" in host.advertised.last())
+        assertEquals(listOf("planStep", "wait"), host.ran.takeLast(2))
+    }
+
+    @Test
+    fun repeatedAdviceAloneYieldsInsteadOfSpendingAllSixDecisions() {
+        host.limitAdvice = true
+        host.script = { callWith("planStep", """{"question":"How do I find lava?"}""") }
+        wake("task_turn_end")
+        assertEquals(listOf("planStep"), host.ran)
+        assertEquals(2, host.requests.size)
+    }
+
+    @Test
+    fun textAdviceIsBoundedEvenInsideOneBatchButPlayerPlanningIsUnrestricted() {
+        host.limitAdvice = true
+        host.brainNativeToolCalls = false
+        host.script = { text("""!planStep("iron") !planStep("coal") !wait()""") }
+        wake("idle")
+        assertEquals(listOf("planStep", "wait"), host.ran)
+        host.ran.clear()
+        playerSays("plan both steps")
+        assertEquals(listOf("planStep", "planStep", "wait"), host.ran)
+        host.ran.clear()
+        host.limitAdvice = false
+        wake("task_turn_end")
+        assertEquals(listOf("planStep", "planStep", "wait"), host.ran)
     }
 
     @Test
