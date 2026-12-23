@@ -45,7 +45,7 @@ class DropPickupTest {
         val diff = mapOf(fish to 1, dirt to 3)
         val success = DropPickup.outcome(diff, setOf(fish), pile, 1, emptySet()) { gains ->
             assertEquals(mapOf(fish to 1), gains)
-            SmeltTool.mealAdvice(gains, fish) { SmeltTool.inputFailure(it, false, false, false) }
+            SmeltTool.mealAdvice(gains, fish, { true }) { SmeltTool.inputFailure(it, false, false, false) }
         }
         assertEquals(ToolStatus.OK, success.status)
         assertTrue("1 tropical_fish" in success.firstLine() && "Skip the furnace" in success.firstLine())

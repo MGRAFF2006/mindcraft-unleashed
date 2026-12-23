@@ -17,7 +17,7 @@ class SmeltToolTest {
     fun tropicalFishPickupChecksSyncedRecipesBeforeSuggestingAFurnaceTrip() {
         val fish = Identifier.parse("tropical_fish")
         val gains = mapOf(fish to 1)
-        fun hint(furnace: Boolean?, autoMeal: Identifier?) = SmeltTool.mealAdvice(gains, autoMeal) {
+        fun hint(furnace: Boolean?, autoMeal: Identifier?) = SmeltTool.mealAdvice(gains, autoMeal, { true }) {
             SmeltTool.inputFailure(it, furnace, false, false)
         }
         val warning = hint(false, fish)
@@ -29,11 +29,21 @@ class SmeltToolTest {
     }
 
     @Test
+    fun earlierHuntDropsMayAlreadyBeGoneAtTheEndOfTheHunt() {
+        for (item in listOf("tropical_fish", "beef", "chicken")) {
+            val advice = SmeltTool.mealAdvice(mapOf(Identifier.parse(item) to 1), null, { false }) {
+                error("no held input to check")
+            }
+            assertTrue("No $item left" in advice && "Skip the furnace" in advice)
+        }
+    }
+
+    @Test
     fun onlyWarnAboutFoodThatAutoEatCanTakeFromTheseGains() {
         val beef = Identifier.parse("beef")
         val other = Identifier.parse("mod:tropical_fish")
         fun hint(item: Identifier, count: Int, meal: Identifier?) =
-            SmeltTool.mealAdvice(mapOf(item to count), meal) { error("unexpected recipe lookup") }
+            SmeltTool.mealAdvice(mapOf(item to count), meal, { true }) { error("unexpected recipe lookup") }
         val warning = hint(beef, 2, beef)
         assertTrue("Auto-eat" in warning && "beef" in warning && "smelt" in warning)
         assertEquals("", hint(beef, 2, null))

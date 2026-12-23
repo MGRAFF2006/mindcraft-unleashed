@@ -69,13 +69,20 @@ object SmeltTool : TypedTool {
         val autoMeal = if (agent.config.behavior.autoEat && hungry) {
             agent.inventoryOps.findFood()?.let { player.inventory.getItem(it).itemId }
         } else null
-        return mealAdvice(gains, autoMeal) { checkInput(agent, it) }
+        return mealAdvice(gains, autoMeal, { agent.inventoryOps.countItem(it) > 0 }) { checkInput(agent, it) }
     }
 
     internal fun mealAdvice(
-        gains: Map<Identifier, Int>, autoMeal: Identifier?, check: (Identifier) -> ToolResult?
+        gains: Map<Identifier, Int>, autoMeal: Identifier?,
+        held: (Identifier) -> Boolean, check: (Identifier) -> ToolResult?
     ): String {
         val fish = Identifier.parse("tropical_fish")
+        // A multi-kill hunt reports cumulative pickups, including meals already eaten.
+        for ((id, count) in gains) {
+            if (count <= 0 || id.namespace != Identifier.DEFAULT_NAMESPACE) continue
+            if (id != fish && AcquisitionRegistry.SMELT_INPUT["cooked_${id.path}"] != id.path) continue
+            if (!held(id)) return " No ${id.path} left in inventory. Skip the furnace for it."
+        }
         if ((gains[fish] ?: 0) > 0 && check(fish) != null) {
             val warning = if (autoMeal == fish) " Auto-eat may use it immediately." else ""
             return " Skip the furnace for tropical_fish. The smelt tool cannot cook it.$warning"
