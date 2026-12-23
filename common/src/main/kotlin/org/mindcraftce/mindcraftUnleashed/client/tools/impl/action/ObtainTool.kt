@@ -498,14 +498,18 @@ object ObtainTool : TypedTool {
             "the crops are probably not mature yet; wait for growth (or plant more), then call obtain again"
     }
 
-    internal fun huntSearchStop(strategy: AcquisitionStrategy.Hunt, misses: Int, result: ToolResult): String? {
+    internal fun huntSearchStop(
+        strategy: AcquisitionStrategy.Hunt, misses: Int, result: ToolResult, survivalHelper: Boolean = false
+    ): String? {
         if (result.code == ToolCodes.BLOCKED) return result.blocker ?: result.firstLine()
         // Check alternative sources nearby (e.g. horses for leather) before advising an ascent.
         if (result.blocker != null) return result.blocker.takeIf { misses >= strategy.entities.size }
         if (misses < 2) return null
-        return "no ${strategy.entities.joinToString("/")} found nearby (" +
-            (strategy.note ?: "wrong biome, time of day, or light level") +
-            "); move to where they spawn (or wait for night), then call obtain again"
+        val advice = HuntEntityTool.daylightAdvice(strategy.entities, survivalHelper)
+        val note = strategy.note ?: if (advice == null) "wrong biome, time of day, or light level" else "check the biome"
+        val miss = "no ${strategy.entities.joinToString("/")} found nearby ($note)"
+        return if (advice != null) "$miss. $advice"
+        else "$miss; move to where they spawn (or wait for night), then call obtain again"
     }
 
     private suspend fun huntLeaf(
@@ -533,7 +537,8 @@ object ObtainTool : TypedTool {
             log += "hunt $entity (for ${id.path}): ${r.firstLine()}"
 
             if (r.code == ToolCodes.NOT_FOUND || r.code == ToolCodes.BLOCKED) {
-                huntSearchStop(strategy, ++consecutiveNotFound, r)?.let { return it }
+                val helper = onMainThread { agent.activeSurvivalHelper() }
+                huntSearchStop(strategy, ++consecutiveNotFound, r, helper)?.let { return it }
                 if (r.blocker != null) continue
             } else {
                 consecutiveNotFound = 0
