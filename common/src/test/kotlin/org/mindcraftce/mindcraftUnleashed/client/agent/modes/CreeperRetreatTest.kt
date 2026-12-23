@@ -16,6 +16,7 @@ class CreeperRetreatTest {
         val interrupted = withTimeout(2_000) {
             retreatUntilCreeper(
                 danger = { CombatTactics.urgentCreeper(if (approaching) 5.0 else 8.0, false, true, false) },
+                stopNavigation = { assertTrue(released) },
                 retreat = {
                     approaching = true
                     try {
@@ -32,9 +33,11 @@ class CreeperRetreatTest {
 
     @Test
     fun immediateDangerSkipsTheRouteAndClearRoutesFinish() = runBlocking {
-        assertTrue(retreatUntilCreeper({ true }) { error("Started a path during a fuse") })
+        var shelterPathActive = true
+        assertTrue(retreatUntilCreeper({ true }, { shelterPathActive = false }) { error("Started a path during a fuse") })
+        assertFalse(shelterPathActive)
         var arrived = false
-        assertFalse(retreatUntilCreeper({ false }) { arrived = true })
+        assertFalse(retreatUntilCreeper({ false }, { error("Stopped a clear route") }) { arrived = true })
         assertTrue(arrived)
     }
 

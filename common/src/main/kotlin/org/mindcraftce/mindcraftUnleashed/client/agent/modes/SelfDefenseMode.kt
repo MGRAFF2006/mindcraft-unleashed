@@ -32,19 +32,27 @@ import org.mindcraftce.mindcraftUnleashed.core.config.BehaviorConfig
 import kotlin.math.abs
 
 // Wait for the old movement's cleanup before handing the keys to the emergency sprint.
-internal suspend fun retreatUntilCreeper(danger: suspend () -> Boolean, retreat: suspend () -> Unit): Boolean =
-    coroutineScope {
-        if (danger()) return@coroutineScope true
+internal suspend fun retreatUntilCreeper(
+    danger: suspend () -> Boolean,
+    stopNavigation: suspend () -> Unit,
+    retreat: suspend () -> Unit,
+): Boolean = coroutineScope {
+    if (!danger()) {
         val route = launch { retreat() }
         while (route.isActive) {
             delay(50)
             if (danger()) {
                 route.cancelAndJoin()
+                stopNavigation()
                 return@coroutineScope true
             }
         }
-        false
+        return@coroutineScope false
     }
+    // A lower priority mode can leave Baritone running even before this retreat starts.
+    stopNavigation()
+    true
+}
 
 class SelfDefenseMode : Mode {
     override val name = "selfDefense"
@@ -220,7 +228,8 @@ class SelfDefenseMode : Mode {
         fun ownsRetreat() = context.isActive && agent.client.player === player && player.isAlive &&
             agent.brain.currentGeneration() == generation && agent.inventoryOps.privateSurvivalHelper() &&
             agent.actionManager.currentAction !in COMBAT_ACTIONS && !agent.disconnected
-        fun current() = ownsRetreat() && isEnabled(agent.config.behavior) && !agent.llmPaused &&
+        // The inference budget can pause the model without pausing reactive defense.
+        fun current() = ownsRetreat() && isEnabled(agent.config.behavior) &&
             !agent.client.isPaused && !BrainEventBus.isPaused.get() && agent.client.currentScreen() == null
 
         if (!onMainThread { agent.inventoryOps.privateSurvivalHelper() }) {
@@ -232,17 +241,18 @@ class SelfDefenseMode : Mode {
         var started = false
         val interrupted = retreatUntilCreeper(
             danger = { onMainThread { !current() || agent.combat.closeCreeper(player) != null } },
+            stopNavigation = {
+                onMainThread {
+                    if (current() || (started && spot != null && ownsRetreat()))
+                        agent.navigation.stop(StopCause(StopKind.HAZARD, "retreat interrupted"))
+                }
+            },
             retreat = {
                 started = true
                 followRetreat(agent, player, spot, mobs, seen)
             },
         )
-        if (!interrupted) return
-        // Cancelling goTo ends the wait, but Baritone can still be following the old path.
-        if (started && spot != null) onMainThread {
-            if (ownsRetreat()) agent.navigation.stop(StopCause(StopKind.HAZARD, "retreat interrupted"))
-        }
-        agent.combat.evadeCreeper(player, ::current)
+        if (interrupted) agent.combat.evadeCreeper(player, ::current)
     }
 
     private suspend fun followRetreat(
