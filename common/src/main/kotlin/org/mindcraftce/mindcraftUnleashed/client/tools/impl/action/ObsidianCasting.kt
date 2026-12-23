@@ -33,6 +33,7 @@ import org.mindcraftce.mindcraftUnleashed.client.skills.ObsidianTier
 import org.mindcraftce.mindcraftUnleashed.client.skills.PathResult
 import org.mindcraftce.mindcraftUnleashed.client.skills.PlacementCells
 import org.mindcraftce.mindcraftUnleashed.client.skills.PortalProtection
+import org.mindcraftce.mindcraftUnleashed.client.skills.StopKind
 import org.mindcraftce.mindcraftUnleashed.client.skills.aimAt
 import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
 import org.mindcraftce.mindcraftUnleashed.client.skills.releaseMovementKeys
@@ -281,6 +282,27 @@ internal object PoolFloodPlanner {
     }
 }
 
+// One exposed sheet can yield 128 candidates. Check between attempts so a productive
+// trip or water recovery is never interrupted just because the clock ran out.
+internal class ObsidianScan {
+    enum class Decision { TRY, SKIP, EXHAUSTED }
+
+    private var bestGain = -1
+    private var lastGainMs = 0L
+
+    fun next(
+        gained: Int, nowMs: Long, alreadyThere: Boolean, failedRoute: Boolean, hazard: Boolean = false,
+    ): Decision {
+        if (gained > bestGain) {
+            bestGain = gained
+            lastGainMs = nowMs
+        }
+        if (nowMs - lastGainMs >= 60_000L) return Decision.EXHAUSTED
+        if (hazard || (!alreadyThere && failedRoute)) return Decision.SKIP
+        return Decision.TRY
+    }
+}
+
 object ObsidianCasting {
     private const val EXISTING_SCAN_RADIUS = 64
     private const val SITE_SEARCH_RADIUS = 12
@@ -311,14 +333,14 @@ object ObsidianCasting {
         ensurePickaxe(agent, log, obtainSub)?.let { return it }
         tripBlocker(agent)?.let { return it }
 
-        mineExistingSafe(agent, n - have(), setOf(ObsidianTier.DRY_SOLID, ObsidianTier.SHALLOW_DROP), log)
+        mineExistingSafe(agent, n - have(), setOf(ObsidianTier.DRY_SOLID, ObsidianTier.SHALLOW_DROP), log)?.let { return it }
         if (have() >= n) return null
 
         tripBlocker(agent)?.let { return it }
         ensureFilledBucket(agent, "water_bucket", log, obtainSub)?.let { return it }
         tripBlocker(agent)?.let { return it }
 
-        mineExistingSafe(agent, n - have(), setOf(ObsidianTier.LAVA_CRUST_WET, ObsidianTier.LAVA_CRUST_DRY), log)
+        mineExistingSafe(agent, n - have(), setOf(ObsidianTier.LAVA_CRUST_WET, ObsidianTier.LAVA_CRUST_DRY), log)?.let { return it }
         if (have() >= n) return null
 
         tripBlocker(agent)?.let { return it }
@@ -338,7 +360,7 @@ object ObsidianCasting {
         have: () -> Int,
     ): String? {
         if (MiningRequirements.check(agent, "obsidian").requiredTool == null) {
-            mineExistingSafe(agent, n - have(), setOf(ObsidianTier.DRY_SOLID, ObsidianTier.SHALLOW_DROP), log)
+            mineExistingSafe(agent, n - have(), setOf(ObsidianTier.DRY_SOLID, ObsidianTier.SHALLOW_DROP), log)?.let { return it }
             if (have() >= n) return null
         }
         tripBlocker(agent)?.let { return it }
@@ -424,11 +446,11 @@ object ObsidianCasting {
         needed: Int,
         allowedTiers: Set<ObsidianTier>,
         log: MutableList<String>,
-    ): Int {
-        if (needed <= 0) return 0
-        val world = agent.client.level ?: return 0
+    ): String? {
+        if (needed <= 0) return null
+        val world = agent.client.level ?: return null
         val raw = agent.worldReader.findBlocksFast(OBSIDIAN, 128, EXISTING_SCAN_RADIUS)
-        if (raw.isEmpty()) return 0
+        if (raw.isEmpty()) return null
 
         val isNether = world.dimension() == Level.NETHER
         val candidates = onMainThread {
@@ -457,20 +479,50 @@ object ObsidianCasting {
                 if (tier !in allowedTiers) null else pos to tier
             }.sortedWith(compareBy<Pair<BlockPos, ObsidianTier>> { it.second.ordinal }.thenBy { it.first.distSqr(player.blockPosition()) })
         }
-        if (candidates.isEmpty()) return 0
+        if (candidates.isEmpty()) return null
 
+        val scan = onMainThread { if (agent.inventoryOps.privateSurvivalHelper()) ObsidianScan() else null }
+        val initial = agent.inventoryOps.countItem(OBSIDIAN)
         var gained = 0
         for ((pos, tier) in candidates) {
+            // Include late pickups while moving between blocks.
+            if (scan != null) gained = agent.inventoryOps.countItem(OBSIDIAN) - initial
             if (gained >= needed || tripBlocker(agent) != null) break
             if (onMainThread { !world.getBlockState(pos).`is`(Blocks.OBSIDIAN) }) continue
             val stand = onMainThread { findDryMiningStand(agent, world, pos, avoidTop = tier == ObsidianTier.SHALLOW_DROP || tier == ObsidianTier.LAVA_CRUST_DRY) }
                 ?: continue
-            if (agent.navigation.goTo(stand, 25_000) != PathResult.SUCCESS &&
+            if (scan != null) {
+                val here = onMainThread { agent.client.player?.blockPosition() } ?: return "Not connected"
+                val decision = scan.next(
+                    gained, System.nanoTime() / 1_000_000L, alreadyThere = here == stand,
+                    failedRoute = agent.navigation.recentFailCount(stand) > 0,
+                    hazard = agent.navigation.recentBlockHazardAbort(stand, here) != null,
+                )
+                when (decision) {
+                    ObsidianScan.Decision.SKIP -> continue
+                    ObsidianScan.Decision.EXHAUSTED -> {
+                        log += "stopped scanning exposed obsidian after a minute without a pickup"
+                        break
+                    }
+                    ObsidianScan.Decision.TRY -> Unit
+                }
+            }
+            val nav = agent.navigation.goToOutcome(stand, 25_000)
+            if (scan != null && nav.result == PathResult.CANCELLED) {
+                if (nav.cause?.kind == StopKind.HAZARD) {
+                    onMainThread { agent.client.player?.blockPosition() }?.let {
+                        agent.navigation.recordBlockHazardAbort(stand, it, nav.cause)
+                    }
+                }
+                return nav.cause?.detail ?: "Obsidian approach cancelled"
+            }
+            if (nav.result != PathResult.SUCCESS &&
                 onMainThread { agent.client.player?.blockPosition()?.distManhattan(stand) ?: 99 } > 1
             ) continue
 
             if (tripBlocker(agent) != null) break
             val before = agent.inventoryOps.countItem(OBSIDIAN)
+            if (scan != null && before - initial >= needed) break
             val waterPlaced = if (tier == ObsidianTier.LAVA_CRUST_DRY) placeCrustWater(agent, world, pos) else null
             if (tier == ObsidianTier.LAVA_CRUST_DRY && waterPlaced == null) continue
 
@@ -488,8 +540,9 @@ object ObsidianCasting {
             val delta = agent.inventoryOps.countItem(OBSIDIAN) - before
             if (delta > 0) gained += delta
         }
+        if (scan != null) gained = agent.inventoryOps.countItem(OBSIDIAN) - initial
         if (gained > 0) log += "mined $gained safe exposed obsidian"
-        return gained
+        return null
     }
 
     private suspend fun placeCrustWater(agent: Agent, world: Level, obsidianPos: BlockPos): BlockPos? {
