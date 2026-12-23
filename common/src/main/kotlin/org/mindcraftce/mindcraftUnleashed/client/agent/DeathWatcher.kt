@@ -274,6 +274,7 @@ class DeathWatcher(private val agent: Agent) {
     private fun Recovery.inFlight() = agent.currentDirective === directive && System.currentTimeMillis() < deadlineAt
 
     val recoveryInFlight: Boolean get() = recovery?.inFlight() == true
+    internal val recoveryDirective: TaskDirective? get() = recovery?.directive
 
     // A long return through unloaded chunks can outlast the estimated despawn time.
     // Use the actual assignment here without extending the recovery deadline or blocking retasks.

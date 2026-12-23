@@ -324,8 +324,15 @@ class Agent(
         val inventory: String,
         val nearby: String,
         val worldSense: WorldAssessment? = null,
-        val gearProgress: String? = null
-    )
+        val gearProgress: String? = null,
+        val emptyPickupRadius: Int? = null
+    ) {
+        // A recovery can start between pulses and can stay assigned past the despawn estimate.
+        fun workerNearby(current: TaskDirective?, recovery: TaskDirective?): String {
+            if (emptyPickupRadius == null || current == null || current === recovery) return nearby
+            return "$nearby\nNo pickup candidates within $emptyPickupRadius blocks. Skip collect here."
+        }
+    }
 
     @Volatile private var worldPulse: WorldPulseSnapshot? = null
     private var pulseTickCounter = 0
@@ -400,15 +407,17 @@ class Agent(
         }
         worldPulse = try {
             val stats = botState.getCompactStatsText()
+            val scan = botState.scanNearby(discarded = pickups::recentDump, canApproach = pickups::canApproach)
             if (stats == "Not connected") null
             else WorldPulseSnapshot(stats, botState.getEquipmentText(), botState.getInventoryText(),
-                botState.getCompactNearbyText(discarded = pickups::recentDump, canApproach = pickups::canApproach), assessWorldSenseOnMainThread(),
+                scan.text, assessWorldSenseOnMainThread(),
                 goalManager.getActiveGoal()?.let { goal ->
                     EnchantedGearGoal.parse(goal.description)?.let { requirement ->
                         val owned = player.inventory.nonEmptyStacks().mapTo(mutableSetOf()) { it.value.itemId.toString() }
                         requirement.briefing(botState.enchantedGear(), owned)
                     }
-                })
+                },
+                scan.emptyPickupRadius?.takeIf { config.behavior.fastMacros && activeSurvivalHelper(requireDirective = false) })
         } catch (e: RuntimeException) {
             logger.warn("World pulse refresh failed: {}", e.toString())
             null
