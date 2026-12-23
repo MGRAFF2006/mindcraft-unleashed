@@ -75,6 +75,19 @@ class MineSourceBlocksTest {
     }
 
     @Test
+    fun obsidianPrefersASelectableHarvestToolOverAFasterUnsuitablePick() {
+        val speeds = mapOf("gold" to 12f, "diamond" to 8f, "netherite" to 9f)
+        fun select(vararg slots: IndexedValue<String>) =
+            ObsidianCasting.harvestSlot(slots.toList(), { it != "gold" }, speeds::getValue)
+        val gold = IndexedValue(1, "gold")
+        val diamond = IndexedValue(32, "diamond")
+        val offhand = IndexedValue(40, "netherite")
+        assertNull(select(gold, offhand))
+        assertEquals(32, select(gold, diamond, offhand))
+        assertEquals(2, select(gold, diamond, IndexedValue(2, "netherite")))
+    }
+
+    @Test
     fun floorMiningCountsPickupsAndKeepsTripBlockers() {
         val missed = MineTool.obsidianFloorResult(3, 3, 1, null)
         assertEquals(ToolStatus.BLOCKED, missed.status)

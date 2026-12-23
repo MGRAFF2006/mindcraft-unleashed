@@ -36,6 +36,7 @@ import org.mindcraftce.mindcraftUnleashed.client.skills.PortalProtection
 import org.mindcraftce.mindcraftUnleashed.client.skills.StopKind
 import org.mindcraftce.mindcraftUnleashed.client.skills.aimAt
 import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
+import org.mindcraftce.mindcraftUnleashed.client.skills.nonEmptyStacks
 import org.mindcraftce.mindcraftUnleashed.client.skills.releaseMovementKeys
 import org.mindcraftce.mindcraftUnleashed.client.skills.yawToward
 import org.mindcraftce.mindcraftUnleashed.client.world.idString
@@ -381,12 +382,33 @@ object ObsidianCasting {
             "mine safe non-portal obsidian with a diamond pickaxe, or cast in the Overworld"
     }
 
-    internal suspend fun digObsidianSafe(agent: Agent, pos: BlockPos, face: Direction = Direction.UP): Boolean {
-        agent.inventoryOps.equipBestTool(Blocks.OBSIDIAN)
+    // A faster golden pickaxe cannot harvest obsidian. Keep the exact slot for customized tools.
+    internal fun <T> harvestSlot(
+        stacks: List<IndexedValue<T>>, canHarvest: (T) -> Boolean, speed: (T) -> Float,
+    ): Int? = stacks.filter { it.index in 0..35 && canHarvest(it.value) }
+        .maxByOrNull { speed(it.value) }?.index
+
+    internal suspend fun digObsidianSafe(
+        agent: Agent, pos: BlockPos, face: Direction = Direction.UP, requiredStand: BlockPos? = null,
+    ): Boolean {
+        val helper = onMainThread { agent.inventoryOps.privateSurvivalHelper() }
+        if (requiredStand != null && !helper) return false
+        if (helper) {
+            val slot = onMainThread {
+                val player = agent.client.player ?: return@onMainThread null
+                if (player.containerMenu !== player.inventoryMenu || !player.inventoryMenu.carried.isEmpty) return@onMainThread null
+                val state = Blocks.OBSIDIAN.defaultBlockState()
+                harvestSlot(player.inventory.nonEmptyStacks(), { it.isCorrectToolForDrops(state) }, { it.getDestroySpeed(state) })
+            } ?: return false
+            if (!agent.inventoryOps.selectInHotbar(slot)) return false
+        } else {
+            agent.inventoryOps.equipBestTool(Blocks.OBSIDIAN)
+        }
         var penalizedSince = 0L
         fun unsafe(): Boolean {
             val p = agent.client.player ?: return true
             if (p.isInLava || p.isOnFire) return true
+            if (requiredStand != null && p.blockPosition() != requiredStand) return true
             if (p.onGround() && !p.isUnderWater) {
                 penalizedSince = 0L
                 return false
@@ -395,9 +417,7 @@ object ObsidianCasting {
             if (penalizedSince == 0L) penalizedSince = now
             return now - penalizedSince > 350L
         }
-        if (onMainThread { agent.inventoryOps.privateSurvivalHelper() }) {
-            return holdObsidian(agent, pos, ::unsafe)
-        }
+        if (helper) return holdObsidian(agent, pos, ::unsafe)
         return agent.blockInteraction.dig(
             pos = pos, face = face, timeoutMs = 20_000L, abortIf = ::unsafe,
             done = { !it.`is`(Blocks.OBSIDIAN) },
@@ -529,7 +549,13 @@ object ObsidianCasting {
             if (tier == ObsidianTier.LAVA_CRUST_DRY && waterPlaced == null) continue
 
             try {
-                if (!digObsidianSafe(agent, pos)) continue
+                if (!digObsidianSafe(agent, pos, requiredStand = if (avoidUnderfoot) stand else null)) {
+                    if (scan != null) {
+                        val check = onMainThread { MiningRequirements.check(agent, "obsidian") }
+                        if (check.requiredTool != null) return check.hardMessage
+                    }
+                    continue
+                }
                 if (tier == ObsidianTier.LAVA_CRUST_WET || tier == ObsidianTier.LAVA_CRUST_DRY) delay(350)
                 if (!awaitUntil(900, 50) { agent.inventoryOps.countItem(OBSIDIAN) > before }) {
                     DropPickup.collect(agent, 5.0) { it.item.itemId == OBSIDIAN }
