@@ -4,6 +4,7 @@ import org.mindcraftce.mindcraftUnleashed.core.tools.boolArg
 import org.mindcraftce.mindcraftUnleashed.core.tools.intArg
 import org.mindcraftce.mindcraftUnleashed.core.tools.stringArg
 import net.minecraft.world.entity.Entity
+import net.minecraft.world.entity.EntityType
 import net.minecraft.world.entity.LivingEntity
 import net.minecraft.world.entity.animal.Animal
 import net.minecraft.resources.Identifier
@@ -42,7 +43,19 @@ object HuntEntityTool : TypedTool {
     private const val LEG_BLOCKS = 80
     private const val SEARCH_RADIUS = 48.0
 
-    private val surfaceAnimals = setOf("cow", "horse", "pig", "chicken", "sheep", "rabbit")
+    private val meat = mapOf("cow" to "beef", "pig" to "porkchop", "chicken" to "chicken",
+        "sheep" to "mutton", "rabbit" to "rabbit")
+    private val surfaceAnimals = meat.keys + "horse"
+
+    // A list means alternative food sources, never a set of player or custom names.
+    internal fun livestockTypes(query: String): List<String>? {
+        if (',' !in query) return null
+        val types = query.split(',').map { it.trim().lowercase().removePrefix("minecraft:") }
+        return types.distinct().takeIf { it.all { type -> type in meat } }
+    }
+
+    internal fun livestockDrop(types: List<String>, id: Identifier, named: Boolean): String? =
+        if (!named && id.namespace == Identifier.DEFAULT_NAMESPACE && id.path in types) meat[id.path] else null
 
     // Search legs aim at X/Z alone and can tunnel for hundreds of blocks below the herd.
     internal fun undergroundStop(entityType: String, y: Int, surfaceY: Int, progress: String?): ToolResult? {
@@ -91,10 +104,20 @@ object HuntEntityTool : TypedTool {
         val maxLegs = (args.intArg("maxLegs") ?: 5).coerceIn(0, 12)
 
         val player = agent.client.player ?: return ToolResult.failed("Not connected", ToolCodes.NOT_CONNECTED)
+        val directive = agent.currentDirective
         onMainThread {
             if (!agent.activeSurvivalHelper()) null else fishingAlternative(entityType, attack, ranged,
                 player.health, agent.inventoryOps.findItem(Identifier.parse("fishing_rod")) != null)
         }?.let { return it }
+        val useList = ',' in entityType && onMainThread {
+            agent.inventoryOps.privateSurvivalHelper() && agent.config.behavior.fastMacros
+        }
+        val livestock = if (useList) {
+            livestockTypes(entityType) ?: return ToolResult.failed(
+                "Use one entity name or a comma-separated list of cow, pig, chicken, sheep or rabbit.", ToolCodes.BAD_ARGS)
+        } else null
+        fun canSearch() = livestock == null || (agent.activeSurvivalHelper() && agent.currentDirective === directive &&
+            agent.client.player === player && agent.config.behavior.fastMacros)
         val startPos = player.blockPosition()
         var killed = 0
         var leg = 0
@@ -104,8 +127,12 @@ object HuntEntityTool : TypedTool {
         fun killedText() = "Hunted $entityType: killed $killed/$count." +
             (if (drops.isEmpty()) "" else " Picked up ${drops.entries.joinToString(", ") { "${it.value} ${it.key}" }}.")
 
+        fun scan() = huntTarget(agent, entityType, livestock, SEARCH_RADIUS, done, adultsOnly = attack)
         while (true) {
-            val target = onMainThread { huntTarget(agent, entityType, SEARCH_RADIUS, done, adultsOnly = attack) }
+            val (allowed, target) = onMainThread {
+                if (canSearch()) true to scan() else false to null
+            }
+            if (!allowed) return ToolResult.cancelled("Livestock search interrupted.")
             if (target != null) {
                 if (!attack) {
                     val tp = target.blockPosition()
@@ -115,6 +142,15 @@ object HuntEntityTool : TypedTool {
                     else agent.navigation.failureResult(r, entityType).let { f ->
                         ToolResult.failed("Found $entityType nearby but couldn't reach it: ${f.text}", ToolCodes.UNREACHABLE)
                     }
+                }
+                if (livestock != null) {
+                    val drop = meat.getValue(EntityType.getKey(target.type).path)
+                    ObtainTool.pickupBlocker(agent, Identifier.parse(drop), helperOnly = true)?.let { reason ->
+                        return if (killed > 0) ToolResult.partial("${killedText()} $reason", ToolCodes.INCOMPLETE)
+                        else ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
+                    }
+                    if (!onMainThread { canSearch() && !target.hasCustomName() })
+                        return ToolResult.cancelled("Livestock search interrupted.")
                 }
                 done += target.id
                 val res = if (ranged) {
@@ -146,15 +182,19 @@ object HuntEntityTool : TypedTool {
             if (!agent.navigation.isAvailable)
                 return ToolResult.failed("No $entityType nearby and searching for more requires Baritone.", ToolCodes.NOT_FOUND)
 
-            surfaceHint(agent, listOf(entityType), if (killed > 0) killedText() else null)?.let { return it }
+            surfaceHint(agent, livestock ?: listOf(entityType), if (killed > 0) killedText() else null)?.let { return it }
 
+            if (livestock != null && !onMainThread { canSearch() })
+                return ToolResult.cancelled("Livestock search interrupted.")
             leg++
             val pos = player.blockPosition()
             val (dx, dz) = LEG_DIRS[(leg - 1) % LEG_DIRS.size]
             val dist = LEG_BLOCKS * (1 + (leg - 1) / LEG_DIRS.size)
-            agent.navigation.exploreUntilFound(pos.x + dx * dist, pos.z + dz * dist) {
-                huntTarget(agent, entityType, SEARCH_RADIUS, done, adultsOnly = attack) != null
+            val route = agent.navigation.exploreUntilFoundOutcome(pos.x + dx * dist, pos.z + dz * dist) {
+                !canSearch() || scan() != null
             }
+            if (livestock != null && route.result == PathResult.CANCELLED)
+                return agent.navigation.failureResult(route.result, entityType, route.cause)
         }
 
         val traveled = startPos.distManhattan(player.blockPosition())
@@ -168,14 +208,19 @@ object HuntEntityTool : TypedTool {
     }
 
     // main thread only, skips already engaged or dying entities (death anim ~1s) and babies when attacking
-    private fun huntTarget(agent: Agent, entityType: String, radius: Double, done: Set<Int>, adultsOnly: Boolean): Entity? {
+    private fun huntTarget(
+        agent: Agent, entityType: String, livestock: List<String>?, radius: Double, done: Set<Int>, adultsOnly: Boolean
+    ): Entity? {
         val player = agent.client.player ?: return null
         val world = agent.client.level ?: return null
         return world.entitiesForRendering()
             .filter { it != player && it.id !in done && !it.isRemoved && it.distanceToSqr(player) <= radius * radius }
             .filter { it !is LivingEntity || (it.isAlive && !it.isDeadOrDying) }
             .filter { !(adultsOnly && it is Animal && it.isBaby) }
-            .filter { agent.worldReader.matchesEntity(it, entityType) }
+            .filter {
+                if (livestock == null) agent.worldReader.matchesEntity(it, entityType)
+                else it is Animal && livestockDrop(livestock, EntityType.getKey(it.type), it.hasCustomName()) != null
+            }
             .minByOrNull { it.distanceToSqr(player) }
     }
 
