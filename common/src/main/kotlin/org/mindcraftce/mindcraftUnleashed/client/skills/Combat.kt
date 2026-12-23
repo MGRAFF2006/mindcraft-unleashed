@@ -152,6 +152,7 @@ class Combat(
         val totalMs: Long = 120_000,
         val stallMs: Long = 20_000,
         val minGainBlocks: Double = 2.0,
+        val inReachOnly: Boolean = false,
     )
 
     suspend fun attackUntilDead(
@@ -213,6 +214,15 @@ class Combat(
                     inventoryOps.equipBestWeapon()
                     continue
                 }
+            }
+
+            // A stationary hunt must also skip sprint hits, strafing and pathing on cooldown.
+            if (chase?.inReachOnly == true) {
+                if (!snap.hasLos || snap.reachDist > snap.attackReach)
+                    return@withCombatCleanup "Target out of reach or out of sight"
+                if (snap.attackScale >= 1.0f) onMainThread { strike(target) }
+                delay(50)
+                continue
             }
 
             if (chase != null) {

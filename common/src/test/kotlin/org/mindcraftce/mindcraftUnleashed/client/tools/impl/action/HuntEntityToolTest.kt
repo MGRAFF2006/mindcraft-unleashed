@@ -73,6 +73,35 @@ class HuntEntityToolTest {
     }
 
     @Test
+    fun onlyFastHelperMeleeAgainstWildTropicalFishGetsAStationaryWindow() {
+        fun hunt(type: String, named: Boolean = false, helper: Boolean = true) =
+            HuntEntityTool.meleeHunt(Identifier.parse(type), named, helper, 120)
+        val fish = hunt("minecraft:tropical_fish")
+        assertTrue(fish.inReachOnly)
+        assertEquals(3_000L, fish.totalMs)
+        val normal = hunt("cow")
+        assertTrue(!normal.inReachOnly)
+        assertEquals(120_000L, normal.totalMs)
+        assertEquals(120, normal.leashBlocks)
+        assertEquals(normal, hunt("tropical_fish", named = true))
+        assertEquals(normal, hunt("tropical_fish", helper = false))
+        for (type in listOf("cod", "salmon", "mod:tropical_fish", "player"))
+            assertEquals(normal, hunt(type))
+    }
+
+    @Test
+    fun fishStopsPreserveProgressAndLeaveRetreatsAndKillsAlone() {
+        val stop = requireNotNull(HuntEntityTool.fishStop("Target out of reach or out of sight", null))
+        assertEquals(ToolStatus.BLOCKED, stop.status)
+        assertTrue("dry ground" in stop.text)
+        val partial = requireNotNull(HuntEntityTool.fishStop("Attack timed out", "Killed 1/2."))
+        assertEquals(ToolStatus.PARTIAL, partial.status)
+        assertTrue(partial.text.startsWith("Killed 1/2."))
+        for (outcome in listOf("Retreating: skeleton", "Target killed", "Target gone", "Player died"))
+            assertNull(HuntEntityTool.fishStop(outcome, null))
+    }
+
+    @Test
     fun chooseTheRodOnlyForCriticalMeleeHuntsOfFoodFish() {
         for (type in listOf("salmon", "minecraft:cod", ":salmon", "Salmon")) {
             val result = requireNotNull(HuntEntityTool.fishingAlternative(type, true, false, 5.29f, true))

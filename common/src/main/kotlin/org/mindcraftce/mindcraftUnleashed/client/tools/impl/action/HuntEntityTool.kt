@@ -112,6 +112,20 @@ object HuntEntityTool : TypedTool {
         return ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
     }
 
+    internal fun meleeHunt(id: Identifier, named: Boolean, fastHelper: Boolean, leash: Int): Combat.Chase {
+        val chase = Combat.Chase(SEARCH_RADIUS + 16, leash)
+        if (!fastHelper || named || id != Identifier.parse("tropical_fish")) return chase
+        return chase.copy(totalMs = 3_000, inReachOnly = true)
+    }
+
+    internal fun fishStop(outcome: String, progress: String?): ToolResult? {
+        if (!outcome.startsWith("Target out of reach") && outcome != "Attack timed out") return null
+        val reason = "Tropical fish hunt stopped ($outcome). Stay on dry ground. " +
+            "For food, look for livestock in daylight or fish from a safe bank if you have a rod."
+        return if (progress == null) ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
+        else ToolResult.partial("$progress $reason", ToolCodes.BLOCKED)
+    }
+
     override suspend fun perform(agent: Agent, args: Map<String, Any?>): ToolResult {
         val entityType = args.stringArg("entityType")?.takeIf { it.isNotBlank() }
             ?: return ToolResult.failed("No entity type provided", ToolCodes.BAD_ARGS)
@@ -188,7 +202,14 @@ object HuntEntityTool : TypedTool {
                 val res = if (ranged) {
                     rangedEngage(agent, target, weapon)
                 } else {
-                    agent.combat.attackUntilDead(target, Combat.Chase(SEARCH_RADIUS + 16, agent.navigation.maxTravelBlocks))
+                    val chase = onMainThread {
+                        meleeHunt(EntityType.getKey(target.type), target.hasCustomName(),
+                            agent.config.behavior.fastMacros && agent.inventoryOps.privateSurvivalHelper(),
+                            agent.navigation.maxTravelBlocks)
+                    }
+                    val outcome = agent.combat.attackUntilDead(target, chase)
+                    if (chase.inReachOnly) fishStop(outcome, if (killed > 0) killedText() else null)?.let { return it }
+                    outcome
                 }
                 if (res.startsWith("Target killed")) {
                     killed++
