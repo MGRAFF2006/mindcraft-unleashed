@@ -446,6 +446,7 @@ object ObsidianCasting {
         needed: Int,
         allowedTiers: Set<ObsidianTier>,
         log: MutableList<String>,
+        avoidUnderfoot: Boolean = false,
     ): String? {
         if (needed <= 0) return null
         val world = agent.client.level ?: return null
@@ -489,8 +490,8 @@ object ObsidianCasting {
             if (scan != null) gained = agent.inventoryOps.countItem(OBSIDIAN) - initial
             if (gained >= needed || tripBlocker(agent) != null) break
             if (onMainThread { !world.getBlockState(pos).`is`(Blocks.OBSIDIAN) }) continue
-            val stand = onMainThread { findDryMiningStand(agent, world, pos, avoidTop = tier == ObsidianTier.SHALLOW_DROP || tier == ObsidianTier.LAVA_CRUST_DRY) }
-                ?: continue
+            val avoidTop = avoidUnderfoot || tier == ObsidianTier.SHALLOW_DROP || tier == ObsidianTier.LAVA_CRUST_DRY
+            val stand = onMainThread { findDryMiningStand(agent, world, pos, avoidTop) } ?: continue
             if (scan != null) {
                 val here = onMainThread { agent.client.player?.blockPosition() } ?: return "Not connected"
                 val decision = scan.next(
@@ -520,6 +521,7 @@ object ObsidianCasting {
                 onMainThread { agent.client.player?.blockPosition()?.distManhattan(stand) ?: 99 } > 1
             ) continue
 
+            if (avoidUnderfoot && onMainThread { agent.client.player?.blockPosition() != stand }) continue
             if (tripBlocker(agent) != null) break
             val before = agent.inventoryOps.countItem(OBSIDIAN)
             if (scan != null && before - initial >= needed) break

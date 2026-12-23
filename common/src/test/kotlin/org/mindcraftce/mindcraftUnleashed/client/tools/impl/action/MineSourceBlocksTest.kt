@@ -1,6 +1,7 @@
 package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
 import kotlinx.coroutines.runBlocking
+import net.minecraft.core.BlockPos
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -60,6 +61,31 @@ class MineSourceBlocksTest {
         assertNull(MineTool.obsidianBlocker(resolve("mod:obsidian", "crying_obsidian", "stone")) {
             error("Unrelated blocks must not start a lava trip check")
         })
+    }
+
+    @Test
+    fun recognizeTheSheetFromItsEdgeAndFromAbove() {
+        val feet = BlockPos(0, -55, 0)
+        val sheet = setOf(feet.north(), feet.north().west())
+        assertTrue(MineTool.besideObsidianFloor(feet, sheet::contains))
+        assertTrue(MineTool.besideObsidianFloor(feet.above(), sheet::contains))
+        assertTrue(!MineTool.besideObsidianFloor(feet.above(2), sheet::contains))
+        val column = setOf(feet.north(), feet.north().below())
+        assertTrue(!MineTool.besideObsidianFloor(feet, column::contains))
+    }
+
+    @Test
+    fun floorMiningCountsPickupsAndKeepsTripBlockers() {
+        val missed = MineTool.obsidianFloorResult(3, 3, 1, null)
+        assertEquals(ToolStatus.BLOCKED, missed.status)
+        assertTrue("obtain(item=obsidian,count=4)" in missed.text)
+        assertEquals(ToolStatus.OK, MineTool.obsidianFloorResult(3, 4, 1, null).status)
+        val partial = MineTool.obsidianFloorResult(1, 2, 3, null)
+        assertEquals(ToolStatus.PARTIAL, partial.status)
+        assertTrue("count=4" in partial.text)
+        val hazard = MineTool.obsidianFloorResult(3, 3, 1, "Unsafe lava trip")
+        assertEquals("Unsafe lava trip", hazard.blocker)
+        assertTrue("obtain(" !in hazard.text)
     }
 
     @Test
