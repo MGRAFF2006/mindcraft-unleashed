@@ -9,6 +9,28 @@ import org.junit.jupiter.api.Test
 class FuelPolicyTest {
 
     @Test
+    fun finishChickenWithSpareRootsInsteadOfLeavingForSticks() {
+        val bag = mapOf("mangrove_roots" to 4, "stick" to 2, "wooden_axe" to 1)
+        assertEquals(FuelPolicy.Choice("mangrove_roots", 2),
+            FuelPolicy.openFurnaceFuel(bag, 3, emptyMap(), 300))
+        assertEquals(FuelPolicy.Choice("stick", 2),
+            FuelPolicy.openFurnaceFuel(bag, 1, emptyMap(), 300))
+        assertEquals(FuelPolicy.Choice("stick", 2),
+            FuelPolicy.openFurnaceFuel(bag, 3, mapOf("mangrove_roots" to 3), 300))
+    }
+
+    @Test
+    fun respectFuelAvailabilityAndReservationsAtTheOpenFurnace() {
+        val bag = mapOf("mangrove_roots" to 4, "muddy_mangrove_roots" to 9, "wooden_axe" to 1)
+        assertNull(FuelPolicy.openFurnaceFuel(bag, 2, emptyMap(), 0))
+        assertNull(FuelPolicy.openFurnaceFuel(bag, 2, bag, 300))
+        assertEquals(FuelPolicy.Choice("mangrove_roots", 2),
+            FuelPolicy.openFurnaceFuel(bag, 2, emptyMap(), 300))
+        assertEquals(FuelPolicy.Choice("mangrove_roots", 1),
+            FuelPolicy.openFurnaceFuel(bag, 2, emptyMap(), 400))
+    }
+
+    @Test
     fun smeltBatchUsesOnlyRemainingAccessibleInput() {
         val mutton = Identifier.parse("mutton")
         val stale = listOf(Triple(40, mutton, 3), Triple(2, Identifier.parse("example:mutton"), 2))

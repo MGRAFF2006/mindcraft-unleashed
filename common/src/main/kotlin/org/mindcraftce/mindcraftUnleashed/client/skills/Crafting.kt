@@ -113,7 +113,7 @@ class Crafting(
     private val building: Building
 ) {
     private val planner = CraftPlanner(client)
-    private val furnaceOps = FurnaceOps(client)
+    private val furnaceOps = FurnaceOps(client, inventoryOps::privateSurvivalHelper)
 
     suspend fun craft(itemId: Identifier, count: Int): CraftResult = craft(itemId, count, suggestAcquisition = false)
 
