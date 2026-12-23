@@ -282,9 +282,21 @@ object HuntEntityTool : TypedTool {
             ToolResult.partial("Hunted $entityType: killed $killed/$count, then found no more within $maxLegs search legs " +
                 "(~$traveled blocks). Stopping the hunt: fewer than requested are spawning nearby.", ToolCodes.INCOMPLETE)
         else
-            ToolResult.failed("No $entityType found after $maxLegs search legs (~$traveled blocks traveled). They may not " +
-                "spawn here (wrong biome, time of day, or light level) or are out of range. Try at night, " +
-                "move to a fitting biome, or pick a different target.", ToolCodes.NOT_FOUND)
+            searchFailure(entityType, types, maxLegs, traveled, onMainThread { agent.activeSurvivalHelper() })
+    }
+
+    internal fun searchFailure(
+        query: String, types: List<String>, legs: Int, traveled: Int, survivalHelper: Boolean
+    ): ToolResult {
+        val advice = if (survivalHelper && types.isNotEmpty() &&
+            types.all { it.lowercase().removePrefix("minecraft:") in meat }) {
+            "Search open grassland in clear daylight. At night, sleep or use shelter(stay=true)."
+        } else {
+            "They may not spawn here (wrong biome, time of day, or light level) or are out of range. " +
+                "Try at night, move to a fitting biome, or pick a different target."
+        }
+        return ToolResult.failed("No $query found after $legs search legs (~$traveled blocks traveled). $advice",
+            ToolCodes.NOT_FOUND)
     }
 
     // main thread only, skips already engaged or dying entities (death anim ~1s) and babies when attacking

@@ -13,6 +13,22 @@ import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
 
 class HuntEntityToolTest {
     @Test
+    fun failedLivestockSearchesDoNotRecommendRoamingAtNight() {
+        fun failed(query: String, helper: Boolean = true) = HuntEntityTool.searchFailure(
+            query, HuntEntityTool.livestockTypes(query) ?: listOf(query), 5, 237, helper)
+        for (query in listOf("pig,cow", "chicken", "Minecraft:Sheep")) {
+            val result = failed(query)
+            assertEquals(ToolStatus.FAILED, result.status)
+            assertEquals(ToolCodes.NOT_FOUND, result.code)
+            assertTrue("237 blocks" in result.text && "daylight" in result.text && "shelter" in result.text)
+            assertTrue("Try at night" !in result.text)
+        }
+        assertTrue("Try at night" in failed("zombie").text)
+        assertTrue("daylight" !in failed("mod:cow").text)
+        assertTrue("daylight" !in failed("pig", helper = false).text)
+    }
+
+    @Test
     fun huntSummaryKeepsExistingTotalsAcrossNamespaces() {
         val drops = mapOf(Identifier.parse("beef") to 1, Identifier.parse("mod:beef") to 2)
         assertEquals(" Picked up 3 beef.", HuntEntityTool.dropSummary(drops))
