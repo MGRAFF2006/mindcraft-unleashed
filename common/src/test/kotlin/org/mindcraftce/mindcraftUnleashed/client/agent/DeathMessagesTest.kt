@@ -10,6 +10,7 @@ import org.mindcraftce.mindcraftUnleashed.core.agent.DeathArg
 import org.mindcraftce.mindcraftUnleashed.core.agent.DeathMessages
 import org.mindcraftce.mindcraftUnleashed.core.agent.DeathRecord
 import org.mindcraftce.mindcraftUnleashed.core.agent.TaskDirective
+import org.mindcraftce.mindcraftUnleashed.core.agent.WorldPos
 import org.mindcraftce.mindcraftUnleashed.core.config.LlmConfig
 import org.mindcraftce.mindcraftUnleashed.core.config.ModelSelectionConfig
 
@@ -135,6 +136,30 @@ class DeathMessagesTest {
         assertFalse(DeathWatcher.busyRecovering(recovery, recovery, false, 20f, 15))
         assertFalse(DeathWatcher.busyRecovering(recovery, recovery, true, 12f, 15))
         assertFalse(DeathWatcher.busyRecovering(recovery, recovery, true, 20f, 6))
+    }
+
+    @Test
+    fun onlyAWideEmptyScanAtTheLateRecoverySiteAdvisesReplacement() {
+        val death = DeathRecord(at = 1L, cause = "fall", x = 1, y = -40, z = 3,
+            dimension = "overworld", timeOfDay = 5000, itemsLost = mapOf("diamond" to 1))
+        val recovery = DeathWatcher.Recovery(death, TaskDirective("Recover lost gear"), 300_001L)
+        val here = WorldPos(1, -40, 4)
+        val late = 800_000L
+        assertNull(recovery.observeScan(here, 16, false, 10_000L))
+        assertNull(recovery.observeScan(here.copy(y = 64), 16, false, late))
+        assertNull(recovery.observeScan(here.copy(dimension = "the_nether"), 16, false, late))
+        assertNull(recovery.observeScan(here, 8, false, late))
+        assertNull(recovery.scanNote)
+        val result = requireNotNull(recovery.observeScan(here, 16, false, late))
+        assertTrue("replace missing gear" in result)
+        assertEquals(result, recovery.scanNote)
+        val memory = MemoryBank()
+        memory.recordDeath(death)
+        assertEquals(result, recovery.forLatestDeath(memory.recentDeaths().last())?.scanNote)
+        memory.recordDeath(death.copy(at = late + 1))
+        assertNull(recovery.forLatestDeath(memory.recentDeaths().last()))
+        recovery.observeScan(here, 8, true, late)
+        assertNull(recovery.scanNote)
     }
 
     @Test

@@ -39,7 +39,8 @@ object DropPickup {
         val origin: Vec3,
         val before: Map<Identifier, Int>,
         val items: List<ItemEntity>,
-        val dropIds: Set<Identifier>
+        val dropIds: Set<Identifier>,
+        val scanNote: String?
     )
 
     private data class Approach(val target: BlockPos, val id: Identifier, val count: Int)
@@ -51,25 +52,31 @@ object DropPickup {
 
     internal suspend fun sweep(
         agent: Agent, radius: Double, center: Vec3? = null,
-        automatic: Boolean = false, targets: Set<Identifier> = emptySet(), match: (ItemEntity) -> Boolean = { true }
+        automatic: Boolean = false, targets: Set<Identifier> = emptySet(),
+        observe: ((visible: Boolean) -> String?)? = null, match: (ItemEntity) -> Boolean = { true }
     ): Report {
         val disconnected = Report(ToolResult.cancelled("Collection interrupted by player or world change.", ToolCodes.NOT_CONNECTED))
         val player = agent.client.player ?: return disconnected
         val world = agent.client.level ?: return disconnected
         fun connected() = agent.client.player === player && agent.client.level === world && player.isAlive
-        val (origin, before, items, ids) = onMainThread {
+        val (origin, before, items, ids, note) = onMainThread {
             if (!connected()) return@onMainThread null
             val point = center ?: player.position()
-            val nearby = world.entitiesForRendering().filterIsInstance<ItemEntity>()
+            val visible = world.entitiesForRendering().filterIsInstance<ItemEntity>()
                 .filter { !it.isRemoved && it.position().distanceToSqr(point) <= radius * radius && match(it) }
+            val nearby = visible
                 .filter {
                     val id = it.item.itemId
                     wanted(id, targets, agent.pickups.recentDump(it.blockPosition(), idString(id)))
                 }
                 .sortedBy { it.distanceToSqr(player) }
-            Scan(point, InventorySnapshot.take(player), nearby, nearby.mapTo(mutableSetOf()) { it.item.itemId })
+            Scan(point, InventorySnapshot.take(player), nearby, nearby.mapTo(mutableSetOf()) { it.item.itemId },
+                observe?.invoke(visible.isNotEmpty()))
         } ?: return disconnected
-        if (items.isEmpty()) return Report(noDrops(radius.toInt()))
+        if (items.isEmpty()) {
+            val result = note?.let { ToolResult.failed(it, ToolCodes.NOT_FOUND) } ?: noDrops(radius.toInt())
+            return Report(result)
+        }
         val remaining = items.iterator()
         var picked = 0
         var attempted = 0

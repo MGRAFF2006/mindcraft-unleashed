@@ -1,5 +1,7 @@
 package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.tools.TypedTool
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
@@ -19,6 +21,9 @@ object CollectTool : TypedTool {
     override suspend fun perform(agent: Agent, args: Map<String, Any?>): ToolResult {
         val radius = if ("radius" in args) args.intArg("radius") else 16
         if (radius == null || radius < 1) return ToolResult.failed("Use a positive radius in blocks.", ToolCodes.BAD_ARGS)
-        return DropPickup.sweep(agent, radius.toDouble()).result
+        val context = currentCoroutineContext()
+        return DropPickup.sweep(agent, radius.toDouble(), observe = { visible ->
+            if (context.isActive) agent.deathWatcher.observeCollection(radius, visible) else null
+        }).result
     }
 }
