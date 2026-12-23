@@ -1,0 +1,49 @@
+package org.mindcraftce.mindcraftUnleashed.client.agent.modes
+
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.mindcraftce.mindcraftUnleashed.client.skills.CombatTactics
+
+class CreeperRetreatTest {
+    @Test
+    fun incomingCreeperInterruptsAnExistingRouteAfterReleasingItsControls() = runBlocking {
+        var approaching = false
+        var released = false
+        val interrupted = withTimeout(2_000) {
+            retreatUntilCreeper(
+                danger = { CombatTactics.urgentCreeper(if (approaching) 5.0 else 8.0, false, true, false) },
+                retreat = {
+                    approaching = true
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        released = true
+                    }
+                },
+            )
+        }
+        assertTrue(interrupted)
+        assertTrue(released)
+    }
+
+    @Test
+    fun immediateDangerSkipsTheRouteAndClearRoutesFinish() = runBlocking {
+        assertTrue(retreatUntilCreeper({ true }) { error("Started a path during a fuse") })
+        var arrived = false
+        assertFalse(retreatUntilCreeper({ false }) { arrived = true })
+        assertTrue(arrived)
+    }
+
+    @Test
+    fun fleeBeyondFuseRangeWithoutReactingToHiddenOrDistantCreepers() {
+        assertFalse(CombatTactics.urgentCreeper(3.0, fusing = false, visible = false, escaping = false))
+        assertTrue(CombatTactics.urgentCreeper(6.5, fusing = true, visible = false, escaping = false))
+        assertFalse(CombatTactics.urgentCreeper(6.5, fusing = false, visible = true, escaping = false))
+        assertTrue(CombatTactics.urgentCreeper(6.5, fusing = false, visible = true, escaping = true))
+        assertFalse(CombatTactics.urgentCreeper(8.0, fusing = true, visible = true, escaping = true))
+    }
+}
