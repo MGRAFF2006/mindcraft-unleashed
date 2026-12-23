@@ -31,6 +31,27 @@ class ObsidianCastGeometryTest {
         assertEquals(detour, choose(listOf(across, detour), listOf(pile)))
     }
 
+    @Test
+    fun repeatedApproachesWithoutObsidianEndTheScan() {
+        val scan = ObsidianScan()
+        val decisions = listOf(0L, 20_000L, 42_000L, 64_000L).map { elapsed ->
+            scan.next(0, elapsed, alreadyThere = false, failedRoute = false)
+        }
+        assertEquals(listOf(ObsidianScan.Decision.TRY, ObsidianScan.Decision.TRY,
+            ObsidianScan.Decision.TRY, ObsidianScan.Decision.EXHAUSTED), decisions)
+    }
+
+    @Test
+    fun skipFailedRoutesButKeepMiningFromCurrentFootingAndRenewOnPickup() {
+        val scan = ObsidianScan()
+        assertEquals(ObsidianScan.Decision.SKIP, scan.next(0, 0, alreadyThere = false, failedRoute = true))
+        assertEquals(ObsidianScan.Decision.SKIP,
+            scan.next(0, 25_000, alreadyThere = true, failedRoute = false, hazard = true))
+        assertEquals(ObsidianScan.Decision.TRY, scan.next(0, 50_000, alreadyThere = true, failedRoute = true))
+        assertEquals(ObsidianScan.Decision.TRY, scan.next(1, 65_000, alreadyThere = false, failedRoute = false))
+        assertEquals(ObsidianScan.Decision.EXHAUSTED, scan.next(1, 130_000, alreadyThere = true, failedRoute = false))
+    }
+
     private val cast = BlockPos(100, 64, -20)
 
     @Test

@@ -202,7 +202,7 @@ object DimensionTravel {
                 ObsidianCasting.mineExistingSafe(
                     agent, 10 - heldObsidian,
                     setOf(ObsidianTier.DRY_SOLID, ObsidianTier.SHALLOW_DROP), log,
-                )
+                )?.let { return fail(it) }
                 if (agent.inventoryOps.countItem(OBSIDIAN) >= 10) {
                     return buildFromObsidian(agent, world, "cobblestone", log, obtainSub)
                 }
