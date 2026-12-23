@@ -94,7 +94,10 @@ object PlaceBlockTool : TypedTool {
             missingItem -> "To pour, specify a filled bucket and click an adjacent solid block face."
             else -> "Use useItemOnBlock(item=\"${requireNotNull(bucket).path}\",x,y,z,face=...) on an adjacent solid block."
         }
-        return ToolResult.failed("$issue $next", ToolCodes.BAD_ARGS)
+        val warning = if (bucket?.path == "water_bucket" && (target == null || !ObtainTool.lavaDestination(target))) {
+            " For obsidian, avoid flooding a lava pool. Use obtain(item=\"obsidian\",count=...) instead."
+        } else ""
+        return ToolResult.failed("$issue $next$warning", ToolCodes.BAD_ARGS)
     }
 
     // vanilla reach is ~4.5, placeBlock() enforces manhattan <= 5

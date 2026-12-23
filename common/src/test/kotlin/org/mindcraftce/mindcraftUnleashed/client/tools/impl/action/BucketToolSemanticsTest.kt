@@ -24,6 +24,8 @@ class BucketToolSemanticsTest {
             val result = requireNotNull(advice(name, "stone"))
             assertEquals(ToolStatus.FAILED, result.status)
             assertTrue("You have water_bucket" in result.text)
+            assertTrue("avoid flooding" in result.text)
+            assertTrue("avoid flooding" in requireNotNull(advice(name, null)).text)
             assertTrue("useItemOnBlock(item=\"water_bucket\"" in result.text)
         }
         val missing = requireNotNull(advice("lava", null))
