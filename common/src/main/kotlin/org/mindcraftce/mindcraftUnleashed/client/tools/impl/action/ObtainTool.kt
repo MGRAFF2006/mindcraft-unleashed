@@ -269,7 +269,7 @@ object ObtainTool : TypedTool {
         agent.config.behavior.fastMacros && agent.config.behavior.agentMode == AgentMode.HELPER
 
     // Main thread, immediately before starting a trip.
-    private fun helperTripBlocker(agent: Agent): String? {
+    internal fun helperTripBlocker(agent: Agent): String? {
         if (!privateSurvival(agent) || !helper(agent)) return null
         val player = agent.client.player ?: return "Not connected"
         return lavaTripBlocker(player.foodData.foodLevel, player.health, player.blockPosition().y,

@@ -10,6 +10,7 @@ import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.world.item.BlockItem
 import net.minecraft.world.item.BucketItem
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.agent.MemoryBank
 import org.mindcraftce.mindcraftUnleashed.core.agent.ContainerOwnership
 import org.mindcraftce.mindcraftUnleashed.core.agent.PlaceCategory
@@ -42,6 +43,63 @@ object PlaceBlockTool : TypedTool {
     )
     override val isAction = true
 
+    private val OBSIDIAN = Identifier.parse("obsidian")
+    private val LAVA = Identifier.parse("lava")
+
+    // A worker can confuse the target fluid with the item to hold. Never infer a pour from either.
+    internal suspend fun fluidRefusal(
+        agent: Agent, id: Identifier, args: Map<String, Any?>, missingItem: Boolean = false,
+    ): ToolResult? {
+        if (id != OBSIDIAN && fluidBucket(id) == null) return null
+        return onMainThread {
+            if (!agent.inventoryOps.privateSurvivalHelper() || !agent.config.behavior.fastMacros) return@onMainThread null
+            val world = agent.client.level ?: return@onMainThread null
+            val target = args.coordsArg()?.let { (x, y, z) -> BlockPos(x, y, z) }
+                ?.takeIf { world.isLoaded(it) }
+                ?.let { BuiltInRegistries.BLOCK.getKey(world.getBlockState(it).block) }
+            fluidAdvice(id, target, missingItem, agent.inventoryOps::countItem) {
+                ObtainTool.helperTripBlocker(agent)
+            }
+        }
+    }
+
+    private fun fluidBucket(id: Identifier): Identifier? {
+        if (id.namespace != Identifier.DEFAULT_NAMESPACE) return null
+        return when (id.path) {
+            "water", "water_bucket" -> Identifier.parse("water_bucket")
+            "lava", "lava_bucket" -> Identifier.parse("lava_bucket")
+            else -> null
+        }
+    }
+
+    internal fun fluidAdvice(
+        id: Identifier, target: Identifier?, missingItem: Boolean,
+        count: (Identifier) -> Int, tripBlocker: () -> String?,
+    ): ToolResult? {
+        val bucket = fluidBucket(id)
+        val issue = when {
+            id == OBSIDIAN && target == LAVA && !missingItem ->
+                "Lava cannot be dug out. Placing obsidian spends a block from your inventory."
+            bucket == null -> return null
+            missingItem -> "useItemOnBlock needs an item ID in the item field. Specify the target with x, y, z."
+            count(bucket) > 0 -> "You have ${bucket.path}. placeBlock cannot pour fluids."
+            else -> "placeBlock cannot pour fluids. Pouring requires ${bucket.path}."
+        }
+        val next = when {
+            target != null && ObtainTool.lavaDestination(target) -> {
+                tripBlocker()?.let { return ToolResult.blocked("$issue $it", it, ToolCodes.BLOCKED) }
+                val total = ObtainTool.obsidianTarget(count(OBSIDIAN), 1)
+                "For one more obsidian, use obtain(item=\"obsidian\",count=$total). Avoid flooding the pool."
+            }
+            missingItem -> "To pour, specify a filled bucket and click an adjacent solid block face."
+            else -> "Use useItemOnBlock(item=\"${requireNotNull(bucket).path}\",x,y,z,face=...) on an adjacent solid block."
+        }
+        val warning = if (bucket?.path == "water_bucket" && (target == null || !ObtainTool.lavaDestination(target))) {
+            " For obsidian, avoid flooding a lava pool. Use obtain(item=\"obsidian\",count=...) instead."
+        } else ""
+        return ToolResult.failed("$issue $next$warning", ToolCodes.BAD_ARGS)
+    }
+
     // vanilla reach is ~4.5, placeBlock() enforces manhattan <= 5
     private const val REACH = 5
 
@@ -50,6 +108,7 @@ object PlaceBlockTool : TypedTool {
         val world = agent.client.level ?: return ToolResult.failed("Not connected", ToolCodes.NOT_CONNECTED)
         val player = agent.client.player ?: return ToolResult.failed("Not connected", ToolCodes.NOT_CONNECTED)
         val blockId = ItemNames.resolve(blockName) ?: return ToolResult.failed("Invalid block id '$blockName'", ToolCodes.BAD_ARGS)
+        fluidRefusal(agent, blockId, args)?.let { return it }
         BuiltInRegistries.ITEM.getOptional(blockId).orElse(null)?.let { item ->
             nonBlockRefusal(blockName, blockId.path, isBucket = item is BucketItem, isBlockItem = item is BlockItem)?.let { msg ->
                 return ToolResult.failed(msg, ToolCodes.BAD_ARGS)
@@ -124,6 +183,8 @@ object PlaceBlockTool : TypedTool {
         // clear what's in the target, a station can still use a neighbor if it won't clear
         val occupant = world.getBlockState(pos)
         if (!occupant.isAir) {
+            // Travel can load the target chunk or allow lava to flow into the cell.
+            if (blockId == OBSIDIAN) fluidRefusal(agent, blockId, args)?.let { return it }
             if (!args.boolArg("breakPlaced") && agent.blockInteraction.isOwnBlock(pos))
                 return ToolResult.failed(PlacedBlocks.refusal("the target ($x, $y, $z) holds ${occupant.block.name.string}, which was"), ToolCodes.OWN_BUILD)
             val broken = agent.blockInteraction.dig(pos)
