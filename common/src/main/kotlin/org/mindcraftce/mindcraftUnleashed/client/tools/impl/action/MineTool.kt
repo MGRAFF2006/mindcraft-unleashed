@@ -13,6 +13,7 @@ import org.mindcraftce.mindcraftUnleashed.client.skills.CreativeSupply
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
 import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionRegistry
+import org.mindcraftce.mindcraftUnleashed.client.skills.FuelPolicy
 import org.mindcraftce.mindcraftUnleashed.client.skills.InventorySnapshot
 import org.mindcraftce.mindcraftUnleashed.client.skills.PathResult
 import org.mindcraftce.mindcraftUnleashed.client.skills.StopKind
@@ -65,6 +66,36 @@ object MineTool : TypedTool {
         } ?: return null
         val reason = check(obsidian) ?: return null
         return ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
+    }
+
+    internal fun logTargets(blocks: List<String>): Set<Identifier> {
+        val targets = mutableSetOf<Identifier>()
+        for (name in blocks) {
+            val id = Identifier.tryParse(name) ?: return emptySet()
+            if (id.namespace != "minecraft" || id.path !in FuelPolicy.burnableLogs) return emptySet()
+            targets += id
+        }
+        return targets
+    }
+
+    internal fun logAdvice(
+        logs: Set<Identifier>, hasRoom: (Identifier) -> Boolean, loose: () -> Boolean,
+    ): String? {
+        if (logs.isEmpty() || logs.any(hasRoom)) return null
+        val next = if (loose()) " Then collect(radius=8) for the loose logs before mining again." else ""
+        return "Inventory full. Stash spare blocks or use drop(junk=true) on safe open ground.$next"
+    }
+
+    private suspend fun logRoom(agent: Agent, logs: Set<Identifier>): String? = onMainThread {
+        if (!agent.activeSurvivalHelper()) return@onMainThread null
+        val player = agent.client.player ?: return@onMainThread null
+        val world = agent.client.level ?: return@onMainThread null
+        logAdvice(logs, { PickupRoutes.hasRoom(player, BuiltInRegistries.ITEM.getValue(it).defaultInstance) }) {
+            world.getEntitiesOfClass(ItemEntity::class.java, player.boundingBox.inflate(DROP_RADIUS)).any {
+                it.isAlive && BuiltInRegistries.ITEM.getKey(it.item.item) in logs &&
+                    it.distanceToSqr(player) <= DROP_RADIUS * DROP_RADIUS
+            }
+        }
     }
 
     internal fun diamondTargets(blocks: List<String>): Boolean = blocks.isNotEmpty() && blocks.all { name ->
@@ -135,7 +166,13 @@ object MineTool : TypedTool {
                 ". Get or craft the right tool first.", ToolCodes.MISSING_TOOL)
         }
         val diamonds = diamondTargets(blockNames)
-        if (diamonds) diamondRoom(agent, blockNames)?.let { reason ->
+        val logs = logTargets(blockNames)
+        suspend fun roomBlocker() = when {
+            diamonds -> diamondRoom(agent, blockNames)
+            logs.isNotEmpty() -> logRoom(agent, logs)
+            else -> null
+        }
+        roomBlocker()?.let { reason ->
             return ToolResult.blocked(reason, reason, ToolCodes.NO_PROGRESS)
         }
         val dimension = agent.currentDimension()
@@ -178,8 +215,8 @@ object MineTool : TypedTool {
             hazard = nav.cause?.takeIf { it.kind == StopKind.HAZARD }?.detail,
         )
         // Tunneling can fill the last slot. The route watcher labels its idle timeout a hazard.
-        if (diamonds && got == 0 && base.blocker?.startsWith("No new ground") == true) {
-            diamondRoom(agent, blockNames)?.let { hint ->
+        if (got == 0 && base.blocker?.startsWith("No new ground") == true) {
+            roomBlocker()?.let { hint ->
                 return base.copy(text = "$hint ${base.text}", blocker = "$hint ${base.blocker}")
             }
         }
