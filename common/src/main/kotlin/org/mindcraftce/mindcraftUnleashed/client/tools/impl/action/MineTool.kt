@@ -7,6 +7,7 @@ import net.minecraft.core.BlockPos
 import net.minecraft.resources.Identifier
 import net.minecraft.world.entity.item.ItemEntity
 import net.minecraft.world.item.Items
+import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.LiquidBlock
 import org.mindcraftce.mindcraftUnleashed.client.skills.PickupRoutes
 import org.mindcraftce.mindcraftUnleashed.client.skills.CreativeSupply
@@ -15,6 +16,7 @@ import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
 import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionRegistry
 import org.mindcraftce.mindcraftUnleashed.client.skills.FuelPolicy
 import org.mindcraftce.mindcraftUnleashed.client.skills.InventorySnapshot
+import org.mindcraftce.mindcraftUnleashed.client.skills.ObsidianTier
 import org.mindcraftce.mindcraftUnleashed.client.skills.PathResult
 import org.mindcraftce.mindcraftUnleashed.client.skills.StopKind
 import org.mindcraftce.mindcraftUnleashed.client.skills.PlacedBlocks
@@ -184,6 +186,9 @@ object MineTool : TypedTool {
             val reason = "Mining ${blockNames.joinToString("/")} already stalled here. ${abort.detail}"
             return ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
         }
+        if (!breakPlaced && count > 0 && blockNames.singleOrNull()?.let(Identifier::tryParse) == OBSIDIAN)
+            mineObsidianFloor(agent, count)?.let { return it }
+
         // baritone picks targets itself, so if the bot's own blocks of this type are around break picked ones instead
         if (!breakPlaced && targetsNear(agent, blockNames, count).any { agent.blockInteraction.isOwnBlock(it) })
             return mineTargeted(agent, blockNames, count, breakPlaced = false, creative = false)
@@ -230,6 +235,50 @@ object MineTool : TypedTool {
             val withSoft = if (softHints.isNotEmpty()) "$route. ${softHints.joinToString("; ")}" else route
             if (durabilityNote != null) "$durabilityNote\n$withSoft" else withSoft
         }
+    }
+
+    private val OBSIDIAN = Identifier.parse("obsidian")
+
+    // On a sheet Baritone can keep choosing the next floor block as a path step instead of digging.
+    internal fun besideObsidianFloor(feet: BlockPos, obsidian: (BlockPos) -> Boolean): Boolean {
+        for (y in -1..0) {
+            var found = 0
+            for (x in -1..1) for (z in -1..1) {
+                if (!obsidian(feet.offset(x, y, z))) continue
+                found++
+                if (found >= 2) return true
+            }
+        }
+        return false
+    }
+
+    private suspend fun mineObsidianFloor(agent: Agent, count: Int): ToolResult? {
+        val before = onMainThread {
+            if (!agent.activeSurvivalHelper() || !agent.config.behavior.fastMacros) return@onMainThread null
+            val world = agent.client.level ?: return@onMainThread null
+            val feet = agent.client.player?.blockPosition() ?: return@onMainThread null
+            if (!besideObsidianFloor(feet) { world.getBlockState(it).`is`(Blocks.OBSIDIAN) }) return@onMainThread null
+            agent.inventoryOps.countItem(OBSIDIAN)
+        } ?: return null
+
+        // Plain mining must not pour water or cast new blocks.
+        val stopped = ObsidianCasting.mineExistingSafe(
+            agent, count, setOf(ObsidianTier.DRY_SOLID, ObsidianTier.SHALLOW_DROP, ObsidianTier.LAVA_CRUST_WET),
+            mutableListOf(), avoidUnderfoot = true,
+        )
+        val after = onMainThread { agent.inventoryOps.countItem(OBSIDIAN) }
+        val reason = stopped ?: if (after - before < count) ObtainTool.pickupBlocker(agent, OBSIDIAN) else null
+        return obsidianFloorResult(before, after, count, reason)
+    }
+
+    internal fun obsidianFloorResult(before: Int, after: Int, count: Int, reason: String?): ToolResult {
+        val gained = (after - before).coerceAtLeast(0)
+        val progress = "Collected $gained of $count requested obsidian."
+        if (gained >= count) return ToolResult.ok(progress)
+        val target = ObtainTool.obsidianTarget(before, count)
+        val hint = reason ?: "No more safe pickups here. Try obtain(item=obsidian,count=$target) instead of mining this floor again."
+        if (gained > 0) return ToolResult.partial("$progress $hint", ToolCodes.INCOMPLETE)
+        return ToolResult.blocked("$progress $hint", hint, ToolCodes.BLOCKED)
     }
 
     private suspend fun targetsNear(agent: Agent, blockNames: List<String>, count: Int): List<BlockPos> {
