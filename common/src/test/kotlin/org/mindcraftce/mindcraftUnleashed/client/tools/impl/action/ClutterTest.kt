@@ -1,5 +1,6 @@
 package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
+import kotlinx.coroutines.runBlocking
 import net.minecraft.core.BlockPos
 import net.minecraft.core.Direction
 import net.minecraft.resources.Identifier
@@ -18,6 +19,26 @@ class ClutterTest {
         JunkStack(13, rock, 56), JunkStack(17, rock, 64),
         JunkStack(18, "diamond", 4), JunkStack(24, "cobblestone", 64)
     ))
+
+    @Test
+    fun fullHelperGetsAnAlternativeAfterNamedDropRefusal() = runBlocking {
+        val refusal = "Error: dropping named items is disabled. Dropping does not place blocks. Keep the table."
+        val original = ToolResult.fromText(refusal)
+        val result = DropTool.dropResult(refusal) { true }
+        assertFalse(result.succeeded)
+        assertEquals(original.code, result.code)
+        assertTrue(result.text.contains("dropping named items is disabled"))
+        assertTrue(result.text.contains("drop(junk=true)"))
+        assertFalse(result.text.contains("Keep the table"))
+        assertEquals(original, DropTool.dropResult(refusal) { false })
+    }
+
+    @Test
+    fun cleanupResultsPassThroughWithoutCheckingTheBagAgain() = runBlocking {
+        for (text in listOf("Error: no lasting space verified", "Cleared clutter: granite x5")) {
+            assertEquals(ToolResult.fromText(text), DropTool.dropResult(text) { error("unexpected inventory read") })
+        }
+    }
 
     @Test
     fun neverTossIntoTheOnlyWayOutEvenIfTheLaneIsLongEnough() {
