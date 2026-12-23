@@ -12,7 +12,7 @@ class CraftOutputTest {
     @Test
     fun suggestWoodenToolsOnlyForUnknownVanillaNamesWithMatchingPlanks() {
         val known = setOf("mangrove_planks", "dark_oak_planks", "wooden_axe", "wooden_pickaxe", "dark_oak_axe")
-        fun hint(item: String) = woodenToolHint(Identifier.parse(item)) { it.path in known }
+        fun hint(item: String) = woodenCraftHint(Identifier.parse(item), { emptyMap() }) { it.path in known }
         assertTrue("craft(item=\"wooden_axe\")" in requireNotNull(hint("mangrove_axe")))
         assertTrue("wooden_pickaxe" in requireNotNull(hint("minecraft:dark_oak_pickaxe")))
         assertNull(hint("dark_oak_axe"))
@@ -20,6 +20,34 @@ class CraftOutputTest {
         assertNull(hint("mangrove_hoe"))
         assertNull(hint("copper_axe"))
         assertNull(hint("mangrove_door"))
+    }
+
+    @Test
+    fun suggestPlanksMatchingAccessibleLogsAndStems() {
+        val known = setOf("oak_planks", "birch_planks", "mangrove_planks", "warped_planks")
+        fun hint(log: String): String {
+            val inventory = FuelPolicy.available(listOf(
+                Triple(40, Identifier.parse("oak_log"), 1),
+                Triple(1, Identifier.parse("mod:birch_log"), 2),
+                Triple(35, Identifier.parse(log), 5)
+            ))
+            return requireNotNull(woodenCraftHint(Identifier.parse("wooden_planks"), { inventory }) { it.path in known })
+        }
+        assertTrue("""craft(item="mangrove_planks")""" in hint("mangrove_log"))
+        assertTrue("""craft(item="warped_planks")""" in hint("warped_stem"))
+        assertFalse("craft(" in hint("mangrove_roots"))
+        assertFalse("craft(" in hint("dark_oak_log")) // no registered output
+    }
+
+    @Test
+    fun leaveRegisteredOrCustomPlankNamesAlone() {
+        fun hint(item: String) = woodenCraftHint(Identifier.parse(item), { mapOf("mangrove_log" to 5) }) {
+            it.namespace == "minecraft" && it.path in setOf("wooden_planks", "mangrove_planks")
+        }
+        assertNull(hint("wooden_planks"))
+        assertNull(hint("mod:wooden_planks"))
+        assertNull(hint("mangrove_planks"))
+        assertNull(hint("mystery_planks"))
     }
 
     @Test

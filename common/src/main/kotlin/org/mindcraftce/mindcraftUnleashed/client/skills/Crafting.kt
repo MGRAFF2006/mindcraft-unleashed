@@ -89,9 +89,28 @@ internal fun acquisitionHint(
         "Retry craft only after gathering the missing materials."
 }
 
+private val LOG_BLOCKS = FuelPolicy.burnableLogs + listOf("crimson_stem", "warped_stem")
+
+private fun plankFor(logId: Identifier): Identifier =
+    Identifier.parse("${logId.path.removeSuffix("_log").removeSuffix("_stem")}_planks")
+
 // Wood species name planks, but the vanilla tools share one name.
-internal fun woodenToolHint(id: Identifier, registered: (Identifier) -> Boolean): String? {
+internal fun woodenCraftHint(
+    id: Identifier,
+    inventory: () -> Map<String, Int>,
+    registered: (Identifier) -> Boolean
+): String? {
     if (id.namespace != "minecraft" || registered(id)) return null
+    if (id.path == "wooden_planks") {
+        val held = inventory()
+        for (log in LOG_BLOCKS) {
+            if ((held[log] ?: 0) <= 0) continue
+            val planks = plankFor(Identifier.parse(log))
+            if (registered(planks))
+                return "No item named '${id.path}'. Use craft(item=\"${planks.path}\") with your $log."
+        }
+        return "No item named '${id.path}'. Use the plank name that matches the species of your log or stem."
+    }
     val tool = id.path.substringAfterLast('_')
     if (tool !in setOf("axe", "pickaxe", "shovel", "sword", "hoe")) return null
     val wood = id.path.substringBeforeLast('_', "")
@@ -135,7 +154,12 @@ class Crafting(
 
         // vanilla index knows every recipe locked or not, the book adds datapack/mod ones
         if (!planner.hasRecipe(itemId) && findRecipeForItem(player, itemId) == null) {
-            val hint = if (suggestAcquisition) woodenToolHint(itemId) { BuiltInRegistries.ITEM.containsKey(it) } else null
+            val hint = if (suggestAcquisition) onMainThread {
+                // Crafting and furnace input both use only the hotbar and backpack.
+                woodenCraftHint(itemId, { InventorySnapshot.furnaceInventory(player) }) {
+                    BuiltInRegistries.ITEM.containsKey(it)
+                }
+            } else null
             return CraftResult(false, 0,
                 hint ?: "'$itemName' has no crafting recipe. Get it by mining, smelting, or trading instead.")
         }
@@ -387,7 +411,6 @@ class Crafting(
         )
     }
 
-    private val LOG_BLOCKS = FuelPolicy.burnableLogs + listOf("crimson_stem", "warped_stem")
     private val PLANK_ITEMS = listOf(
         "oak_planks", "spruce_planks", "birch_planks", "jungle_planks", "acacia_planks",
         "dark_oak_planks", "mangrove_planks", "cherry_planks", "pale_oak_planks",
@@ -456,8 +479,6 @@ class Crafting(
     private fun countAny(names: List<String>): Int = names.sumOf { inventoryOps.countItem(Identifier.parse(it)) }
     private fun firstHeld(names: List<String>): Identifier? =
         names.map { Identifier.parse(it) }.firstOrNull { inventoryOps.countItem(it) > 0 }
-    private fun plankFor(logId: Identifier): Identifier =
-        Identifier.parse("${logId.path.removeSuffix("_log").removeSuffix("_stem")}_planks")
 
     private fun canHarvestStone(): Boolean = client.player?.inventory?.nonEmptyStacks()
         ?.any { it.value.isCorrectToolForDrops(Blocks.STONE.defaultBlockState()) } ?: false
