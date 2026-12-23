@@ -55,7 +55,7 @@ object PlaceBlockTool : TypedTool {
             if (!agent.inventoryOps.privateSurvivalHelper() || !agent.config.behavior.fastMacros) return@onMainThread null
             val world = agent.client.level ?: return@onMainThread null
             val target = args.coordsArg()?.let { (x, y, z) -> BlockPos(x, y, z) }
-                ?.takeIf { world.hasChunkAt(it) }
+                ?.takeIf { world.isLoaded(it) }
                 ?.let { BuiltInRegistries.BLOCK.getKey(world.getBlockState(it).block) }
             fluidAdvice(id, target, missingItem, agent.inventoryOps::countItem) {
                 ObtainTool.helperTripBlocker(agent)
@@ -180,6 +180,8 @@ object PlaceBlockTool : TypedTool {
         // clear what's in the target, a station can still use a neighbor if it won't clear
         val occupant = world.getBlockState(pos)
         if (!occupant.isAir) {
+            // Travel can load the target chunk or allow lava to flow into the cell.
+            if (blockId == OBSIDIAN) fluidRefusal(agent, blockId, args)?.let { return it }
             if (!args.boolArg("breakPlaced") && agent.blockInteraction.isOwnBlock(pos))
                 return ToolResult.failed(PlacedBlocks.refusal("the target ($x, $y, $z) holds ${occupant.block.name.string}, which was"), ToolCodes.OWN_BUILD)
             val broken = agent.blockInteraction.dig(pos)
