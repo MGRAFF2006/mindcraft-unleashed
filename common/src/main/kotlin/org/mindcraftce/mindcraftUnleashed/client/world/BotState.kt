@@ -179,9 +179,18 @@ class BotState(private val client: Minecraft, private val worldReader: WorldRead
 
     fun getCompactNearbyText(
         radius: Double = 32.0, discarded: (BlockPos, String) -> Boolean, canApproach: (BlockPos) -> Boolean
-    ): String = formatCompactNearby(worldReader.getNearbyEntities(radius).filterNot { entity ->
-        entity.drop?.let { discarded(BlockPos.containing(entity.pos), it.itemId) } == true
-    }, canApproach)
+    ): String = scanNearby(radius, discarded, canApproach).text
+
+    internal data class NearbyScan(val text: String, val emptyPickupRadius: Int?)
+
+    internal fun scanNearby(
+        radius: Double = 32.0, discarded: (BlockPos, String) -> Boolean, canApproach: (BlockPos) -> Boolean
+    ): NearbyScan {
+        val entities = worldReader.getNearbyEntities(radius).filterNot { entity ->
+            entity.drop?.let { discarded(BlockPos.containing(entity.pos), it.itemId) } == true
+        }
+        return nearbyScan(entities, radius.toInt(), canApproach)
+    }
 
     fun getActionText(currentAction: String?): String = "Currently: ${currentAction ?: "idle"}"
 
@@ -197,6 +206,10 @@ class BotState(private val client: Minecraft, private val worldReader: WorldRead
             val more = if (summary.size > maxTypes) " (+${summary.size - maxTypes} more)" else ""
             return "Blocks (${radius}m): $entries$more"
         }
+
+        internal fun nearbyScan(
+            entities: List<EntityInfo>, radius: Int, canApproach: (BlockPos) -> Boolean = { true }
+        ) = NearbyScan(formatCompactNearby(entities, canApproach), radius.takeIf { entities.none { it.drop != null } })
 
         internal fun formatCompactNearby(
             entities: List<EntityInfo>,

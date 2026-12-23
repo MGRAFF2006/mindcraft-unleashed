@@ -16,6 +16,7 @@ import org.mindcraftce.mindcraftUnleashed.client.world.BotState
 import org.mindcraftce.mindcraftUnleashed.client.world.EntityInfo
 import org.mindcraftce.mindcraftUnleashed.client.world.DroppedStack
 import org.mindcraftce.mindcraftUnleashed.core.FileJson
+import org.mindcraftce.mindcraftUnleashed.core.agent.TaskDirective
 import java.util.Locale
 
 class BrainSightAndStorageTest {
@@ -82,6 +83,35 @@ class BrainSightAndStorageTest {
         } finally {
             Locale.setDefault(savedLocale)
         }
+    }
+
+    @Test
+    fun emptyPickupHintTracksTheCurrentScanWithoutHidingOtherEntities() {
+        val fish = EntityInfo("Fish", "tropical_fish", Vec3(5.0, 62.0, 0.0), 3f, 5.0)
+        val stack = EntityInfo("Fish", "item", Vec3(4.0, 62.0, 0.0), null, 4.0,
+            drop = DroppedStack("tropical_fish", 1))
+        val current = TaskDirective("Gather food")
+        fun worker(scan: BotState.NearbyScan) =
+            Agent.WorldPulseSnapshot("", "", "", scan.text, emptyPickupRadius = scan.emptyPickupRadius)
+                .workerNearby(current, null)
+        val empty = worker(BotState.nearbyScan(emptyList(), 12))
+        assertTrue("No pickup candidates within 12 blocks" in empty && "Skip collect" in empty)
+        val nearby = worker(BotState.nearbyScan(listOf(fish), 32))
+        assertTrue("Other nearby: tropical_fish" in nearby && "Skip collect" in nearby)
+        val spawned = worker(BotState.nearbyScan(listOf(fish, stack), 32))
+        assertTrue("collect radius >= 4" in spawned && "Skip collect" !in spawned)
+        val blocked = worker(BotState.nearbyScan(listOf(stack), 32) { false })
+        assertTrue("blocked" in blocked && "No pickup candidates" !in blocked)
+    }
+
+    @Test
+    fun aCachedEmptyScanCannotDiscourageTheAssignedRecovery() {
+        val pulse = Agent.WorldPulseSnapshot("", "", "", "Nearby: none", emptyPickupRadius = 32)
+        val recovery = TaskDirective("Recover lost gear")
+        assertTrue("Skip collect" in pulse.workerNearby(recovery.copy(), recovery))
+        assertEquals(pulse.nearby, pulse.workerNearby(recovery, recovery))
+        assertEquals(pulse.nearby, pulse.workerNearby(null, recovery))
+        assertEquals(pulse.nearby, pulse.copy(emptyPickupRadius = null).workerNearby(recovery, null))
     }
 
     @Test

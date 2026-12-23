@@ -70,13 +70,14 @@ class Prompter(private val agent: Agent) {
     }
 
     fun buildStateSnapshot(): String {
-        val senseText = agent.worldPulseSnapshot()?.worldSense?.let { WorldSense.formatTaskSummary(it) }.orEmpty()
+        val pulse = agent.worldPulseSnapshot()
+        val senseText = pulse?.worldSense?.let { WorldSense.formatTaskSummary(it) }.orEmpty()
         return formatStateSnapshot(
             stats = agent.botState.getCompactStatsText(),
             equipment = agent.botState.getEquipmentText(),
             inventory = agent.botState.getInventoryText(),
             nearbyBlocks = agent.botState.getCompactNearbyBlocksText(maxTypes = 10),
-            nearbyEntities = agent.worldPulseSnapshot()?.nearby.orEmpty(),
+            nearbyEntities = pulse?.workerNearby(agent.currentDirective, agent.deathWatcher.recoveryDirective).orEmpty(),
             currentAction = agent.actionManager.currentAction,
             navStatus = getNavStatusText(),
             goalContext = directiveGoalLine(),
