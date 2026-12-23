@@ -45,7 +45,7 @@ object SmeltTool : TypedTool {
             }
         } ?: return ToolResult.failed("No item named '$itemName'", ToolCodes.BAD_ARGS)
 
-        if (count > 0) onMainThread { checkInput(agent, itemId) }?.let { return it }
+        if (count > 0) onMainThread { checkInput(agent, itemId, directRequest = true) }?.let { return it }
         val result = agent.crafting.smelt(itemId, count)
         return when {
             !result.success -> ToolResult.failed(result.message, ToolCodes.SMELT_FAILED)
@@ -95,13 +95,23 @@ object SmeltTool : TypedTool {
             append(" Check inventory before cooking. The smelt tool handles furnace travel.")
     }
 
-    private fun checkInput(agent: Agent, item: Identifier): ToolResult? {
+    // A previous pickup is not proof that the fish survived auto-eat during the walk.
+    internal fun missingInput(item: Identifier, directRequest: Boolean, autoEat: Boolean): ToolResult? {
+        if (!directRequest || item != Identifier.parse("tropical_fish")) return null
+        val warning = if (autoEat) " Auto-eat may have used it." else ""
+        return ToolResult.failed("No tropical_fish in hotbar or backpack.$warning Check hunger and inventory. " +
+            "For cooked fish use cod or salmon. Skip the furnace trip until you have food to cook.", ToolCodes.SMELT_FAILED)
+    }
+
+    private fun checkInput(agent: Agent, item: Identifier, directRequest: Boolean = false): ToolResult? {
         val client = agent.client
         val published = client.singleplayerServer?.isPublished
         val survival = client.gameMode?.playerMode == GameType.SURVIVAL
         if (!shouldCheckRecipes(agent.config.behavior.agentMode, published, survival)) return null
-        val stack = client.player?.inventory?.nonEmptyStacks()
-            ?.firstOrNull { (slot, held) -> slot in 0..35 && held.itemId == item }?.value ?: return null
+        val player = client.player ?: return null
+        val stack = player.inventory.nonEmptyStacks()
+            .firstOrNull { (slot, held) -> slot in 0..35 && held.itemId == item }?.value
+            ?: return missingInput(item, directRequest && agent.activeSurvivalHelper(), agent.config.behavior.autoEat)
         val recipes = client.level?.recipeAccess() ?: return null
         // Use the same synced inputs as furnace menus, including mod and datapack recipes.
         // EMPTY is the client's fallback before an input set has arrived.

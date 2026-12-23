@@ -310,12 +310,20 @@ object ObtainTool : TypedTool {
             is AcquisitionStrategy.Interact -> interactLeaf(agent, id, remaining, log, depth)
             is AcquisitionStrategy.Process -> processLeaf(agent, id, strategy, remaining, log, depth)
             is AcquisitionStrategy.Scripted -> scriptedLeaf(agent, planner, id, strategy, remaining, log, depth, pendingSteps, failedScripts)
-            is AcquisitionStrategy.Unobtainable -> strategy.reason
+            is AcquisitionStrategy.Unobtainable ->
+                if (onMainThread { agent.activeSurvivalHelper() }) unavailableAdvice(id, strategy.reason)
+                else strategy.reason
             // only on a recipe cycle or the depth cap, recursing won't help
             is AcquisitionStrategy.Craft ->
                 "could not plan a craft chain for ${id.path} (recipe loop or tree too deep); " +
                     "craft its ingredients separately, then craft it directly"
         }
+    }
+
+    internal fun unavailableAdvice(id: Identifier, reason: String): String {
+        if (id != Identifier.parse("tropical_fish")) return reason
+        return "Tropical fish can be eaten raw. Use cod or salmon for cooking. " +
+            "Only hunt tropical fish in reach from a safe bank. Use collect only for visible drops. $reason"
     }
 
     private suspend fun withdrawFromKnownChests(
