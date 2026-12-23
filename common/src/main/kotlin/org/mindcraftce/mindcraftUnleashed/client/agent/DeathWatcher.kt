@@ -226,11 +226,16 @@ class DeathWatcher(private val agent: Agent) {
         // cancel actions started after respawn, they belong to the replaced directive
         agent.actionManager.interrupt()
         // A chat reaction on the same local model can stall the worker while drops despawn.
-        if (sharesRecoveryModel(agent.config, agent.llmConfig, agent.taskLlmConfig) &&
-            onMainThread { agent.config.behavior.fastMacros && agent.inventoryOps.privateSurvivalHelper() }) {
-            // A stop or reset during the main-thread check retires this assignment.
-            if (recoveryInFlight) agent.brain.noteEvent("SYSTEM", "$died The Task was assigned to recover the drops at $where.")
-            return
+        if (agent.config.behavior.fastMacros && sharesRecoveryModel(agent.config, agent.llmConfig, agent.taskLlmConfig)) {
+            val assigned = recovery ?: return
+            val generation = agent.brain.currentGeneration()
+            val quiet = onMainThread { agent.inventoryOps.privateSurvivalHelper() }
+            // Stop, reset or a replacement during the check invalidates either notification.
+            if (agent.brain.currentGeneration() != generation || recovery !== assigned || !assigned.inFlight()) return
+            if (quiet) {
+                agent.brain.noteEvent("SYSTEM", "$died The Task was assigned to recover the drops at $where.")
+                return
+            }
         }
         agent.onSystemEvent("SYSTEM", "$died A recovery task is already running, the only one for this death: " +
             "\"$objective\". Do not directTask for it again; send corrections with injectNote. $reactPrompt.")
