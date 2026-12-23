@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.mindcraftce.mindcraftUnleashed.client.skills.PathResult
+import org.mindcraftce.mindcraftUnleashed.client.skills.TargetFailures
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
 
@@ -16,8 +17,19 @@ class GoToBlockArrivalTest {
         val first = GoToBlockTool.arrival(goal, BlockPos(-62, 76, -62), ledge, false)
         val retry = GoToBlockTool.arrival(goal, ledge, ledge, false)
         val reached = GoToBlockTool.arrival(goal, ledge, goal.above(), false)
-        val updates = listOf(first, retry, reached).map { GoToBlockTool.arrivalUpdate(it, deferred = true) }
-        assertEquals(listOf(PathResult.FAILED, PathResult.FAILED, PathResult.SUCCESS), updates)
+        val failures = TargetFailures()
+        for (miss in listOf(first, retry)) {
+            failures.record(goal, PathResult.SUCCESS, deferSuccess = true)
+            failures.record(goal, checkNotNull(GoToBlockTool.arrivalUpdate(miss, deferred = true)))
+        }
+        assertEquals(2, failures.count(goal))
+        failures.record(goal, PathResult.CANCELLED)
+        assertEquals(2, failures.count(goal))
+        failures.record(goal, checkNotNull(GoToBlockTool.arrivalUpdate(reached, deferred = true)))
+        assertEquals(0, failures.count(goal))
+        failures.record(goal, PathResult.TIMEOUT)
+        failures.record(goal, PathResult.SUCCESS)
+        assertEquals(0, failures.count(goal))
         assertEquals(null, GoToBlockTool.arrivalUpdate(reached, deferred = false))
         assertEquals(PathResult.FAILED, GoToBlockTool.arrivalUpdate(retry, deferred = false))
     }
