@@ -294,6 +294,23 @@ class BrainTest {
     }
 
     @Test
+    fun recoveryNoteWaitsForTheNextRealEvent() {
+        host.recoveryInFlight = true
+        host.script = { calls("wait") }
+        brain.noteEvent("SYSTEM", "You died. Recovery was assigned.")
+        assertNull(brain.takePendingWake())
+
+        brain.onEvent("SYSTEM", "Combat retreat")
+        val wake = brain.takePendingWake()!!
+        assertTrue(wake.startsWith("event@"))
+        runBlocking { brain.handleWake(wake) }
+        val messages = host.requests.single()
+        assertTrue(messages.any { it.content == "[SYSTEM]: You died. Recovery was assigned." })
+        assertTrue(messages.any { it.content == "[SYSTEM]: Combat retreat" })
+        assertNull(brain.takePendingWake())
+    }
+
+    @Test
     fun blocksNonPlayerReTaskDuringDeath() {
         host.recoveryInFlight = true
         host.script = { callWith("directTask", """{"objective":"go back to (150, -60, 150)","briefing":"new coords"}""") }

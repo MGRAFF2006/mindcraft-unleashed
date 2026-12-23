@@ -5,9 +5,12 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.mindcraftce.mindcraftUnleashed.client.config.MindcraftConfig
 import org.mindcraftce.mindcraftUnleashed.core.agent.DeathArg
 import org.mindcraftce.mindcraftUnleashed.core.agent.DeathMessages
 import org.mindcraftce.mindcraftUnleashed.core.agent.DeathRecord
+import org.mindcraftce.mindcraftUnleashed.core.config.LlmConfig
+import org.mindcraftce.mindcraftUnleashed.core.config.ModelSelectionConfig
 
 class DeathMessagesTest {
     private val self = setOf("MrElmida")
@@ -95,6 +98,19 @@ class DeathMessagesTest {
         assertNull(DeathMessages.fromText("MrElmida joined the game", self))
         assertNull(DeathMessages.fromText("MrElmida has made the advancement [Stone Age]", self))
         assertNull(DeathMessages.fromText("Alex was slain by Zombie", self))
+    }
+
+    @Test
+    fun onlyFixedLocalGemmaRolesOnTheSameEndpointShareRecoveryInference() {
+        val gemma = LlmConfig(provider = "local", model = "gemma4-it:12b", baseUrl = "http://localhost:8000/v1")
+        val config = MindcraftConfig(llm = gemma)
+        val routing = ModelSelectionConfig(enabled = true)
+        assertTrue(DeathWatcher.sharesRecoveryModel(config, gemma, gemma.copy(temperature = 0.1)))
+        assertFalse(DeathWatcher.sharesRecoveryModel(config, gemma, gemma.copy(baseUrl = "http://localhost:9000/v1")))
+        assertFalse(DeathWatcher.sharesRecoveryModel(config, gemma.copy(model = "other"), gemma))
+        assertFalse(DeathWatcher.sharesRecoveryModel(config, gemma, gemma.copy(provider = "remote")))
+        assertFalse(DeathWatcher.sharesRecoveryModel(config.copy(modelSelection = routing), gemma, gemma))
+        assertFalse(DeathWatcher.sharesRecoveryModel(config.copy(brainModelSelection = routing), gemma, gemma))
     }
 
     @Test

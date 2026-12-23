@@ -70,6 +70,7 @@ public final class org/mindcraftce/mindcraftUnleashed/core/agent/Brain {
 	public final fun getLastDecidedAt ()J
 	public final fun getSummary ()Ljava/lang/String;
 	public final fun isThinking ()Z
+	public final fun noteEvent (Ljava/lang/String;Ljava/lang/String;)V
 	public final fun noteSocialExchange (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;)V
 	public static synthetic fun noteSocialExchange$default (Lorg/mindcraftce/mindcraftUnleashed/core/agent/Brain;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;ILjava/lang/Object;)V
 	public final fun onDrive (Ljava/lang/String;)V

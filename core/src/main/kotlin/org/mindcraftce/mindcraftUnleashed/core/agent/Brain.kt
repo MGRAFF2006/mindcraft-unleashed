@@ -221,8 +221,13 @@ class Brain<T : ToolSpec>(
         wake("drive")
     }
 
-    fun onEvent(sender: String, content: String) {
+    // Record context for the next decision without waking the Brain or extending event debounce.
+    fun noteEvent(sender: String, content: String) {
         addUser("[$sender]: $content")
+    }
+
+    fun onEvent(sender: String, content: String) {
+        noteEvent(sender, content)
         previousEventAt = lastEventAt
         lastEventAt = clock()
         wake("event")
