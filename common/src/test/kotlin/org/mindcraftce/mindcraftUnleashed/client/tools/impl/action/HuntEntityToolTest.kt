@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionRegistry
+import org.mindcraftce.mindcraftUnleashed.client.skills.Threats
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
@@ -31,6 +32,33 @@ class HuntEntityToolTest {
         for (query in listOf("CowFarmer", "cow", "cow,", ",pig", "cow,,pig", "pig,Steve", "cow,mod:pig",
             "cow,horse", "chicken,zombie", "salmon,cod", "player,cow"))
             assertNull(HuntEntityTool.livestockTypes(query), query)
+    }
+
+    @Test
+    fun unarmedNightHuntStopsBeforeSearchingOrRetryingAlternativeSources() {
+        val types = requireNotNull(HuntEntityTool.livestockTypes("cow,pig,sheep,chicken"))
+        val night = requireNotNull(HuntEntityTool.livestockSafetyStop(types, 18_000, false, 0, 20, null))
+        assertEquals(ToolStatus.BLOCKED, night.status)
+        assertTrue("shelter" in night.text && "daylight" in night.text)
+        val leather = AcquisitionRegistry.HUNT_SOURCES.getValue("leather")
+        val cow = requireNotNull(HuntEntityTool.livestockSafetyStop(listOf("minecraft:cow"), 12_000, false,
+            Threats.weaponScore("diamond_pickaxe"), 16, null))
+        assertEquals(cow.text, ObtainTool.huntSearchStop(leather, 1, cow))
+        val partial = requireNotNull(HuntEntityTool.livestockSafetyStop(types, 6_000, true, 0, 20, "Picked up beef."))
+        assertEquals(ToolStatus.PARTIAL, partial.status)
+        assertEquals(ToolCodes.BLOCKED, partial.code)
+        assertTrue(partial.text.startsWith("Picked up beef."))
+    }
+
+    @Test
+    fun daylightArmedAndNonLivestockSearchesKeepTheirNormalRules() {
+        val pigs = listOf("pig")
+        assertNull(HuntEntityTool.livestockSafetyStop(pigs, 11_999, false, 0, 20, null))
+        assertNull(HuntEntityTool.livestockSafetyStop(pigs, 23_000, false, 0, 20, null))
+        assertNull(HuntEntityTool.livestockSafetyStop(pigs, 18_000, false, Threats.weaponScore("stone_axe"), 20, null))
+        assertNull(HuntEntityTool.livestockSafetyStop(pigs, 18_000, false, 0, 5, null))
+        for (type in listOf("zombie", "skeleton", "mod:pig", "CowFarmer", "cod"))
+            assertNull(HuntEntityTool.livestockSafetyStop(listOf(type), 18_000, false, 0, 20, null))
     }
 
     @Test
