@@ -65,6 +65,7 @@ class Brain<T : ToolSpec>(
     @Volatile private var gateHint: String? = null
 
     private val generation = AtomicInteger()
+    @Volatile private var life = Any()
     @Volatile private var resetAt = 0L
     @Volatile var isThinking = false
         private set
@@ -163,6 +164,12 @@ class Brain<T : ToolSpec>(
     fun reset() = clearDecisionState(keepSummary = false)
 
     internal fun preempt() = clearDecisionState(keepSummary = true)
+
+    // Invalidate automatic decisions based on the old position, gear and threats.
+    // Keep chat, queued wakes and the recovery assignment in the same session.
+    internal fun onDeath() {
+        life = Any()
+    }
 
     private fun clearDecisionState(keepSummary: Boolean) {
         generation.incrementAndGet()
@@ -405,6 +412,8 @@ class Brain<T : ToolSpec>(
     private suspend fun runDecisionTurn(reason: String) {
         if (!agent.behavior.brainEnabled) return
         val turnGeneration = generation.get()
+        val startingLife = life
+        fun obsolete() = generation.get() != turnGeneration || (reason != "player" && life !== startingLife)
         val turnStartedAt = clock()
         val startedInRecovery = agent.recoveryInFlight
         isThinking = true
@@ -443,7 +452,7 @@ class Brain<T : ToolSpec>(
             agent.prepareBrainTurn()
             val systemPrompt = agent.brainSystemPrompt()
             val frame = agent.drainBrainVisionFrame() ?: agent.brainVisionFrame()
-            if (generation.get() != turnGeneration) {
+            if (obsolete()) {
                 discarded = true
                 break
             }
@@ -485,7 +494,7 @@ class Brain<T : ToolSpec>(
             var useNativeTools = agent.brainNativeToolCallsFor(demand, hasVisionFrame = hasFrame)
             val onToken: (String) -> Unit = { agent.events.emit("brain_token", mapOf("text" to it), replay = false) }
             var response = activeLlm.chatCompletion(messages, tools = if (useNativeTools) decisionTools(reason, adviceSpent) else null, onToken = onToken)
-            if (response.isError && response.finishReason != BudgetedLlmClient.PAUSED && activeDemand != ModelDemand.FULL) {
+            if (!obsolete() && response.isError && response.finishReason != BudgetedLlmClient.PAUSED && activeDemand != ModelDemand.FULL) {
                 val excluded = setOfNotNull(activeModelId)
                 val escalatedId = agent.brainModelIdFor(ModelDemand.FULL, hasVisionFrame = hasFrame, excludeModelIds = excluded)
                 if (escalatedId != null && escalatedId != activeModelId) {
@@ -509,7 +518,7 @@ class Brain<T : ToolSpec>(
 
             llmCalls++
             response.usage?.let { usages += it }
-            if (generation.get() != turnGeneration) {
+            if (obsolete()) {
                 discarded = true
                 break
             }
@@ -532,7 +541,11 @@ class Brain<T : ToolSpec>(
 
             // The model can still emit a hidden tool by name, or batch two calls in one reply.
             // Record an answer for each call ID, but a reply of only refusals should yield.
-            suspend fun runTool(name: String, args: Map<String, Any?>): String {
+            suspend fun runTool(name: String, args: Map<String, Any?>): String? {
+                if (obsolete()) {
+                    discarded = true
+                    return null
+                }
                 if (name == PLAN_STEP && adviceSpent) return "Already consulted this turn. Use the earlier result."
                 val result = execBrainTool(name, args, reason, turnStartedAt)
                 if (name == PLAN_STEP && (reason == "task_turn_end" || reason == "idle")) {
@@ -540,6 +553,10 @@ class Brain<T : ToolSpec>(
                 }
                 executed += name
                 actedTool = true
+                if (obsolete()) {
+                    discarded = true
+                    return null
+                }
                 return result
             }
 
@@ -551,7 +568,7 @@ class Brain<T : ToolSpec>(
                     }
                     emitBrainThink(text)
                     for (call in ToolParser.parse(text, agent::findBrainTool)) {
-                        val result = runTool(call.name, call.args)
+                        val result = runTool(call.name, call.args) ?: break
                         if (!addToolResult(call.name, result, expectedGeneration = turnGeneration)) {
                             discarded = true
                             break
@@ -568,11 +585,7 @@ class Brain<T : ToolSpec>(
                 val executedCalls = mutableListOf<Pair<ToolCall, String>>()
                 for (tc in response.toolCalls) {
                     val args = parseToolArgs(tc.function.arguments)
-                    val result = runTool(tc.function.name, args)
-                    if (generation.get() != turnGeneration) {
-                        discarded = true
-                        break
-                    }
+                    val result = runTool(tc.function.name, args) ?: break
                     executedCalls += tc to result
                     if (isPlayerHandled(tc.function.name, result)) playerHandled = true
                     if (tc.function.name == QUICK_ACTION && shouldYieldAfterQuickAction(result, turnStartedAt, startedInRecovery)) {
@@ -590,7 +603,7 @@ class Brain<T : ToolSpec>(
             if (executed.any { it in TERMINAL_TOOLS }) break
         }
 
-        if (!discarded && generation.get() == turnGeneration) {
+        if (!discarded && !obsolete()) {
             if (reason == "player" && !playerHandled && !agent.isProcessing) {
                 if (lastPlayerAt <= turnStartedAt) {
                     lastPlayerMessage?.let { agent.submitBrainDirective(TaskDirective(objective = it)) }
@@ -601,7 +614,7 @@ class Brain<T : ToolSpec>(
             trackCheckInBackoff(reason, executed)
             if (answered) lastDecidedAt = turnStartedAt
         }
-        compactHistory()
+        if (!obsolete()) compactHistory()
         agent.events.emit("brain_turn_end", mapOf(
             "reason" to reason,
             "demand" to lastDemand.name.lowercase(),
