@@ -89,6 +89,18 @@ internal fun acquisitionHint(
         "Retry craft only after gathering the missing materials."
 }
 
+// Wood species name planks, but the vanilla tools share one name.
+internal fun woodenToolHint(id: Identifier, registered: (Identifier) -> Boolean): String? {
+    if (id.namespace != "minecraft" || registered(id)) return null
+    val tool = id.path.substringAfterLast('_')
+    if (tool !in setOf("axe", "pickaxe", "shovel", "sword", "hoe")) return null
+    val wood = id.path.substringBeforeLast('_', "")
+    if (wood.isEmpty() || !registered(Identifier.parse("${wood}_planks"))) return null
+    val target = Identifier.parse("wooden_$tool")
+    if (!registered(target)) return null
+    return "No item named '${id.path}'. Use craft(item=\"${target.path}\") with planks and sticks."
+}
+
 private data class FoundRecipe(
     val entry: RecipeDisplayEntry,
     val needs3x3: Boolean,
@@ -122,9 +134,11 @@ class Crafting(
         val itemName = itemId.path
 
         // vanilla index knows every recipe locked or not, the book adds datapack/mod ones
-        if (!planner.hasRecipe(itemId) && findRecipeForItem(player, itemId) == null)
+        if (!planner.hasRecipe(itemId) && findRecipeForItem(player, itemId) == null) {
+            val hint = if (suggestAcquisition) woodenToolHint(itemId) { BuiltInRegistries.ITEM.containsKey(it) } else null
             return CraftResult(false, 0,
-                "'$itemName' has no crafting recipe. Get it by mining, smelting, or trading instead.")
+                hint ?: "'$itemName' has no crafting recipe. Get it by mining, smelting, or trading instead.")
+        }
 
         val made = mutableListOf<String>()
         when (val plan = planner.plan(itemId, count)) {

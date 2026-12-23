@@ -1,6 +1,7 @@
 package org.mindcraftce.mindcraftUnleashed.client.skills
 
 import kotlinx.coroutines.runBlocking
+import net.minecraft.resources.Identifier
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -8,6 +9,19 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class CraftOutputTest {
+    @Test
+    fun suggestWoodenToolsOnlyForUnknownVanillaNamesWithMatchingPlanks() {
+        val known = setOf("mangrove_planks", "dark_oak_planks", "wooden_axe", "wooden_pickaxe", "dark_oak_axe")
+        fun hint(item: String) = woodenToolHint(Identifier.parse(item)) { it.path in known }
+        assertTrue("craft(item=\"wooden_axe\")" in requireNotNull(hint("mangrove_axe")))
+        assertTrue("wooden_pickaxe" in requireNotNull(hint("minecraft:dark_oak_pickaxe")))
+        assertNull(hint("dark_oak_axe"))
+        assertNull(hint("othermod:mangrove_axe"))
+        assertNull(hint("mangrove_hoe"))
+        assertNull(hint("copper_axe"))
+        assertNull(hint("mangrove_door"))
+    }
+
     @Test
     fun leaveTheTableForReuseIfThePackFillsDuringCraftOrOnTheWayBack() = runBlocking {
         var room = false
