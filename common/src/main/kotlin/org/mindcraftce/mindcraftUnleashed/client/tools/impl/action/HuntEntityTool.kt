@@ -3,6 +3,7 @@ package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 import org.mindcraftce.mindcraftUnleashed.core.tools.boolArg
 import org.mindcraftce.mindcraftUnleashed.core.tools.intArg
 import org.mindcraftce.mindcraftUnleashed.core.tools.stringArg
+import kotlin.time.TimeSource
 import net.minecraft.world.Difficulty
 import net.minecraft.world.entity.Entity
 import net.minecraft.world.entity.EntityType
@@ -68,6 +69,18 @@ object HuntEntityTool : TypedTool {
         if (types.isEmpty() || types.any { it.lowercase().removePrefix("minecraft:") !in meat }) return null
         val reason = "Unsafe to roam for livestock unarmed at night or in a thunderstorm. " +
             "Flee nearby threats first, then sleep or use shelter(stay=true). Retry in clear daylight."
+        return if (progress == null) ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
+        else ToolResult.partial("$progress $reason", ToolCodes.BLOCKED)
+    }
+
+    internal fun limitFoodSearch(types: List<String>, attack: Boolean, ranged: Boolean, fastHelper: Boolean) =
+        fastHelper && attack && !ranged && types.isNotEmpty() &&
+            types.all { it.lowercase().removePrefix("minecraft:") in meat }
+
+    internal fun criticalSearchStop(health: Float, elapsedMs: Long, progress: String?): ToolResult? {
+        if (health > FoodPolicy.CRITICAL_HEALTH || elapsedMs < 60_000L) return null
+        val reason = "Health is critical. No target in range after a minute. Stop roaming and check for threats. " +
+            "Eat if possible. For visible livestock use maxLegs=0."
         return if (progress == null) ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
         else ToolResult.partial("$progress $reason", ToolCodes.BLOCKED)
     }
@@ -151,10 +164,10 @@ object HuntEntityTool : TypedTool {
             if (!agent.activeSurvivalHelper()) null else fishingAlternative(entityType, attack, ranged,
                 player.health, agent.inventoryOps.findItem(Identifier.parse("fishing_rod")) != null)
         }?.let { return it }
-        val useList = ',' in entityType && onMainThread {
+        val fastHelper = onMainThread {
             agent.inventoryOps.privateSurvivalHelper() && agent.config.behavior.fastMacros
         }
-        val livestock = if (useList) {
+        val livestock = if (',' in entityType && fastHelper) {
             livestockTypes(entityType) ?: return ToolResult.failed(
                 "Use one entity name or a comma-separated list of cow, pig, chicken, sheep or rabbit.", ToolCodes.BAD_ARGS)
         } else null
@@ -169,6 +182,15 @@ object HuntEntityTool : TypedTool {
         fun killedText() = "Hunted $entityType: killed $killed/$count." + dropSummary(drops)
 
         val types = livestock ?: listOf(entityType)
+        // Navigation's idle timeout resets on movement, even if a hunt never finds prey.
+        val limited = limitFoodSearch(types, attack, ranged, fastHelper)
+        val started = TimeSource.Monotonic.markNow()
+        fun budgetStop(): ToolResult? {
+            if (!limited || maxLegs == 0) return null
+            return criticalSearchStop(player.health, started.elapsedNow().inWholeMilliseconds,
+                if (killed > 0) killedText() else null)
+        }
+
         fun searchStop(): ToolResult? {
             if (!canSearch()) return ToolResult.cancelled("Livestock search interrupted.")
             if (!attack || ranged || !agent.config.behavior.fastMacros || !agent.config.behavior.nightSafety ||
@@ -183,7 +205,10 @@ object HuntEntityTool : TypedTool {
         while (true) {
             val (stop, target) = onMainThread {
                 val reason = searchStop()
-                if (reason == null) return@onMainThread null to scan()
+                if (reason == null) {
+                    val prey = scan()
+                    return@onMainThread (if (prey == null) budgetStop() else null) to prey
+                }
                 // Reuse the livestock scan even for a single name so a named or modded mob cannot qualify.
                 val prey = if (reason.code == ToolCodes.BLOCKED) {
                     val species = types.map { it.lowercase().removePrefix("minecraft:") }
@@ -265,15 +290,15 @@ object HuntEntityTool : TypedTool {
 
             surfaceHint(agent, types, if (killed > 0) killedText() else null)?.let { return it }
 
-            onMainThread { searchStop() }?.let { return it }
+            onMainThread { searchStop() ?: budgetStop() }?.let { return it }
             leg++
             val pos = player.blockPosition()
             val (dx, dz) = LEG_DIRS[(leg - 1) % LEG_DIRS.size]
             val dist = LEG_BLOCKS * (1 + (leg - 1) / LEG_DIRS.size)
             val route = agent.navigation.exploreUntilFoundOutcome(pos.x + dx * dist, pos.z + dz * dist) {
-                searchStop() != null || scan() != null
+                searchStop() != null || scan() != null || budgetStop() != null
             }
-            if (livestock != null && route.result == PathResult.CANCELLED)
+            if ((livestock != null || limited) && route.result == PathResult.CANCELLED)
                 return agent.navigation.failureResult(route.result, entityType, route.cause)
         }
 

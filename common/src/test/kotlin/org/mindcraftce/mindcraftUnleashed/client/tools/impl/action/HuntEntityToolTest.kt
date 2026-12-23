@@ -13,6 +13,34 @@ import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
 
 class HuntEntityToolTest {
     @Test
+    fun criticalSearchLimitOnlyAppliesToFastHelperMeleeForLivestock() {
+        fun limited(type: String, attack: Boolean = true, ranged: Boolean = false, helper: Boolean = true) =
+            HuntEntityTool.limitFoodSearch(HuntEntityTool.livestockTypes(type) ?: listOf(type), attack, ranged, helper)
+        assertTrue(limited("chicken"))
+        assertTrue(limited("Minecraft:Cow,pig"))
+        for (type in listOf("horse", "mod:chicken", "pig,zombie", "player", "cod"))
+            assertTrue(!limited(type))
+        assertTrue(!limited("pig", attack = false))
+        assertTrue(!limited("pig", ranged = true))
+        assertTrue(!limited("pig", helper = false))
+    }
+
+    @Test
+    fun longEmptySearchStopsAtCriticalHealthWithoutAnObtainRetry() {
+        assertNull(HuntEntityTool.criticalSearchStop(2f, 41_000, null))
+        assertNull(HuntEntityTool.criticalSearchStop(7f, 326_000, null))
+        val stop = requireNotNull(HuntEntityTool.criticalSearchStop(6f, 60_000, null))
+        assertEquals(ToolStatus.BLOCKED, stop.status)
+        assertTrue("maxLegs=0" in stop.text)
+        val beef = AcquisitionRegistry.HUNT_SOURCES.getValue("beef")
+        assertEquals(stop.text, ObtainTool.huntSearchStop(beef, 1, stop, survivalHelper = true))
+        val partial = requireNotNull(HuntEntityTool.criticalSearchStop(2f, 326_000, "Picked up 1 chicken."))
+        assertEquals(ToolStatus.PARTIAL, partial.status)
+        assertEquals(ToolCodes.BLOCKED, partial.code)
+        assertTrue(partial.text.startsWith("Picked up 1 chicken."))
+    }
+
+    @Test
     fun failedLivestockSearchesDoNotRecommendRoamingAtNight() {
         fun failed(query: String, helper: Boolean = true) = HuntEntityTool.searchFailure(
             query, HuntEntityTool.livestockTypes(query) ?: listOf(query), 5, 237, helper)
