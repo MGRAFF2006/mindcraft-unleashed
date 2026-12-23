@@ -10,6 +10,7 @@ import net.minecraft.world.phys.Vec3
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.agent.MemoryBank
 import org.mindcraftce.mindcraftUnleashed.core.agent.RecoveryPolicy
+import org.mindcraftce.mindcraftUnleashed.core.agent.WorldPos
 import org.mindcraftce.mindcraftUnleashed.client.awaitUntil
 import org.mindcraftce.mindcraftUnleashed.client.cleanup
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
@@ -71,9 +72,14 @@ object ShelterTool : Tool {
             }
         }
         if (built.startsWith("No shelter") || built.startsWith("Shelter failed")) return built
-        val feet = onMainThread { player.blockPosition() }
+        val feet = onMainThread {
+            if (agent.client.level !== world || agent.client.player !== player) return@onMainThread null
+            val pos = player.blockPosition()
+            val dimension = if (agent.inventoryOps.privateSurvivalHelper()) agent.currentDimension() else WorldPos.OVERWORLD
+            rememberShelter(agent.memoryBank, pos, dimension)
+            pos
+        } ?: return "Shelter failed: player or world changed."
         val where = "(${feet.x}, ${feet.y}, ${feet.z})"
-        agent.memoryBank.remember("shelter", feet, MemoryBank.MemoryGrade.TEMPORARY)
         if (!stay) return "$built Shelter at $where."
         val safeDay = onMainThread { RecoveryPolicy.isDay(agent.worldReader.getTimeOfDay()) && !world.isThundering }
         if (safeDay) return "$built Shelter at $where; it is daytime, so not staying in."
@@ -107,6 +113,10 @@ object ShelterTool : Tool {
         } finally {
             agent.sheltered = false
         }
+    }
+
+    internal fun rememberShelter(memory: MemoryBank, feet: BlockPos, dimension: String) {
+        memory.remember("shelter", feet, MemoryBank.MemoryGrade.TEMPORARY, dimension = dimension)
     }
 
     internal fun stayExitReason(
