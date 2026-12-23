@@ -31,6 +31,14 @@ import kotlin.math.sqrt
 internal object CombatTactics {
     enum class Move { APPROACH, BACKPEDAL, STRAFE, ZIGZAG, HOLD }
 
+    enum class Stationary { STOP, WAIT, STRIKE }
+
+    fun stationaryStep(reachDist: Double, maxReach: Double, hasLos: Boolean, attackScale: Float): Stationary = when {
+        !hasLos || reachDist > maxReach -> Stationary.STOP
+        attackScale < 1.0f -> Stationary.WAIT
+        else -> Stationary.STRIKE
+    }
+
     data class MeleeAction(
         val move: Move,
         val attack: Boolean,
@@ -220,9 +228,11 @@ class Combat(
 
             // A stationary hunt must also skip sprint hits, strafing and pathing on cooldown.
             if (chase?.inReachOnly == true) {
-                if (!snap.hasLos || snap.reachDist > snap.attackReach)
-                    return@withCombatCleanup "Target out of reach or out of sight"
-                if (snap.attackScale >= 1.0f) onMainThread { strike(target) }
+                when (CombatTactics.stationaryStep(snap.reachDist, snap.attackReach, snap.hasLos, snap.attackScale)) {
+                    CombatTactics.Stationary.STOP -> return@withCombatCleanup "Target out of reach or out of sight"
+                    CombatTactics.Stationary.WAIT -> Unit
+                    CombatTactics.Stationary.STRIKE -> onMainThread { strike(target) }
+                }
                 delay(50)
                 continue
             }
@@ -672,7 +682,7 @@ class Combat(
     // main thread
     private fun meleeReach(player: LocalPlayer) = (player.entityInteractionRange() - 0.05).coerceIn(2.6, 3.0)
 
-    private fun withinMeleeReach(player: LocalPlayer, target: Entity): Boolean {
+    internal fun withinMeleeReach(player: LocalPlayer, target: Entity): Boolean {
         val reach = meleeReach(player)
         return target.boundingBox.distanceToSqr(player.eyePosition) <= reach * reach && player.hasLineOfSight(target)
     }

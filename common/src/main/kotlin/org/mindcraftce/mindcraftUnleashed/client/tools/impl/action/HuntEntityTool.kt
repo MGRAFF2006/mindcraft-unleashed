@@ -181,7 +181,7 @@ object HuntEntityTool : TypedTool {
                 // Reuse the livestock scan even for a single name so a named or modded mob cannot qualify.
                 val prey = if (reason.code == ToolCodes.BLOCKED) {
                     val species = types.map { it.lowercase().removePrefix("minecraft:") }
-                    huntTarget(agent, entityType, species, SEARCH_RADIUS, done, adultsOnly = true)
+                    huntTarget(agent, entityType, species, SEARCH_RADIUS, done, adultsOnly = true, inReachOnly = true)
                 } else null
                 val allow = emergencyMeal(reason, player.foodData.foodLevel, prey != null) &&
                     ShelterTool.nearestHostile(agent, LOOT_HOSTILE_CLEARANCE) == null
@@ -278,7 +278,8 @@ object HuntEntityTool : TypedTool {
 
     // main thread only, skips already engaged or dying entities (death anim ~1s) and babies when attacking
     private fun huntTarget(
-        agent: Agent, entityType: String, livestock: List<String>?, radius: Double, done: Set<Int>, adultsOnly: Boolean
+        agent: Agent, entityType: String, livestock: List<String>?, radius: Double, done: Set<Int>,
+        adultsOnly: Boolean, inReachOnly: Boolean = false
     ): Entity? {
         val player = agent.client.player ?: return null
         val world = agent.client.level ?: return null
@@ -290,6 +291,7 @@ object HuntEntityTool : TypedTool {
                 if (livestock == null) agent.worldReader.matchesEntity(it, entityType)
                 else it is Animal && livestockDrop(livestock, EntityType.getKey(it.type), it.hasCustomName()) != null
             }
+            .filter { !inReachOnly || agent.combat.withinMeleeReach(player, it) }
             .minByOrNull { it.distanceToSqr(player) }
     }
 

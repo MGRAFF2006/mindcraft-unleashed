@@ -10,6 +10,15 @@ import org.mindcraftce.mindcraftUnleashed.client.skills.CombatTactics.Move
 
 class CombatTacticsTest {
     @Test
+    fun stationaryMeleeStopsOnLostSightOrReachEvenDuringCooldown() {
+        assertEquals(CombatTactics.Stationary.STOP, CombatTactics.stationaryStep(6.0, 2.95, true, 1f))
+        assertEquals(CombatTactics.Stationary.STOP, CombatTactics.stationaryStep(8.0, 2.95, true, 0.1f))
+        assertEquals(CombatTactics.Stationary.STOP, CombatTactics.stationaryStep(1.0, 2.95, false, 1f))
+        assertEquals(CombatTactics.Stationary.WAIT, CombatTactics.stationaryStep(2.0, 2.95, true, 0.9f))
+        assertEquals(CombatTactics.Stationary.STRIKE, CombatTactics.stationaryStep(2.95, 2.95, true, 1f))
+    }
+
+    @Test
     fun approachesWhenOutOfReachAndZigzagsVsRanged() {
         val zombie = CombatTactics.meleeStep(
             reachDist = 4.0, feetDist = 4.5, maxReach = 2.95, hasLos = true,
