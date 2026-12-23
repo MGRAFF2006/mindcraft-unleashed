@@ -12,6 +12,18 @@ class MineSourceBlocksTest {
     private fun resolve(vararg names: String) = MineTool.sourceBlocks(names.toList()) { it in blocks }
 
     @Test
+    fun fullPackStopsLogTripsAndPointsToDroppedLogs() {
+        val oak = MineTool.logTargets(resolve("oak_log"))
+        val hint = requireNotNull(MineTool.logAdvice(oak, { false }) { true })
+        assertTrue("drop(junk=true)" in hint && "collect(radius=8)" in hint)
+        assertTrue("collect(" !in requireNotNull(MineTool.logAdvice(oak, { false }) { false }))
+        val choices = MineTool.logTargets(listOf("minecraft:oak_log", "birch_log"))
+        assertNull(MineTool.logAdvice(choices, { it.path == "birch_log" }) { error("room for birch") })
+        assertTrue(MineTool.logTargets(listOf("mod:oak_log")).isEmpty())
+        assertTrue(MineTool.logTargets(listOf("oak_log", "iron_ore")).isEmpty())
+    }
+
+    @Test
     fun diamondTripsCheckRoomForGemsAndSilkTouchOre() {
         assertTrue(MineTool.diamondTargets(listOf("diamond_ore")))
         assertTrue(MineTool.diamondTargets(listOf("minecraft:deepslate_diamond_ore", "diamond_ore")))
