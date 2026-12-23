@@ -104,6 +104,20 @@ object FuelPolicy {
         return best.takeIf { bestTotal >= 1.0 }
     }
 
+    // Use spare roots only when the normal fuel would leave part of the batch uncooked.
+    internal fun openFurnaceFuel(
+        inventory: Map<String, Int>, count: Int, reserved: Map<String, Int>, rootBurnTicks: Int,
+    ): Choice? {
+        val usual = choose(inventory, count, reserved, convertLogs = false)
+        val covered = usual?.let { it.count * burnValue(it.item) } ?: 0.0
+        if (rootBurnTicks <= 0 || covered >= count) return usual
+        val spare = (inventory["mangrove_roots"] ?: 0) - (reserved["mangrove_roots"] ?: 0)
+        val wholeSmelts = spare.toLong() * rootBurnTicks / 200
+        if (wholeSmelts <= covered.toLong()) return usual
+        val needed = ceil(minOf(count.toLong(), wholeSmelts) * 200.0 / rootBurnTicks).toInt()
+        return Choice("mangrove_roots", needed)
+    }
+
     private fun isLog(path: String) = path.endsWith("_log") || path.endsWith("_wood")
 
     private fun plankFor(log: String) =

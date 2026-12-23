@@ -7,11 +7,15 @@ import net.minecraft.core.BlockPos
 import net.minecraft.resources.Identifier
 import net.minecraft.world.inventory.AbstractFurnaceMenu
 import net.minecraft.world.inventory.ContainerInput
+import net.minecraft.world.item.Items
 import org.mindcraftce.mindcraftUnleashed.client.cleanup
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 
 // smelting in an already-open furnace (Crafting finds/places it and crafts planks)
-class FurnaceOps(private val client: Minecraft) {
+class FurnaceOps @JvmOverloads constructor(
+    private val client: Minecraft,
+    private val privateHelper: () -> Boolean = { false },
+) {
 
     private val menu = MenuOps(client)
 
@@ -33,7 +37,17 @@ class FurnaceOps(private val client: Minecraft) {
             // Quick move sends a whole stack (and routes logs to the input slot).
             // Load just the chosen fuel so reserved sticks and planks stay available.
             if (!hadFuel) {
-                val fuel = FuelPolicy.choose(onMainThread { InventorySnapshot.furnaceInventory(player) }, count, reservedFuel, convertLogs = false)
+                val fuel = onMainThread {
+                    val inventory = InventorySnapshot.furnaceInventory(player)
+                    val roots = Items.MANGROVE_ROOTS.defaultInstance
+                    // Deposit selects by item ID. Skip the fallback if it might take a customized stack.
+                    val canBurnRoots = privateHelper() && "mangrove_roots" in inventory &&
+                        handler.slots[FUEL].mayPlace(roots) && player.inventory.nonEmptyStacks().none { (slot, stack) ->
+                            slot in 0..35 && stack.`is`(Items.MANGROVE_ROOTS) && !stack.componentsPatch.isEmpty
+                        }
+                    val ticks = if (canBurnRoots) client.level?.fuelValues()?.burnDuration(roots) ?: 0 else 0
+                    FuelPolicy.openFurnaceFuel(inventory, count, reservedFuel, ticks)
+                }
                 if (fuel != null) {
                     val loaded = menu.deposit(handler, Identifier.parse(fuel.item), fuel.count, listOf(FUEL))
                     if (loaded == 0 && onMainThread { !handler.isLit }) {
