@@ -5,6 +5,7 @@ import net.minecraft.resources.ResourceKey
 import net.minecraft.world.item.crafting.RecipePropertySet
 import net.minecraft.world.level.GameType
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.FoodPolicy
 import org.mindcraftce.mindcraftUnleashed.client.skills.ItemNames
@@ -34,7 +35,14 @@ object SmeltTool : TypedTool {
     override suspend fun perform(agent: Agent, args: Map<String, Any?>): ToolResult {
         val itemName = args.stringArg("item") ?: return ToolResult.failed("No item specified", ToolCodes.BAD_ARGS)
         val count = args.intArg("count") ?: 1
-        val itemId = ItemNames.resolve(itemName) ?: return ToolResult.failed("No item named '$itemName'", ToolCodes.BAD_ARGS)
+        val itemId = ItemNames.resolve(itemName) ?: onMainThread {
+            if (!agent.activeSurvivalHelper()) return@onMainThread null
+            inventoryLabel(itemName) { id ->
+                val held = agent.client.player?.inventory?.nonEmptyStacks()
+                    ?.any { (slot, stack) -> slot in 0..35 && stack.itemId == id } == true
+                if (held) ItemNames.displayNameIfDifferent(id) else null
+            }
+        } ?: return ToolResult.failed("No item named '$itemName'", ToolCodes.BAD_ARGS)
 
         if (count > 0) onMainThread { checkInput(agent, itemId) }?.let { return it }
         val result = agent.crafting.smelt(itemId, count)
@@ -43,6 +51,13 @@ object SmeltTool : TypedTool {
             result.amountSmelted < count -> ToolResult.partial(result.message, ToolCodes.INCOMPLETE)
             else -> ToolResult.ok(result.message)
         }
+    }
+
+    // A worker can copy the ID and quoted translation together from BotState.getInventoryText.
+    internal fun inventoryLabel(name: String, heldLabel: (Identifier) -> String?): Identifier? {
+        val id = Identifier.tryParse(name.substringBefore(" \"")) ?: return null
+        val label = heldLabel(id) ?: return null
+        return id.takeIf { name == "${idString(id)} \"$label\"" }
     }
 
     private fun checkInput(agent: Agent, item: Identifier): ToolResult? {

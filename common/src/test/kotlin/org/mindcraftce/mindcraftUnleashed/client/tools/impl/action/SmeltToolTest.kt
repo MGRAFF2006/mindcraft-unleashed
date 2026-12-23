@@ -14,6 +14,20 @@ class SmeltToolTest {
     private val flesh = Identifier.parse("minecraft:rotten_flesh")
 
     @Test
+    fun acceptsOnlyTheExactInventoryLabelOfAHeldItem() {
+        val chicken = Identifier.parse("chicken")
+        fun resolve(name: String) = SmeltTool.inventoryLabel(name) {
+            if (it == chicken) "Raw Chicken" else null
+        }
+        assertEquals(chicken, resolve("chicken \"Raw Chicken\""))
+        assertNull(resolve("chicken \"Cooked Chicken\""))
+        assertNull(resolve("chicken \"Raw Chicken\" x2"))
+        assertNull(resolve("example:chicken \"Raw Chicken\""))
+        assertNull(resolve("beef \"Raw Beef\""))
+        assertNull(resolve("Raw Chicken"))
+    }
+
+    @Test
     fun unsupportedFleshGivesFoodAdviceInsteadOfRequestingFuel() {
         val failure = SmeltTool.inputFailure(flesh, false, false, false)!!
         assertEquals(ToolStatus.FAILED, failure.status)
