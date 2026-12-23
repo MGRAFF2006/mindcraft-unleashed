@@ -21,11 +21,25 @@ class HuntEntityToolTest {
             assertEquals(ToolStatus.FAILED, result.status)
             assertEquals(ToolCodes.NOT_FOUND, result.code)
             assertTrue("237 blocks" in result.text && "daylight" in result.text && "shelter" in result.text)
-            assertTrue("Try at night" !in result.text)
+            assertTrue("Overworld" in result.text && "sleep" !in result.text && "Try at night" !in result.text)
         }
         assertTrue("Try at night" in failed("zombie").text)
         assertTrue("daylight" !in failed("mod:cow").text)
         assertTrue("daylight" !in failed("pig", helper = false).text)
+    }
+
+    @Test
+    fun obtainKeepsBiomeAndDaylightAdviceAfterTwoMisses() {
+        val miss = ToolResult.failed("nothing nearby", ToolCodes.NOT_FOUND)
+        fun advice(item: String, helper: Boolean = true) = requireNotNull(ObtainTool.huntSearchStop(
+            AcquisitionRegistry.HUNT_SOURCES.getValue(item), 2, miss, helper))
+        for (item in listOf("beef", "leather", "rabbit")) {
+            val text = advice(item)
+            assertTrue("daylight" in text && "wait for night" !in text)
+            assertTrue(requireNotNull(AcquisitionRegistry.HUNT_SOURCES.getValue(item).note) in text)
+        }
+        assertTrue("wait for night" in advice("beef", helper = false))
+        assertTrue("wait for night" in advice("bone"))
     }
 
     @Test

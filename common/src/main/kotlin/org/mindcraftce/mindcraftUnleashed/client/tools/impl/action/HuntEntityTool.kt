@@ -285,16 +285,18 @@ object HuntEntityTool : TypedTool {
             searchFailure(entityType, types, maxLegs, traveled, onMainThread { agent.activeSurvivalHelper() })
     }
 
+    internal fun daylightAdvice(types: List<String>, survivalHelper: Boolean): String? {
+        if (!survivalHelper || types.isEmpty() ||
+            types.any { it.lowercase().removePrefix("minecraft:") !in surfaceAnimals }) return null
+        return "Try a suitable Overworld biome in clear daylight. At night, seek shelter."
+    }
+
     internal fun searchFailure(
         query: String, types: List<String>, legs: Int, traveled: Int, survivalHelper: Boolean
     ): ToolResult {
-        val advice = if (survivalHelper && types.isNotEmpty() &&
-            types.all { it.lowercase().removePrefix("minecraft:") in meat }) {
-            "Search open grassland in clear daylight. At night, sleep or use shelter(stay=true)."
-        } else {
-            "They may not spawn here (wrong biome, time of day, or light level) or are out of range. " +
-                "Try at night, move to a fitting biome, or pick a different target."
-        }
+        val advice = daylightAdvice(types, survivalHelper)
+            ?: ("They may not spawn here (wrong biome, time of day, or light level) or are out of range. " +
+                "Try at night, move to a fitting biome, or pick a different target.")
         return ToolResult.failed("No $query found after $legs search legs (~$traveled blocks traveled). $advice",
             ToolCodes.NOT_FOUND)
     }
