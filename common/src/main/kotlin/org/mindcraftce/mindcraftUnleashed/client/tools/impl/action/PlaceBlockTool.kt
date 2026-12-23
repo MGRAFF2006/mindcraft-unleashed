@@ -10,6 +10,7 @@ import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.world.item.BlockItem
 import net.minecraft.world.item.BucketItem
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.agent.MemoryBank
 import org.mindcraftce.mindcraftUnleashed.core.agent.ContainerOwnership
@@ -100,6 +101,17 @@ object PlaceBlockTool : TypedTool {
         return ToolResult.failed("$issue $next$warning", ToolCodes.BAD_ARGS)
     }
 
+    private val TORCH = Identifier.parse("torch")
+    private val WALL_TORCH = Identifier.parse("wall_torch")
+
+    // TorchPlaceMode can light a sealed pocket while the worker is deciding what to do.
+    // A blind placeNearby retry would dig out a wall to make space for a second torch.
+    internal fun shelterLight(feet: BlockPos, shelter: BlockPos?, target: BlockPos?, existing: Identifier): ToolResult? {
+        if (feet != shelter || (target != null && target != feet)) return null
+        if (existing != TORCH && existing != WALL_TORCH) return null
+        return ToolResult.ok("A torch already lights the shelter at (${feet.x}, ${feet.y}, ${feet.z}). No block changed.")
+    }
+
     // vanilla reach is ~4.5, placeBlock() enforces manhattan <= 5
     private const val REACH = 5
 
@@ -117,6 +129,16 @@ object PlaceBlockTool : TypedTool {
         val coords = args.coordsArg()
         if (coords == null && listOf("x", "y", "z").any { args[it] != null })
             return ToolResult.failed("Invalid coordinates (need integer x, y and z, or omit all three to place beside you)", ToolCodes.BAD_ARGS)
+
+        if (blockId == TORCH && !args.boolArg("force") && !args.boolArg("breakPlaced")) {
+            onMainThread {
+                if (agent.client.level !== world || agent.client.player !== player || !agent.activeSurvivalHelper()) return@onMainThread null
+                val feet = player.blockPosition()
+                val shelter = agent.memoryBank.recallInDimension("shelter", agent.currentDimension())
+                val target = coords?.let { (x, y, z) -> BlockPos(x, y, z) }
+                shelterLight(feet, shelter, target, BuiltInRegistries.BLOCK.getKey(world.getBlockState(feet).block))
+            }?.let { return it }
+        }
 
         if (coords != null) {
             val pos = BlockPos(coords.first, coords.second, coords.third)
