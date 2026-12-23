@@ -85,6 +85,23 @@ class BrainSightAndStorageTest {
     }
 
     @Test
+    fun emptyPickupHintTracksTheCurrentScanWithoutHidingOtherEntities() {
+        val fish = EntityInfo("Fish", "tropical_fish", Vec3(5.0, 62.0, 0.0), 3f, 5.0)
+        val stack = EntityInfo("Fish", "item", Vec3(4.0, 62.0, 0.0), null, 4.0,
+            drop = DroppedStack("tropical_fish", 1))
+        assertEquals("Nearby: none", BotState.formatCompactNearby(emptyList()))
+        assertFalse("Skip collect" in BotState.formatCompactNearby(listOf(fish)))
+        val empty = BotState.formatCompactNearby(emptyList(), emptyPickupRadius = 12)
+        assertTrue("No pickup candidates within 12 blocks" in empty && "Skip collect" in empty)
+        val nearby = BotState.formatCompactNearby(listOf(fish), emptyPickupRadius = 32)
+        assertTrue("Other nearby: tropical_fish" in nearby && "Skip collect" in nearby)
+        val spawned = BotState.formatCompactNearby(listOf(fish, stack), emptyPickupRadius = 32)
+        assertTrue("collect radius >= 4" in spawned && "Skip collect" !in spawned)
+        val blocked = BotState.formatCompactNearby(listOf(stack), emptyPickupRadius = 32) { false }
+        assertTrue("blocked" in blocked && "No pickup candidates" !in blocked)
+    }
+
+    @Test
     fun pickupHintsUseOpenCellsActualIdsAndEnoughRadius() {
         val drops = listOf(
             EntityInfo("Misleading name", "item", Vec3(-0.2, 65.0, 0.0), null, 1.3, drop = DroppedStack("mud", 2)),

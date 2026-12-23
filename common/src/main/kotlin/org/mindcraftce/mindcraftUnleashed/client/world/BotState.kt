@@ -179,9 +179,14 @@ class BotState(private val client: Minecraft, private val worldReader: WorldRead
 
     fun getCompactNearbyText(
         radius: Double = 32.0, discarded: (BlockPos, String) -> Boolean, canApproach: (BlockPos) -> Boolean
+    ): String = getCompactNearbyText(radius, false, discarded, canApproach)
+
+    internal fun getCompactNearbyText(
+        radius: Double = 32.0, reportEmptyDrops: Boolean,
+        discarded: (BlockPos, String) -> Boolean, canApproach: (BlockPos) -> Boolean
     ): String = formatCompactNearby(worldReader.getNearbyEntities(radius).filterNot { entity ->
         entity.drop?.let { discarded(BlockPos.containing(entity.pos), it.itemId) } == true
-    }, canApproach)
+    }, radius.toInt().takeIf { reportEmptyDrops }, canApproach)
 
     fun getActionText(currentAction: String?): String = "Currently: ${currentAction ?: "idle"}"
 
@@ -200,10 +205,11 @@ class BotState(private val client: Minecraft, private val worldReader: WorldRead
 
         internal fun formatCompactNearby(
             entities: List<EntityInfo>,
+            emptyPickupRadius: Int? = null,
             canApproach: (BlockPos) -> Boolean = { true }
         ): String {
-            if (entities.isEmpty()) return "Nearby: none"
             val lines = mutableListOf<String>()
+            if (entities.isEmpty()) lines += "Nearby: none"
             val players = entities.filter { it.type == "player" }
             if (players.isNotEmpty()) {
                 lines += "Players: " + players.joinToString(", ") { e ->
@@ -223,7 +229,10 @@ class BotState(private val client: Minecraft, private val worldReader: WorldRead
             // Entity counts include unreachable stacks. Only suggest radii that actually
             // include a candidate, and never treat the entity's custom name as an item ID.
             val drops = entities.filter { it.drop != null }
-            if (drops.isNotEmpty()) {
+            // The worker can otherwise retry collect after a failed hunt with no new drops.
+            if (drops.isEmpty() && emptyPickupRadius != null) {
+                lines += "No pickup candidates within $emptyPickupRadius blocks. Skip collect here."
+            } else if (drops.isNotEmpty()) {
                 val candidates = drops.sortedBy { it.distance }.asSequence()
                     .filter { it.drop?.hasRoom == true && canApproach(BlockPos.containing(it.pos)) }
                     .distinctBy { it.drop?.itemId }

@@ -238,7 +238,7 @@ class PromptAndToolSearchTest {
             nearbyBlocks = compactBlocks,
             nearbyEntities = BotState.formatCompactNearby(listOf(
                 EntityInfo("Zombie", "zombie", Vec3(14.0, 64.0, -20.0), 20f, 4.0, hostile = true)
-            )),
+            ), emptyPickupRadius = 32),
             currentAction = null,
             navStatus = "Navigation: idle",
             goalContext = "get iron armor (your assigned task is one step of this; the Brain owns the larger plan)",
@@ -248,6 +248,7 @@ class PromptAndToolSearchTest {
         assertTrue("Equipment: Head: iron_helmet, Mainhand: iron_pickaxe" in snapshot, snapshot)
         assertTrue("Blocks (16m):" in snapshot && "(+4 more)" in snapshot, snapshot)
         assertTrue("Hostiles: zombie (4m)" in snapshot, snapshot)
+        assertTrue("No pickup candidates within 32 blocks. Skip collect here." in snapshot, snapshot)
         assertTrue("Action: idle | Navigation: idle" in snapshot, snapshot)
         assertTrue("Waypoints: base (10, 64, -20)" in snapshot, snapshot)
     }
