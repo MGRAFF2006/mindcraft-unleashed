@@ -63,6 +63,9 @@ object QuickActionTool : Tool, ToolSpec by BrainToolContracts.QUICK_ACTION {
             sleepWouldDisruptWork = {
                 directive != null && onMainThread { agent.activeSurvivalHelper() && !SleepTool.hasBed(agent) }
             },
+            eatWouldDisruptWork = {
+                directive != null && onMainThread { agent.activeSurvivalHelper() && agent.inventoryOps.findFood() == null }
+            },
             stillCurrent = {
                 !agent.disconnected && agent.brain.currentGeneration() == generation && agent.currentDirective === directive
             },
@@ -82,6 +85,7 @@ object QuickActionTool : Tool, ToolSpec by BrainToolContracts.QUICK_ACTION {
         lookup: (String) -> Tool?,
         preempt: () -> Unit,
         sleepWouldDisruptWork: suspend () -> Boolean = { false },
+        eatWouldDisruptWork: suspend () -> Boolean = { false },
         stillCurrent: () -> Boolean = { true },
         runner: suspend (Tool, Map<String, Any?>) -> ToolResult
     ): String {
@@ -115,11 +119,15 @@ object QuickActionTool : Tool, ToolSpec by BrainToolContracts.QUICK_ACTION {
                 "(expected args: {$expected})."
         }
 
+        // Stop or a replacement directive may arrive during either main-thread check.
         if (action == "sleep") {
             val noBed = sleepWouldDisruptWork()
-            // Stop or a replacement directive may have arrived during the main-thread bed scan.
             if (!stillCurrent()) return formatResult(ToolResult.cancelled("Task changed while checking for a bed."))
             if (noBed) return "Refused: no bed carried or within 32 blocks. Current task kept. Let it continue if safe."
+        } else if (action == "eat") {
+            val noFood = eatWouldDisruptWork()
+            if (!stillCurrent()) return formatResult(ToolResult.cancelled("Task changed while checking for food."))
+            if (noFood) return "Refused: no food fit to eat now. Current task kept. Let it continue if safe."
         }
         preempt()
         val result = runner(targetTool, parsedArgs)
