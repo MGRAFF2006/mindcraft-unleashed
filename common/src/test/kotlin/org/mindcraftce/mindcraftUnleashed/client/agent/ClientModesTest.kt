@@ -75,6 +75,34 @@ class ClientModesTest {
     }
 
     @Test
+    fun quickEatLeavesWorkerGatheringUntilFoodIsAvailable() = runBlocking {
+        val events = mutableListOf<String>()
+        suspend fun eat(noFood: Boolean) = QuickActionTool.dispatch(
+            "eat", "{}", { fakeTool(it) }, { events.add("stop") }, eatWouldDisruptWork = { noFood }
+        ) { tool, _ ->
+            events.add(tool.name)
+            ToolResult.ok("Ate bread")
+        }
+        assertTrue(eat(true).startsWith("Refused: no food"))
+        assertTrue(events.isEmpty())
+        assertEquals("Ate bread", eat(false))
+        assertEquals(listOf("stop", "eat"), events)
+    }
+
+    @Test
+    fun taskChangeDuringFoodCheckCancelsQuickEat() = runBlocking {
+        for (noFood in listOf(false, true)) {
+            var current = true
+            val result = QuickActionTool.dispatch(
+                "eat", "{}", { fakeTool(it) }, { error("must not preempt replacement work") },
+                eatWouldDisruptWork = { current = false; noFood },
+                stillCurrent = { current }
+            ) { _, _ -> error("must not start eating after Stop") }
+            assertTrue("[status=cancelled" in result, result)
+        }
+    }
+
+    @Test
     fun quickActionAllowsOnlyListedActions() = runBlocking {
         val lookup = (QuickActionTool.QUICK_ACTIONS + setOf("mine", "craft", "runScript", "followPlayer")).associateWith { name ->
             when (name) {
