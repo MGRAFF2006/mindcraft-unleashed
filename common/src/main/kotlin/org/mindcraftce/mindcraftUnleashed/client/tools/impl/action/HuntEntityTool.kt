@@ -178,12 +178,14 @@ object HuntEntityTool : TypedTool {
             val (stop, target) = onMainThread {
                 val reason = searchStop()
                 if (reason == null) return@onMainThread null to scan()
-                val nearby = if (reason.code == ToolCodes.BLOCKED) scan() else null
-                val allow = emergencyMeal(reason, player.foodData.foodLevel, nearby != null) &&
-                    nearby != null && !nearby.hasCustomName() && livestockDrop(
-                        types.map { it.lowercase().removePrefix("minecraft:") }, EntityType.getKey(nearby.type), false
-                    ) != null && ShelterTool.nearestHostile(agent, LOOT_HOSTILE_CLEARANCE) == null
-                reason to nearby.takeIf { allow }
+                // Reuse the livestock scan even for a single name so a named or modded mob cannot qualify.
+                val prey = if (reason.code == ToolCodes.BLOCKED) {
+                    val species = types.map { it.lowercase().removePrefix("minecraft:") }
+                    huntTarget(agent, entityType, species, SEARCH_RADIUS, done, adultsOnly = true)
+                } else null
+                val allow = emergencyMeal(reason, player.foodData.foodLevel, prey != null) &&
+                    ShelterTool.nearestHostile(agent, LOOT_HOSTILE_CLEARANCE) == null
+                reason to prey.takeIf { allow }
             }
             if (stop != null && target == null) return stop
             if (target != null) {

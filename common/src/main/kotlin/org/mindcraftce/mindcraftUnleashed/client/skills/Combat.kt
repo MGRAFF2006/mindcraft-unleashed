@@ -162,6 +162,8 @@ class Combat(
     ): String = withCombatCleanup {
         val player = client.player ?: return@withCombatCleanup "Not connected"
         var target = entity
+        if (chase?.inReachOnly == true && !onMainThread { withinMeleeReach(player, target) })
+            return@withCombatCleanup "Target out of reach or out of sight"
         prepareToFight(target)
         if (target is Creeper) return@withCombatCleanup fightCreeper(target)
 
@@ -291,7 +293,7 @@ class Combat(
                 CreeperState(
                     dist = sqrt(player.distanceToSqr(creeper)),
                     reachDist = sqrt(creeper.boundingBox.distanceToSqr(player.eyePosition)),
-                    attackReach = (player.entityInteractionRange() - 0.05).coerceIn(2.6, 3.0),
+                    attackReach = meleeReach(player),
                     fusing = creeper.swellDir > 0 || creeper.getSwelling(1f) > 0f,
                     attackScale = player.getAttackStrengthScale(0.5f),
                     hasShield = hasShieldEquipped(player),
@@ -668,6 +670,13 @@ class Combat(
     )
 
     // main thread
+    private fun meleeReach(player: LocalPlayer) = (player.entityInteractionRange() - 0.05).coerceIn(2.6, 3.0)
+
+    private fun withinMeleeReach(player: LocalPlayer, target: Entity): Boolean {
+        val reach = meleeReach(player)
+        return target.boundingBox.distanceToSqr(player.eyePosition) <= reach * reach && player.hasLineOfSight(target)
+    }
+
     private fun readTick(player: LocalPlayer, target: Entity): TickSnap? {
         val level = client.level ?: return null
         val feetDistSq = player.distanceToSqr(target)
@@ -682,7 +691,7 @@ class Combat(
             feetDistSq = feetDistSq,
             feetDist = sqrt(feetDistSq),
             reachDist = sqrt(target.boundingBox.distanceToSqr(player.eyePosition)),
-            attackReach = (player.entityInteractionRange() - 0.05).coerceIn(2.6, 3.0),
+            attackReach = meleeReach(player),
             hasLos = player.hasLineOfSight(target),
             attackScale = player.getAttackStrengthScale(0.5f),
             health = player.health,
