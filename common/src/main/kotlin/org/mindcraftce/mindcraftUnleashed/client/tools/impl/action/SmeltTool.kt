@@ -7,6 +7,7 @@ import net.minecraft.world.level.GameType
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
+import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionRegistry
 import org.mindcraftce.mindcraftUnleashed.client.skills.FoodPolicy
 import org.mindcraftce.mindcraftUnleashed.client.skills.ItemNames
 import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
@@ -58,6 +59,40 @@ object SmeltTool : TypedTool {
         val id = Identifier.tryParse(name.substringBefore(" \"")) ?: return null
         val label = heldLabel(id) ?: return null
         return id.takeIf { name == "${idString(id)} \"$label\"" }
+    }
+
+    // The helper may start walking to a furnace before it calls smelt. Check at pickup too.
+    internal fun pickupHint(agent: Agent, gains: Map<Identifier, Int>): String {
+        if (!agent.activeSurvivalHelper()) return ""
+        val player = agent.client.player ?: return ""
+        val hungry = FoodPolicy.shouldEat(player.foodData.foodLevel, player.health, player.maxHealth, hostileClose = false)
+        val autoMeal = if (agent.config.behavior.autoEat && hungry) {
+            agent.inventoryOps.findFood()?.let { player.inventory.getItem(it).itemId }
+        } else null
+        return mealAdvice(gains, autoMeal, { agent.inventoryOps.countItem(it) > 0 }) { checkInput(agent, it) }
+    }
+
+    internal fun mealAdvice(
+        gains: Map<Identifier, Int>, autoMeal: Identifier?,
+        held: (Identifier) -> Boolean, check: (Identifier) -> ToolResult?
+    ): String = buildString {
+        val fish = Identifier.parse("tropical_fish")
+        // A multi-kill hunt reports cumulative pickups, including meals already eaten.
+        val missing = gains.filter { (id, count) ->
+            count > 0 && id.namespace == Identifier.DEFAULT_NAMESPACE &&
+                (id == fish || AcquisitionRegistry.SMELT_INPUT["cooked_${id.path}"] == id.path) && !held(id)
+        }
+        if (missing.isNotEmpty()) {
+            append(" No ${missing.keys.joinToString { it.path }} left in inventory. Skip the furnace for these drops.")
+        }
+        val uncookableFish = (gains[fish] ?: 0) > 0 && fish !in missing && check(fish) != null
+        if (uncookableFish) append(" Skip the furnace for tropical_fish. The smelt tool cannot cook it.")
+        if (autoMeal == null || autoMeal.namespace != Identifier.DEFAULT_NAMESPACE ||
+            autoMeal in missing || (gains[autoMeal] ?: 0) <= 0) return@buildString
+        if (autoMeal != fish && autoMeal.path !in AcquisitionRegistry.SMELT_INPUT.values) return@buildString
+        append(" Auto-eat may use ${autoMeal.path} immediately.")
+        if (autoMeal != fish || !uncookableFish)
+            append(" Check inventory before cooking. The smelt tool handles furnace travel.")
     }
 
     private fun checkInput(agent: Agent, item: Identifier): ToolResult? {

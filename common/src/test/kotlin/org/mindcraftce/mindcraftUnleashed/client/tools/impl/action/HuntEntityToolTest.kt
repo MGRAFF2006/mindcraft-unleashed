@@ -13,6 +13,13 @@ import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
 
 class HuntEntityToolTest {
     @Test
+    fun huntSummaryKeepsExistingTotalsAcrossNamespaces() {
+        val drops = mapOf(Identifier.parse("beef") to 1, Identifier.parse("mod:beef") to 2)
+        assertEquals(" Picked up 3 beef.", HuntEntityTool.dropSummary(drops))
+        assertEquals("", HuntEntityTool.dropSummary(emptyMap()))
+    }
+
+    @Test
     fun foodHuntUsesEachRequestedSpeciesForScanningAndTheSurfaceCheck() {
         val types = requireNotNull(HuntEntityTool.livestockTypes("cow,pig,chicken"))
         for ((type, drop) in mapOf("minecraft:cow" to "beef", "pig" to "porkchop", "chicken" to "chicken"))
