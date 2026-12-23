@@ -481,7 +481,7 @@ object ObtainTool : TypedTool {
 
         val before = countOf(agent, id)
         val result = agent.navigation.farm(FARM_SCAN_RADIUS, FARM_WINDOW_MS)
-        CollectTool.execute(agent, mapOf("radius" to 16))
+        DropPickup.sweep(agent, 16.0)
         val gained = countOf(agent, id) - before
         log += "farm ${strategy.blocks.joinToString("/")}: +$gained ${id.path} ($result)"
 
@@ -514,7 +514,7 @@ object ObtainTool : TypedTool {
 
         while (countOf(agent, id) < n && attempts++ < maxAttempts) {
             if (strategy.preferShear && shearAttempt(agent, strategy, log, depth)) {
-                CollectTool.execute(agent, mapOf("radius" to 12))
+                DropPickup.sweep(agent, 12.0)
                 consecutiveNotFound = 0
                 continue
             }
@@ -531,7 +531,7 @@ object ObtainTool : TypedTool {
                 if (r.code == ToolCodes.ENGAGE_FAILED || r.code == ToolCodes.UNREACHABLE) lastFailure = r.firstLine()
             }
 
-            CollectTool.execute(agent, mapOf("radius" to 12))
+            DropPickup.sweep(agent, 12.0)
         }
 
         val have = countOf(agent, id)
