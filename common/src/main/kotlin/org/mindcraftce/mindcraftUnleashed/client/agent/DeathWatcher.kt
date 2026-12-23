@@ -48,6 +48,9 @@ class DeathWatcher(private val agent: Agent) {
     internal class Recovery(val death: DeathRecord, val directive: TaskDirective, val deadlineAt: Long) {
         fun owns(record: DeathRecord, current: TaskDirective?) = death === record && directive === current
 
+        // A later death may skip recovery entirely, even at the exact same coordinates.
+        fun forLatestDeath(latest: DeathRecord?): Recovery? = takeIf { death === latest }
+
         @Volatile var scanNote: String? = null
             private set
 
@@ -280,14 +283,14 @@ class DeathWatcher(private val agent: Agent) {
     }
 
     internal fun observeCollection(radius: Int, visible: Boolean): String? {
-        val r = recovery ?: return null
+        val r = recovery?.forLatestDeath(agent.memoryBank.recentDeaths().lastOrNull()) ?: return null
         if (!agent.config.behavior.fastMacros || !agent.inventoryOps.privateSurvivalHelper()) return null
         val here = agent.currentWorldPos() ?: return null
         return r.observeScan(here, radius, visible, System.currentTimeMillis())
     }
 
     fun recoveryStatus(): String? {
-        val r = recovery ?: return null
+        val r = recovery?.forLatestDeath(agent.memoryBank.recentDeaths().lastOrNull()) ?: return null
         if (!r.inFlight()) return r.scanNote?.takeIf {
             agent.config.behavior.fastMacros && agent.inventoryOps.privateSurvivalHelper()
         }

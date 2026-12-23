@@ -153,6 +153,11 @@ class DeathMessagesTest {
         val result = requireNotNull(recovery.observeScan(here, 16, false, late))
         assertTrue("replace missing gear" in result)
         assertEquals(result, recovery.scanNote)
+        val memory = MemoryBank()
+        memory.recordDeath(death)
+        assertEquals(result, recovery.forLatestDeath(memory.recentDeaths().last())?.scanNote)
+        memory.recordDeath(death.copy(at = late + 1))
+        assertNull(recovery.forLatestDeath(memory.recentDeaths().last()))
         recovery.observeScan(here, 8, true, late)
         assertNull(recovery.scanNote)
     }
