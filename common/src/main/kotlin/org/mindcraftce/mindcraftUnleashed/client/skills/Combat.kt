@@ -31,6 +31,13 @@ import kotlin.math.sqrt
 internal object CombatTactics {
     enum class Move { APPROACH, BACKPEDAL, STRAFE, ZIGZAG, HOLD }
 
+    const val CREEPER_SAFE = 7.5
+
+    fun urgentCreeper(distance: Double, fusing: Boolean, visible: Boolean, escaping: Boolean): Boolean {
+        if (distance >= CREEPER_SAFE) return false
+        return fusing || (visible && (escaping || distance <= 5.5))
+    }
+
     enum class Stationary { STOP, WAIT, STRIKE }
 
     fun stationaryStep(reachDist: Double, maxReach: Double, hasLos: Boolean, attackScale: Float): Stationary = when {
@@ -325,7 +332,7 @@ class Combat(
                     }
                     delay(50)
                 }
-                (state.fusing && state.dist < CREEPER_SAFE) || now < backOffUntil -> {
+                (state.fusing && state.dist < CombatTactics.CREEPER_SAFE) || now < backOffUntil -> {
                     onMainThread {
                         client.options.keyUse.isDown = false
                         runFrom(creeper)
@@ -365,6 +372,38 @@ class Combat(
             }
         }
         return "Attack timed out"
+    }
+
+    // Main thread. Only visible approaches or a live fuse should interrupt a retreat.
+    internal fun closeCreeper(player: LocalPlayer, escaping: Boolean = false): Creeper? {
+        val level = client.level ?: return null
+        return level.getEntitiesOfClass(Creeper::class.java, player.boundingBox.inflate(CombatTactics.CREEPER_SAFE)) {
+            it.isAlive && CombatTactics.urgentCreeper(
+                player.distanceTo(it).toDouble(), it.swellDir > 0 || it.getSwelling(1f) > 0f,
+                player.hasLineOfSight(it), escaping,
+            )
+        }.minWithOrNull(compareBy<Creeper> { it.swellDir <= 0 }.thenBy { player.distanceToSqr(it) })
+    }
+
+    internal suspend fun evadeCreeper(player: LocalPlayer, current: () -> Boolean) {
+        var steering = false
+        try {
+            repeat(40) {
+                val running = onMainThread {
+                    if (!current()) return@onMainThread false
+                    val creeper = closeCreeper(player, escaping = true) ?: return@onMainThread false
+                    steering = true
+                    runFrom(creeper)
+                    true
+                }
+                if (!running) return
+                delay(50)
+            }
+        } finally {
+            if (steering) cleanup {
+                onMainThread { if (client.player === player) client.options.releaseMovementKeys() }
+            }
+        }
     }
 
     suspend fun flee(from: Entity, distance: Int): String = fleeFrom(listOf(from), distance)
@@ -909,8 +948,6 @@ class Combat(
         const val DIRECT_APPROACH_DIST = 6.0
         const val REASSESS_MS = 250L
         const val FLEE_MANUAL_BURST_MS = 1_500L
-        // creeper fuse stops past 7 blocks
-        const val CREEPER_SAFE = 7.5
         const val CREEPER_BACK_OFF_MS = 700L
         const val ZIGZAG_MS = 500L
         const val APPROACH_REPATH_SQ = 9.0

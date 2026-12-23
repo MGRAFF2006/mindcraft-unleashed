@@ -1,5 +1,6 @@
 package org.mindcraftce.mindcraftUnleashed.client.agent.modes
 
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -29,6 +30,29 @@ import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
 import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
 import org.mindcraftce.mindcraftUnleashed.core.config.BehaviorConfig
 import kotlin.math.abs
+
+// Wait for the old movement's cleanup before handing the keys to the emergency sprint.
+internal suspend fun retreatUntilCreeper(
+    danger: suspend () -> Boolean,
+    stopNavigation: suspend () -> Unit,
+    retreat: suspend () -> Unit,
+): Boolean = coroutineScope {
+    if (!danger()) {
+        val route = launch { retreat() }
+        while (route.isActive) {
+            delay(50)
+            if (danger()) {
+                route.cancelAndJoin()
+                stopNavigation()
+                return@coroutineScope true
+            }
+        }
+        return@coroutineScope false
+    }
+    // A lower priority mode can leave Baritone running even before this retreat starts.
+    stopNavigation()
+    true
+}
 
 class SelfDefenseMode : Mode {
     override val name = "selfDefense"
@@ -201,6 +225,39 @@ class SelfDefenseMode : Mode {
             player.blockPosition() to vec
         } ?: return
         val spot = safeSpot(agent, here, fleeVec)
+        fun ownsRetreat() = context.isActive && agent.client.player === player && player.isAlive &&
+            agent.brain.currentGeneration() == generation && agent.inventoryOps.privateSurvivalHelper() &&
+            agent.actionManager.currentAction !in COMBAT_ACTIONS && !agent.disconnected
+        // The inference budget can pause the model without pausing reactive defense.
+        fun current() = ownsRetreat() && isEnabled(agent.config.behavior) &&
+            !agent.client.isPaused && !BrainEventBus.isPaused.get() && agent.client.currentScreen() == null
+
+        if (!onMainThread { agent.inventoryOps.privateSurvivalHelper() }) {
+            followRetreat(agent, player, spot, mobs, seen)
+            return
+        }
+
+        // A new creeper can cross a long route before selfDefense gets another mode tick.
+        var started = false
+        val interrupted = retreatUntilCreeper(
+            danger = { onMainThread { !current() || agent.combat.closeCreeper(player) != null } },
+            stopNavigation = {
+                onMainThread {
+                    if (current() || (started && spot != null && ownsRetreat()))
+                        agent.navigation.stop(StopCause(StopKind.HAZARD, "retreat interrupted"))
+                }
+            },
+            retreat = {
+                started = true
+                followRetreat(agent, player, spot, mobs, seen)
+            },
+        )
+        if (interrupted) agent.combat.evadeCreeper(player, ::current)
+    }
+
+    private suspend fun followRetreat(
+        agent: Agent, player: LocalPlayer, spot: BlockPos?, mobs: List<Monster>, seen: List<Threats.Seen>,
+    ) {
         if (spot != null) {
             agent.navigation.goTo(spot, 12_000)
         } else {
