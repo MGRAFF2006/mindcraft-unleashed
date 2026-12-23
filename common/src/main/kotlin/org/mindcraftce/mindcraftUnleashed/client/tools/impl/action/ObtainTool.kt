@@ -223,7 +223,9 @@ object ObtainTool : TypedTool {
             }
         }
 
-        val remaining = n - withdrawFromKnownChests(agent, id, n, log)
+        val withdrawal = withdrawFromKnownChests(agent, id, n, log)
+        withdrawal.stop?.let { return it }
+        val remaining = n - withdrawal.gained
         if (remaining <= 0) return null
 
         // A trip to a shore or lava pool can take minutes. Verify pickup capacity first.
@@ -326,25 +328,41 @@ object ObtainTool : TypedTool {
             "Only hunt tropical fish in reach from a safe bank. Use collect only for visible drops. $reason"
     }
 
+    private data class Withdrawal(val gained: Int, val stop: String? = null)
+
+    // A hazard can cancel navigation without cancelling the acquisition coroutine.
+    internal fun chestStop(result: ToolResult, privateHelper: Boolean): String? {
+        if (!privateHelper) return null
+        return when {
+            result.status == ToolStatus.CANCELLED || result.status == ToolStatus.BLOCKED ||
+                result.code == ToolCodes.BLOCKED -> result.blocker ?: result.firstLine()
+            else -> null
+        }
+    }
+
     private suspend fun withdrawFromKnownChests(
         agent: Agent,
         id: Identifier,
         n: Int,
         log: MutableList<String>
-    ): Int {
-        val near = agent.client.player?.blockPosition() ?: return 0
+    ): Withdrawal {
+        val near = agent.client.player?.blockPosition() ?: return Withdrawal(0)
         val dim = agent.currentDimension()
+        val sources = agent.containerMemory.sourcesFor(id, near, dimension = dim)
+        if (sources.isEmpty()) return Withdrawal(0)
+        val privateHelper = onMainThread { agent.inventoryOps.privateSurvivalHelper() }
         var gained = 0
-        for (entry in agent.containerMemory.sourcesFor(id, near, dimension = dim)) {
+        for (entry in sources) {
             if (gained >= n) break
             val before = countOf(agent, id)
             val r = ContainerTool.withdraw(agent, entry.pos, id, n - gained)
             val got = countOf(agent, id) - before
             log += "withdraw ${id.path} from chest (${entry.pos.x}, ${entry.pos.y}, ${entry.pos.z}): ${r.firstLine()}"
+            chestStop(r, privateHelper)?.let { return Withdrawal(gained, it) }
             if (r.code in CHEST_UNREACHABLE) agent.containerMemory.forget(entry.pos, dim)
             if (got > 0) gained += got
         }
-        return gained
+        return Withdrawal(gained)
     }
 
     private fun travelBlocker(id: Identifier, required: RequiredDimension, current: RequiredDimension): String {

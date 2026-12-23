@@ -11,6 +11,7 @@ import org.mindcraftce.mindcraftUnleashed.client.skills.CraftPlanner
 import org.mindcraftce.mindcraftUnleashed.client.skills.CraftStep
 import org.mindcraftce.mindcraftUnleashed.client.skills.RecipeResolver
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
 
 class AcquisitionRunnerTest {
     private val iron = Identifier.parse("iron_ingot")
@@ -168,6 +169,20 @@ class AcquisitionRunnerTest {
         inventory.clear()
         inventory[stick] = 2
         check(diamond, pick)
+    }
+
+    @Test
+    fun cancelledChestNavigationEndsHandlePreparationButAnEmptyChestAllowsMining() = runBlocking {
+        val pick = CraftStep(diamondPick, 1)
+        val cancelled = ToolResult.cancelled("Navigation cancelled")
+        val stop = prepareDiamondHandles(diamond, pick, ::plan) { _, _ ->
+            ObtainTool.chestStop(cancelled, privateHelper = true)
+        }
+        assertEquals(cancelled.text, stop)
+        val blocked = ToolResult.blocked("Stopped", "Avoid lava", ToolCodes.BLOCKED)
+        assertEquals("Avoid lava", ObtainTool.chestStop(blocked, privateHelper = true))
+        assertNull(ObtainTool.chestStop(ToolResult.failed("Empty", ToolCodes.MISSING_ITEM), privateHelper = true))
+        assertNull(ObtainTool.chestStop(cancelled, privateHelper = false))
     }
 
     @Test
