@@ -76,6 +76,13 @@ object HuntEntityTool : TypedTool {
     internal fun emergencyMeal(stop: ToolResult?, food: Int, hasTarget: Boolean): Boolean =
         stop?.code == ToolCodes.BLOCKED && stop.status != ToolStatus.CANCELLED && food <= FoodPolicy.STARVING && hasTarget
 
+    // Keep the existing path totals in hunt reports. Only recipe advice needs full identifiers.
+    internal fun dropSummary(drops: Map<Identifier, Int>): String {
+        if (drops.isEmpty()) return ""
+        val totals = drops.entries.groupingBy { it.key.path }.fold(0) { count, entry -> count + entry.value }
+        return " Picked up ${totals.entries.joinToString(", ") { "${it.value} ${it.key}" }}."
+    }
+
     internal fun pickupStop(result: ToolResult): ToolResult? =
         result.takeIf { it.status == ToolStatus.CANCELLED || it.code == ToolCodes.BLOCKED }
 
@@ -159,8 +166,7 @@ object HuntEntityTool : TypedTool {
         val done = HashSet<Int>()
         var lost = 0
         val drops = LinkedHashMap<Identifier, Int>()
-        fun killedText() = "Hunted $entityType: killed $killed/$count." +
-            (if (drops.isEmpty()) "" else " Picked up ${drops.entries.joinToString(", ") { "${it.value} ${it.key.path}" }}.")
+        fun killedText() = "Hunted $entityType: killed $killed/$count." + dropSummary(drops)
 
         val types = livestock ?: listOf(entityType)
         fun searchStop(): ToolResult? {
