@@ -263,7 +263,7 @@ class NightSafetyMode : Mode {
             else "still vulnerable outdoors at night"
         // The dusk response can arrive after this fallback has already sealed a shelter.
         onMainThread {
-            if (agent.config.behavior.fastMacros && agent.activeSurvivalHelper(requireDirective = false)) {
+            if (agent.config.behavior.fastMacros && agent.inventoryOps.privateSurvivalHelper()) {
                 agent.brain.invalidateAutomaticDecision()
             }
         }
