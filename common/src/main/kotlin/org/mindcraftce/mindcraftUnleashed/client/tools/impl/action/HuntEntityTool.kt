@@ -62,15 +62,19 @@ object HuntEntityTool : TypedTool {
 
     // A hunt owns combat controls, so self-defense cannot interrupt an unarmed search.
     internal fun livestockSafetyStop(
-        types: List<String>, time: Long, thunder: Boolean, weaponScore: Int, food: Int, progress: String?
+        types: List<String>, time: Long, thunder: Boolean, weaponScore: Int, progress: String?
     ): ToolResult? {
-        if (weaponScore >= 100 || food <= FoodPolicy.STARVING || !NightSchedule.isDangerousTime(time, thunder)) return null
+        if (weaponScore >= 100 || !NightSchedule.isDangerousTime(time, thunder)) return null
         if (types.isEmpty() || types.any { it.lowercase().removePrefix("minecraft:") !in meat }) return null
-        val reason = "Unsafe to hunt livestock unarmed at night or in a thunderstorm. " +
+        val reason = "Unsafe to roam for livestock unarmed at night or in a thunderstorm. " +
             "Flee nearby threats first, then sleep or use shelter(stay=true). Retry in clear daylight."
         return if (progress == null) ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
         else ToolResult.partial("$progress $reason", ToolCodes.BLOCKED)
     }
+
+    // A starving helper can still strike nearby prey. Never bypass a cancellation or start a search leg.
+    internal fun emergencyMeal(stop: ToolResult?, food: Int, hasTarget: Boolean): Boolean =
+        stop?.code == ToolCodes.BLOCKED && stop.status != ToolStatus.CANCELLED && food <= FoodPolicy.STARVING && hasTarget
 
     internal fun pickupStop(result: ToolResult): ToolResult? =
         result.takeIf { it.status == ToolStatus.CANCELLED || it.code == ToolCodes.BLOCKED }
@@ -118,8 +122,7 @@ object HuntEntityTool : TypedTool {
         return chase.copy(totalMs = 3_000, inReachOnly = true)
     }
 
-    internal fun fishStop(outcome: String, progress: String?): ToolResult? {
-        if (!outcome.startsWith("Target out of reach") && outcome != "Attack timed out") return null
+    internal fun fishStop(outcome: String, progress: String?): ToolResult {
         val reason = "Tropical fish hunt stopped ($outcome). Stay on dry ground. " +
             "For food, look for livestock in daylight or fish from a safe bank if you have a rod."
         return if (progress == null) ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
@@ -167,16 +170,22 @@ object HuntEntityTool : TypedTool {
             val world = agent.client.level ?: return null
             if (world.dimension() != Level.OVERWORLD || world.difficulty == Difficulty.PEACEFUL) return null
             return livestockSafetyStop(types, agent.worldReader.getTimeOfDay(), world.isThundering,
-                agent.inventoryOps.bestWeaponScore(), player.foodData.foodLevel, if (killed > 0) killedText() else null)
+                agent.inventoryOps.bestWeaponScore(), if (killed > 0) killedText() else null)
         }
 
         fun scan() = huntTarget(agent, entityType, livestock, SEARCH_RADIUS, done, adultsOnly = attack)
         while (true) {
             val (stop, target) = onMainThread {
                 val reason = searchStop()
-                reason to if (reason == null) scan() else null
+                if (reason == null) return@onMainThread null to scan()
+                val nearby = if (reason.code == ToolCodes.BLOCKED) scan() else null
+                val allow = emergencyMeal(reason, player.foodData.foodLevel, nearby != null) &&
+                    nearby != null && !nearby.hasCustomName() && livestockDrop(
+                        types.map { it.lowercase().removePrefix("minecraft:") }, EntityType.getKey(nearby.type), false
+                    ) != null && ShelterTool.nearestHostile(agent, LOOT_HOSTILE_CLEARANCE) == null
+                reason to nearby.takeIf { allow }
             }
-            if (stop != null) return stop
+            if (stop != null && target == null) return stop
             if (target != null) {
                 if (!attack) {
                     val tp = target.blockPosition()
@@ -202,13 +211,16 @@ object HuntEntityTool : TypedTool {
                 val res = if (ranged) {
                     rangedEngage(agent, target, weapon)
                 } else {
-                    val chase = onMainThread {
+                    val chase = if (stop != null) {
+                        Combat.Chase(SEARCH_RADIUS + 16, agent.navigation.maxTravelBlocks, totalMs = 5_000, inReachOnly = true)
+                    } else onMainThread {
                         meleeHunt(EntityType.getKey(target.type), target.hasCustomName(),
                             agent.config.behavior.fastMacros && agent.inventoryOps.privateSurvivalHelper(),
                             agent.navigation.maxTravelBlocks)
                     }
                     val outcome = agent.combat.attackUntilDead(target, chase)
-                    if (chase.inReachOnly) fishStop(outcome, if (killed > 0) killedText() else null)?.let { return it }
+                    if (chase.inReachOnly && (outcome.startsWith("Target out of reach") || outcome == "Attack timed out"))
+                        return stop ?: fishStop(outcome, if (killed > 0) killedText() else null)
                     outcome
                 }
                 if (res.startsWith("Target killed")) {
@@ -220,7 +232,7 @@ object HuntEntityTool : TypedTool {
                         val pickup = DropPickup.afterSettling(agent, DROP_RADIUS, at) { it.age < DROP_MAX_AGE_TICKS }
                         InventorySnapshot.diff(before, InventorySnapshot.take(player)).filter { it.value > 0 }
                             .forEach { (id, n) -> drops.merge(id.path, n, Int::plus) }
-                        if (livestock != null) pickupStop(pickup.result)?.let { stop ->
+                        if (livestock != null || stop != null) pickupStop(pickup.result)?.let { stop ->
                             return stop.mapText { "${killedText()} $it" }
                         }
                     }
