@@ -311,10 +311,31 @@ class BrainTest {
     }
 
     @Test
+    fun delayedDuskOrderCannotCancelShelterAndFreshWorkCanResume() {
+        host.script = {
+            now += 30_000
+            host.actionBusy = true
+            host.currentAction = "shelter"
+            brain.invalidateAutomaticDecision()
+            now += 29_000
+            calls("directTask")
+        }
+        wake("event")
+        assertTrue(host.ran.isEmpty())
+        assertFalse(brain.isThinking)
+
+        host.actionBusy = false
+        host.currentAction = null
+        host.script = { calls("directTask") }
+        wake("idle")
+        assertEquals(listOf("directTask"), host.ran)
+    }
+
+    @Test
     fun deathDuringInferenceDiscardsOldRetaskAndPreservesRespawnEvent() {
         brain.restoreSummary("camp near river")
         host.script = {
-            brain.onDeath()
+            brain.invalidateAutomaticDecision()
             brain.onEvent("SYSTEM", "Respawned. Skip nighttime recovery.")
             calls("directTask")
         }
@@ -332,7 +353,7 @@ class BrainTest {
 
     @Test
     fun deathDuringLookupStopsRemainingAutomaticTools() {
-        host.onTool = { brain.onDeath() }
+        host.onTool = { brain.invalidateAutomaticDecision() }
         host.script = { calls("recipe", "directTask") }
         wake("event")
         assertEquals(listOf("recipe"), host.ran)
@@ -342,7 +363,7 @@ class BrainTest {
     @Test
     fun deathDuringTextLookupStopsTheBatch() {
         host.brainNativeToolCalls = false
-        host.onTool = { brain.onDeath() }
+        host.onTool = { brain.invalidateAutomaticDecision() }
         host.script = { text("""!recipe("stick") !stopTask()""") }
         wake("idle")
         assertEquals(listOf("recipe"), host.ran)
@@ -352,7 +373,7 @@ class BrainTest {
     @Test
     fun deathDoesNotDropAnExplicitPlayerRequest() {
         host.script = {
-            brain.onDeath()
+            brain.invalidateAutomaticDecision()
             calls("directTask")
         }
         playerSays("meet me at spawn")
