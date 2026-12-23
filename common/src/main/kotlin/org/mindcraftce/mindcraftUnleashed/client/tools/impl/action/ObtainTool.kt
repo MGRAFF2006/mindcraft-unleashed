@@ -491,6 +491,7 @@ object ObtainTool : TypedTool {
     }
 
     internal fun huntSearchStop(strategy: AcquisitionStrategy.Hunt, misses: Int, result: ToolResult): String? {
+        if (result.code == ToolCodes.BLOCKED) return result.blocker ?: result.firstLine()
         // Check alternative sources nearby (e.g. horses for leather) before advising an ascent.
         if (result.blocker != null) return result.blocker.takeIf { misses >= strategy.entities.size }
         if (misses < 2) return null
@@ -523,7 +524,7 @@ object ObtainTool : TypedTool {
             val r = HuntEntityTool.perform(agent, mapOf("entityType" to entity, "count" to 1, "maxLegs" to 3))
             log += "hunt $entity (for ${id.path}): ${r.firstLine()}"
 
-            if (r.code == ToolCodes.NOT_FOUND) {
+            if (r.code == ToolCodes.NOT_FOUND || r.code == ToolCodes.BLOCKED) {
                 huntSearchStop(strategy, ++consecutiveNotFound, r)?.let { return it }
                 if (r.blocker != null) continue
             } else {

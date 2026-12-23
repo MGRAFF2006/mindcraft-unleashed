@@ -3,6 +3,7 @@ package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 import org.mindcraftce.mindcraftUnleashed.core.tools.boolArg
 import org.mindcraftce.mindcraftUnleashed.core.tools.intArg
 import org.mindcraftce.mindcraftUnleashed.core.tools.stringArg
+import net.minecraft.world.Difficulty
 import net.minecraft.world.entity.Entity
 import net.minecraft.world.entity.EntityType
 import net.minecraft.world.entity.LivingEntity
@@ -13,6 +14,7 @@ import net.minecraft.world.level.Level
 import net.minecraft.world.level.levelgen.Heightmap
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
+import org.mindcraftce.mindcraftUnleashed.client.agent.modes.NightSchedule
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.Combat
 import org.mindcraftce.mindcraftUnleashed.client.skills.FoodPolicy
@@ -57,6 +59,18 @@ object HuntEntityTool : TypedTool {
 
     internal fun livestockDrop(types: List<String>, id: Identifier, named: Boolean): String? =
         if (!named && id.namespace == Identifier.DEFAULT_NAMESPACE && id.path in types) meat[id.path] else null
+
+    // A hunt owns combat controls, so self-defense cannot interrupt an unarmed search.
+    internal fun livestockSafetyStop(
+        types: List<String>, time: Long, thunder: Boolean, weaponScore: Int, food: Int, progress: String?
+    ): ToolResult? {
+        if (weaponScore >= 100 || food <= FoodPolicy.STARVING || !NightSchedule.isDangerousTime(time, thunder)) return null
+        if (types.isEmpty() || types.any { it.lowercase().removePrefix("minecraft:") !in meat }) return null
+        val reason = "Unsafe to hunt livestock unarmed at night or in a thunderstorm. " +
+            "Flee nearby threats first, then sleep or use shelter(stay=true). Retry in clear daylight."
+        return if (progress == null) ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
+        else ToolResult.partial("$progress $reason", ToolCodes.BLOCKED)
+    }
 
     internal fun pickupStop(result: ToolResult): ToolResult? =
         result.takeIf { it.status == ToolStatus.CANCELLED || it.code == ToolCodes.BLOCKED }
@@ -131,12 +145,24 @@ object HuntEntityTool : TypedTool {
         fun killedText() = "Hunted $entityType: killed $killed/$count." +
             (if (drops.isEmpty()) "" else " Picked up ${drops.entries.joinToString(", ") { "${it.value} ${it.key}" }}.")
 
+        val types = livestock ?: listOf(entityType)
+        fun searchStop(): ToolResult? {
+            if (!canSearch()) return ToolResult.cancelled("Livestock search interrupted.")
+            if (!attack || ranged || !agent.config.behavior.fastMacros || !agent.config.behavior.nightSafety ||
+                !agent.inventoryOps.privateSurvivalHelper()) return null
+            val world = agent.client.level ?: return null
+            if (world.dimension() != Level.OVERWORLD || world.difficulty == Difficulty.PEACEFUL) return null
+            return livestockSafetyStop(types, agent.worldReader.getTimeOfDay(), world.isThundering,
+                agent.inventoryOps.bestWeaponScore(), player.foodData.foodLevel, if (killed > 0) killedText() else null)
+        }
+
         fun scan() = huntTarget(agent, entityType, livestock, SEARCH_RADIUS, done, adultsOnly = attack)
         while (true) {
-            val (allowed, target) = onMainThread {
-                if (canSearch()) true to scan() else false to null
+            val (stop, target) = onMainThread {
+                val reason = searchStop()
+                reason to if (reason == null) scan() else null
             }
-            if (!allowed) return ToolResult.cancelled("Livestock search interrupted.")
+            if (stop != null) return stop
             if (target != null) {
                 if (!attack) {
                     val tp = target.blockPosition()
@@ -191,16 +217,15 @@ object HuntEntityTool : TypedTool {
             if (!agent.navigation.isAvailable)
                 return ToolResult.failed("No $entityType nearby and searching for more requires Baritone.", ToolCodes.NOT_FOUND)
 
-            surfaceHint(agent, livestock ?: listOf(entityType), if (killed > 0) killedText() else null)?.let { return it }
+            surfaceHint(agent, types, if (killed > 0) killedText() else null)?.let { return it }
 
-            if (livestock != null && !onMainThread { canSearch() })
-                return ToolResult.cancelled("Livestock search interrupted.")
+            onMainThread { searchStop() }?.let { return it }
             leg++
             val pos = player.blockPosition()
             val (dx, dz) = LEG_DIRS[(leg - 1) % LEG_DIRS.size]
             val dist = LEG_BLOCKS * (1 + (leg - 1) / LEG_DIRS.size)
             val route = agent.navigation.exploreUntilFoundOutcome(pos.x + dx * dist, pos.z + dz * dist) {
-                !canSearch() || scan() != null
+                searchStop() != null || scan() != null
             }
             if (livestock != null && route.result == PathResult.CANCELLED)
                 return agent.navigation.failureResult(route.result, entityType, route.cause)
