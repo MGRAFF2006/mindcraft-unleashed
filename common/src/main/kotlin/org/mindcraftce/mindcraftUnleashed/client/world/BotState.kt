@@ -179,14 +179,18 @@ class BotState(private val client: Minecraft, private val worldReader: WorldRead
 
     fun getCompactNearbyText(
         radius: Double = 32.0, discarded: (BlockPos, String) -> Boolean, canApproach: (BlockPos) -> Boolean
-    ): String = getCompactNearbyText(radius, false, discarded, canApproach)
+    ): String = scanNearby(radius, discarded, canApproach).text
 
-    internal fun getCompactNearbyText(
-        radius: Double = 32.0, reportEmptyDrops: Boolean,
-        discarded: (BlockPos, String) -> Boolean, canApproach: (BlockPos) -> Boolean
-    ): String = formatCompactNearby(worldReader.getNearbyEntities(radius).filterNot { entity ->
-        entity.drop?.let { discarded(BlockPos.containing(entity.pos), it.itemId) } == true
-    }, radius.toInt().takeIf { reportEmptyDrops }, canApproach)
+    internal data class NearbyScan(val text: String, val emptyPickupRadius: Int?)
+
+    internal fun scanNearby(
+        radius: Double = 32.0, discarded: (BlockPos, String) -> Boolean, canApproach: (BlockPos) -> Boolean
+    ): NearbyScan {
+        val entities = worldReader.getNearbyEntities(radius).filterNot { entity ->
+            entity.drop?.let { discarded(BlockPos.containing(entity.pos), it.itemId) } == true
+        }
+        return nearbyScan(entities, radius.toInt(), canApproach)
+    }
 
     fun getActionText(currentAction: String?): String = "Currently: ${currentAction ?: "idle"}"
 
@@ -203,13 +207,16 @@ class BotState(private val client: Minecraft, private val worldReader: WorldRead
             return "Blocks (${radius}m): $entries$more"
         }
 
+        internal fun nearbyScan(
+            entities: List<EntityInfo>, radius: Int, canApproach: (BlockPos) -> Boolean = { true }
+        ) = NearbyScan(formatCompactNearby(entities, canApproach), radius.takeIf { entities.none { it.drop != null } })
+
         internal fun formatCompactNearby(
             entities: List<EntityInfo>,
-            emptyPickupRadius: Int? = null,
             canApproach: (BlockPos) -> Boolean = { true }
         ): String {
+            if (entities.isEmpty()) return "Nearby: none"
             val lines = mutableListOf<String>()
-            if (entities.isEmpty()) lines += "Nearby: none"
             val players = entities.filter { it.type == "player" }
             if (players.isNotEmpty()) {
                 lines += "Players: " + players.joinToString(", ") { e ->
@@ -229,10 +236,7 @@ class BotState(private val client: Minecraft, private val worldReader: WorldRead
             // Entity counts include unreachable stacks. Only suggest radii that actually
             // include a candidate, and never treat the entity's custom name as an item ID.
             val drops = entities.filter { it.drop != null }
-            // The worker can otherwise retry collect after a failed hunt with no new drops.
-            if (drops.isEmpty() && emptyPickupRadius != null) {
-                lines += "No pickup candidates within $emptyPickupRadius blocks. Skip collect here."
-            } else if (drops.isNotEmpty()) {
+            if (drops.isNotEmpty()) {
                 val candidates = drops.sortedBy { it.distance }.asSequence()
                     .filter { it.drop?.hasRoom == true && canApproach(BlockPos.containing(it.pos)) }
                     .distinctBy { it.drop?.itemId }

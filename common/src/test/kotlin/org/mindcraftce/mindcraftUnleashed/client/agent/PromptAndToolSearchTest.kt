@@ -236,9 +236,9 @@ class PromptAndToolSearchTest {
             equipment = "Head: iron_helmet\nMainhand: iron_pickaxe",
             inventory = "oak_log x12, bread x5",
             nearbyBlocks = compactBlocks,
-            nearbyEntities = BotState.formatCompactNearby(listOf(
+            nearbyEntities = Agent.WorldPulseSnapshot("", "", "", BotState.formatCompactNearby(listOf(
                 EntityInfo("Zombie", "zombie", Vec3(14.0, 64.0, -20.0), 20f, 4.0, hostile = true)
-            ), emptyPickupRadius = 32),
+            )), emptyPickupRadius = 32).workerNearby(TaskDirective("Get iron armor"), null),
             currentAction = null,
             navStatus = "Navigation: idle",
             goalContext = "get iron armor (your assigned task is one step of this; the Brain owns the larger plan)",
