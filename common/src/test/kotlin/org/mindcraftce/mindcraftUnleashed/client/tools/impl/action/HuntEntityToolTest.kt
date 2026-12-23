@@ -1,5 +1,6 @@
 package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
+import net.minecraft.resources.Identifier
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -10,6 +11,39 @@ import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
 
 class HuntEntityToolTest {
+    @Test
+    fun foodHuntUsesEachRequestedSpeciesForScanningAndTheSurfaceCheck() {
+        val types = requireNotNull(HuntEntityTool.livestockTypes("cow,pig,chicken"))
+        for ((type, drop) in mapOf("minecraft:cow" to "beef", "pig" to "porkchop", "chicken" to "chicken"))
+            assertEquals(drop, HuntEntityTool.livestockDrop(types, Identifier.parse(type), named = false))
+        for (other in listOf("sheep", "player", "zombie", "mod:cow"))
+            assertNull(HuntEntityTool.livestockDrop(types, Identifier.parse(other), named = false))
+        assertNull(HuntEntityTool.livestockDrop(types, Identifier.parse("cow"), named = true))
+        val stop = requireNotNull(HuntEntityTool.undergroundStop(types, -34, 65, null))
+        assertEquals(ToolStatus.BLOCKED, stop.status)
+        assertTrue("goToYLevel" in stop.text)
+        assertNull(HuntEntityTool.undergroundStop(types, 62, 65, null))
+    }
+
+    @Test
+    fun foodHuntsDoNotExpandSingleNamesOrAcceptPartialLists() {
+        assertEquals(listOf("cow", "sheep"), HuntEntityTool.livestockTypes(" Minecraft:Cow, SHEEP, cow "))
+        for (query in listOf("CowFarmer", "cow", "cow,", ",pig", "cow,,pig", "pig,Steve", "cow,mod:pig",
+            "cow,horse", "chicken,zombie", "salmon,cod", "player,cow"))
+            assertNull(HuntEntityTool.livestockTypes(query), query)
+    }
+
+    @Test
+    fun doNotResumeHuntingAfterAPickupWasStoppedForSafety() {
+        val hazard = ToolResult.blocked("Stopped", "lava", ToolCodes.BLOCKED)
+        val partial = ToolResult.partial("Picked up beef before retreat", ToolCodes.BLOCKED)
+        val cancelled = ToolResult.cancelled("Stopped by operator")
+        for (result in listOf(hazard, partial, cancelled))
+            assertEquals(result, HuntEntityTool.pickupStop(result))
+        assertNull(HuntEntityTool.pickupStop(ToolResult.ok("Picked up beef")))
+        assertNull(HuntEntityTool.pickupStop(DropPickup.noDrops(5)))
+    }
+
     @Test
     fun chooseTheRodOnlyForCriticalMeleeHuntsOfFoodFish() {
         for (type in listOf("salmon", "minecraft:cod", ":salmon", "Salmon")) {
