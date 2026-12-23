@@ -47,6 +47,24 @@ class DeathWatcher(private val agent: Agent) {
 
     internal class Recovery(val death: DeathRecord, val directive: TaskDirective, val deadlineAt: Long) {
         fun owns(record: DeathRecord, current: TaskDirective?) = death === record && directive === current
+
+        @Volatile var scanNote: String? = null
+            private set
+
+        fun observeScan(here: WorldPos, radius: Int, visible: Boolean, now: Long): String? {
+            if (here.dimension != death.dimension || death.distanceTo(here.x, here.y, here.z) > 2.0) return null
+            if (visible) {
+                scanNote = null
+                return null
+            }
+            // Time alone cannot establish despawn. Require a wide scan at the site as well.
+            if (radius < 16 || now < deadlineAt) return null
+            val note = "Death site (${death.x}, ${death.y}, ${death.z}) already searched. " +
+                "No loose items were visible within $radius blocks. Check inventory and replace missing gear. " +
+                "Do not return for these drops without new evidence."
+            scanNote = note
+            return note
+        }
     }
 
     @Volatile private var recovery: Recovery? = null
@@ -261,8 +279,18 @@ class DeathWatcher(private val agent: Agent) {
             busyRecovering(assigned.directive, agent.currentDirective, agent.isProcessing, player.health, player.foodData.foodLevel)
     }
 
+    internal fun observeCollection(radius: Int, visible: Boolean): String? {
+        val r = recovery ?: return null
+        if (!agent.config.behavior.fastMacros || !agent.inventoryOps.privateSurvivalHelper()) return null
+        val here = agent.currentWorldPos() ?: return null
+        return r.observeScan(here, radius, visible, System.currentTimeMillis())
+    }
+
     fun recoveryStatus(): String? {
-        val r = recovery?.takeIf { it.inFlight() } ?: return null
+        val r = recovery ?: return null
+        if (!r.inFlight()) return r.scanNote?.takeIf {
+            agent.config.behavior.fastMacros && agent.inventoryOps.privateSurvivalHelper()
+        }
         return "Death recovery in flight: the Task is fetching the drops at (${r.death.x}, ${r.death.y}, ${r.death.z}); " +
             "they despawn in ${(r.deadlineAt - System.currentTimeMillis()) / 1000}s. Don't re-task it; injectNote only."
     }
