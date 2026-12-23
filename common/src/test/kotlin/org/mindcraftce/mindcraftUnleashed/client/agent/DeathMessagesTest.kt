@@ -115,6 +115,18 @@ class DeathMessagesTest {
     }
 
     @Test
+    fun replacementDuringSubmissionDoesNotInheritTheRecovery() {
+        val death = DeathRecord(at = 1L, cause = "fall", x = 1, y = 2, z = 3,
+            dimension = "overworld", timeOfDay = 5000, itemsLost = mapOf("diamond" to 1))
+        val normalized = TaskDirective("Recover lost gear", modelId = "worker")
+        val assigned = DeathWatcher.Recovery(death, normalized, 300_001L)
+        assertTrue(assigned.owns(death, normalized))
+        assertFalse(assigned.owns(death, normalized.copy()))
+        assertFalse(assigned.owns(death.copy(), normalized))
+        assertFalse(assigned.owns(death, null))
+    }
+
+    @Test
     fun retreatCanWaitOnlyWhileTheOriginalRecoveryWorkerIsHealthyAndBusy() {
         val recovery = TaskDirective("Recover lost gear")
         assertTrue(DeathWatcher.busyRecovering(recovery, recovery, true, 20f, 15))

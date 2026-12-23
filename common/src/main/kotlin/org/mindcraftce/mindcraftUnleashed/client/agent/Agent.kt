@@ -1104,7 +1104,7 @@ class Agent(
 
     fun submitDirective(directive: TaskDirective): String? = submitRoutine(directive, null)
 
-    internal fun submitRoutine(directive: TaskDirective, bind: ((TaskDirective) -> TaskRoutine)?): String? {
+    internal fun submitRoutine(directive: TaskDirective, bind: ((TaskDirective) -> TaskRoutine?)?): String? {
         noteReflectionActivity()
         val (prevActive, prevEnded) = synchronized(directiveLock) { currentDirective to lastDirective }
         val (escalated, autoEscNote) = TaskEscalation.resolveAutoEscalation(
