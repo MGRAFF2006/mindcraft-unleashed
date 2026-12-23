@@ -34,6 +34,17 @@ class HuntEntityToolTest {
     }
 
     @Test
+    fun doNotResumeHuntingAfterAPickupWasStoppedForSafety() {
+        val hazard = ToolResult.blocked("Stopped", "lava", ToolCodes.BLOCKED)
+        val partial = ToolResult.partial("Picked up beef before retreat", ToolCodes.BLOCKED)
+        val cancelled = ToolResult.cancelled("Stopped by operator")
+        for (result in listOf(hazard, partial, cancelled))
+            assertEquals(result, HuntEntityTool.pickupStop(result))
+        assertNull(HuntEntityTool.pickupStop(ToolResult.ok("Picked up beef")))
+        assertNull(HuntEntityTool.pickupStop(DropPickup.noDrops(5)))
+    }
+
+    @Test
     fun chooseTheRodOnlyForCriticalMeleeHuntsOfFoodFish() {
         for (type in listOf("salmon", "minecraft:cod", ":salmon", "Salmon")) {
             val result = requireNotNull(HuntEntityTool.fishingAlternative(type, true, false, 5.29f, true))

@@ -21,6 +21,7 @@ import org.mindcraftce.mindcraftUnleashed.client.skills.PathResult
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolParameter
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
 import org.mindcraftce.mindcraftUnleashed.client.tools.TypedTool
 import org.mindcraftce.mindcraftUnleashed.client.tools.failureResult
 
@@ -56,6 +57,9 @@ object HuntEntityTool : TypedTool {
 
     internal fun livestockDrop(types: List<String>, id: Identifier, named: Boolean): String? =
         if (!named && id.namespace == Identifier.DEFAULT_NAMESPACE && id.path in types) meat[id.path] else null
+
+    internal fun pickupStop(result: ToolResult): ToolResult? =
+        result.takeIf { it.status == ToolStatus.CANCELLED || it.code == ToolCodes.BLOCKED }
 
     // Search legs aim at X/Z alone and can tunnel for hundreds of blocks below the herd.
     internal fun undergroundStop(entityType: String, y: Int, surfaceY: Int, progress: String?): ToolResult? {
@@ -117,7 +121,7 @@ object HuntEntityTool : TypedTool {
                 "Use one entity name or a comma-separated list of cow, pig, chicken, sheep or rabbit.", ToolCodes.BAD_ARGS)
         } else null
         fun canSearch() = livestock == null || (agent.activeSurvivalHelper() && agent.currentDirective === directive &&
-            agent.client.player === player && agent.config.behavior.fastMacros)
+            agent.client.player === player && agent.config.behavior.fastMacros && !agent.modeRunner.isRunning)
         val startPos = player.blockPosition()
         var killed = 0
         var leg = 0
@@ -136,10 +140,12 @@ object HuntEntityTool : TypedTool {
             if (target != null) {
                 if (!attack) {
                     val tp = target.blockPosition()
-                    val r = agent.navigation.goNear(tp, 2)
-                    return if (r == PathResult.SUCCESS || agent.navigation.isWithinReach(tp, 4.0))
+                    val route = agent.navigation.goNearOutcome(tp, 2)
+                    if (livestock != null && route.result == PathResult.CANCELLED)
+                        return agent.navigation.failureResult(route.result, entityType, route.cause)
+                    return if (route.result == PathResult.SUCCESS || agent.navigation.isWithinReach(tp, 4.0))
                         ToolResult.ok("Found $entityType at (${tp.x}, ${tp.y}, ${tp.z})")
-                    else agent.navigation.failureResult(r, entityType).let { f ->
+                    else agent.navigation.failureResult(route.result, entityType).let { f ->
                         ToolResult.failed("Found $entityType nearby but couldn't reach it: ${f.text}", ToolCodes.UNREACHABLE)
                     }
                 }
@@ -164,9 +170,12 @@ object HuntEntityTool : TypedTool {
                     if (!hostileClose) {
                         val before = InventorySnapshot.take(player)
                         val at = target.position()
-                        DropPickup.collect(agent, DROP_RADIUS, at) { it.age < DROP_MAX_AGE_TICKS }
+                        val pickup = DropPickup.afterSettling(agent, DROP_RADIUS, at) { it.age < DROP_MAX_AGE_TICKS }
                         InventorySnapshot.diff(before, InventorySnapshot.take(player)).filter { it.value > 0 }
                             .forEach { (id, n) -> drops.merge(id.path, n, Int::plus) }
+                        if (livestock != null) pickupStop(pickup.result)?.let { stop ->
+                            return stop.mapText { "${killedText()} $it" }
+                        }
                     }
                     if (killed >= count) return ToolResult.ok(killedText())
                     continue
