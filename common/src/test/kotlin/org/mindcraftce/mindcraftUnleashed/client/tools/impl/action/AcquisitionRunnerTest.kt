@@ -8,8 +8,10 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionRegistry
 import org.mindcraftce.mindcraftUnleashed.client.skills.CraftPlanner
+import org.mindcraftce.mindcraftUnleashed.client.skills.CraftStep
 import org.mindcraftce.mindcraftUnleashed.client.skills.RecipeResolver
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
 
 class AcquisitionRunnerTest {
     private val iron = Identifier.parse("iron_ingot")
@@ -122,6 +124,74 @@ class AcquisitionRunnerTest {
         })
         assertNull(blocker)
         assertEquals(listOf(log, diamond, diamondPick), actions)
+    }
+
+    @Test
+    fun replenishesHandlesAfterTheIronPickBeforeMiningDiamonds() = runBlocking {
+        inventory[stick] = 3
+        val actions = mutableListOf<Identifier>()
+        val blocker = runAcquisition(diamondPick, 1, ::held, { plan(diamondPick, it) }, { item, n, pending ->
+            assertEquals(diamond, item)
+            // The wooden, stone and iron picks left one stick and one plank.
+            inventory[ironPick] = 1
+            inventory[stick] = 1
+            inventory[planks] = 1
+            actions += ironPick
+            prepareDiamondHandles(item, pending.lastOrNull(), ::plan) { wood, count ->
+                assertEquals(1, count)
+                inventory[wood] = count
+                actions += wood
+                null
+            }?.let { return@runAcquisition it }
+            actions += item
+            inventory[item] = n
+            null
+        }, {
+            actions += diamondPick
+            inventory[diamondPick] = 1
+            null
+        })
+        assertNull(blocker)
+        assertEquals(listOf(ironPick, log, diamond, diamondPick), actions)
+    }
+
+    @Test
+    fun skipsUnneededHandleTripsAndDirectDiamondRequests() = runBlocking {
+        val pick = CraftStep(diamondPick, 1)
+        suspend fun check(material: Identifier, target: CraftStep?) {
+            assertNull(prepareDiamondHandles(material, target, ::plan) { _, _ -> error("unexpected wood trip") })
+        }
+        check(diamond, null)
+        check(iron, pick)
+        check(diamond, CraftStep(ironPick, 1))
+        inventory[planks] = 2
+        check(diamond, pick)
+        inventory.clear()
+        inventory[stick] = 2
+        check(diamond, pick)
+    }
+
+    @Test
+    fun cancelledChestNavigationEndsHandlePreparationButAnEmptyChestAllowsMining() = runBlocking {
+        val pick = CraftStep(diamondPick, 1)
+        val cancelled = ToolResult.cancelled("Navigation cancelled")
+        val stop = prepareDiamondHandles(diamond, pick, ::plan) { _, _ ->
+            ObtainTool.chestStop(cancelled, privateHelper = true)
+        }
+        assertEquals(cancelled.text, stop)
+        val blocked = ToolResult.blocked("Stopped", "Avoid lava", ToolCodes.BLOCKED)
+        assertEquals("Avoid lava", ObtainTool.chestStop(blocked, privateHelper = true))
+        assertNull(ObtainTool.chestStop(ToolResult.failed("Empty", ToolCodes.MISSING_ITEM), privateHelper = true))
+        assertNull(ObtainTool.chestStop(cancelled, privateHelper = false))
+    }
+
+    @Test
+    fun woodTripMustClearTheRecipeShortfallBeforeDescending() = runBlocking {
+        val pick = CraftStep(diamondPick, 1)
+        val blocked = "Mining blocked by lava"
+        assertEquals(blocked, prepareDiamondHandles(diamond, pick, ::plan) { _, _ -> blocked })
+        val missing = prepareDiamondHandles(diamond, pick, ::plan) { _, _ -> null }
+        assertTrue("oak_log" in requireNotNull(missing))
     }
 
     @Test

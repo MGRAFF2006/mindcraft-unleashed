@@ -223,7 +223,9 @@ object ObtainTool : TypedTool {
             }
         }
 
-        val remaining = n - withdrawFromKnownChests(agent, id, n, log)
+        val withdrawal = withdrawFromKnownChests(agent, id, n, log)
+        withdrawal.stop?.let { return it }
+        val remaining = n - withdrawal.gained
         if (remaining <= 0) return null
 
         // A trip to a shore or lava pool can take minutes. Verify pickup capacity first.
@@ -303,7 +305,7 @@ object ObtainTool : TypedTool {
         return when (strategy) {
             is AcquisitionStrategy.Smelt ->
                 smeltLeaf(agent, planner, id, strategy.input, remaining, log, depth, pendingSteps)
-            is AcquisitionStrategy.Mine -> mineLeaf(agent, id, strategy, remaining, log, depth)
+            is AcquisitionStrategy.Mine -> mineLeaf(agent, planner, id, strategy, remaining, log, depth, pendingSteps.lastOrNull())
             is AcquisitionStrategy.Farm -> farmLeaf(agent, id, strategy, log)
             is AcquisitionStrategy.Hunt -> huntLeaf(agent, id, strategy, remaining, log, depth)
             is AcquisitionStrategy.Fish -> fishLeaf(agent, id, remaining, log, depth)
@@ -326,25 +328,41 @@ object ObtainTool : TypedTool {
             "Only hunt tropical fish in reach from a safe bank. Use collect only for visible drops. $reason"
     }
 
+    private data class Withdrawal(val gained: Int, val stop: String? = null)
+
+    // A hazard can cancel navigation without cancelling the acquisition coroutine.
+    internal fun chestStop(result: ToolResult, privateHelper: Boolean): String? {
+        if (!privateHelper) return null
+        return when {
+            result.status == ToolStatus.CANCELLED || result.status == ToolStatus.BLOCKED ||
+                result.code == ToolCodes.BLOCKED -> result.blocker ?: result.firstLine()
+            else -> null
+        }
+    }
+
     private suspend fun withdrawFromKnownChests(
         agent: Agent,
         id: Identifier,
         n: Int,
         log: MutableList<String>
-    ): Int {
-        val near = agent.client.player?.blockPosition() ?: return 0
+    ): Withdrawal {
+        val near = agent.client.player?.blockPosition() ?: return Withdrawal(0)
         val dim = agent.currentDimension()
+        val sources = agent.containerMemory.sourcesFor(id, near, dimension = dim)
+        if (sources.isEmpty()) return Withdrawal(0)
+        val privateHelper = onMainThread { agent.inventoryOps.privateSurvivalHelper() }
         var gained = 0
-        for (entry in agent.containerMemory.sourcesFor(id, near, dimension = dim)) {
+        for (entry in sources) {
             if (gained >= n) break
             val before = countOf(agent, id)
             val r = ContainerTool.withdraw(agent, entry.pos, id, n - gained)
             val got = countOf(agent, id) - before
             log += "withdraw ${id.path} from chest (${entry.pos.x}, ${entry.pos.y}, ${entry.pos.z}): ${r.firstLine()}"
+            chestStop(r, privateHelper)?.let { return Withdrawal(gained, it) }
             if (r.code in CHEST_UNREACHABLE) agent.containerMemory.forget(entry.pos, dim)
             if (got > 0) gained += got
         }
-        return gained
+        return Withdrawal(gained)
     }
 
     private fun travelBlocker(id: Identifier, required: RequiredDimension, current: RequiredDimension): String {
@@ -423,11 +441,13 @@ object ObtainTool : TypedTool {
 
     private suspend fun mineLeaf(
         agent: Agent,
+        planner: CraftPlanner,
         id: Identifier,
         strategy: AcquisitionStrategy.Mine,
         n: Int,
         log: MutableList<String>,
-        depth: Int
+        depth: Int,
+        target: CraftStep?
     ): String? {
         val firstBlock = strategy.blocks.first()
         val check = MiningRequirements.check(agent, firstBlock)
@@ -441,6 +461,20 @@ object ObtainTool : TypedTool {
             if (MiningRequirements.check(agent, firstBlock).requiredTool != null) {
                 return "cannot mine $firstBlock for ${id.path}: needs ${check.requiredTool} and " +
                     "obtaining a $tier failed: ${sub.blocker ?: sub.firstLine()}"
+            }
+            if (target != null && sub.status == ToolStatus.OK &&
+                onMainThread { agent.activeSurvivalHelper() && agent.config.behavior.fastMacros }) {
+                val player = agent.client.player
+                val directive = agent.currentDirective
+                fun stillActive() = agent.client.player === player && agent.currentDirective === directive &&
+                    agent.activeSurvivalHelper() && agent.config.behavior.fastMacros
+                prepareDiamondHandles(id, target, plan = { item, count ->
+                    onMainThread { planner.plan(item, count) }
+                }) { wood, count ->
+                    if (!onMainThread { stillActive() }) return@prepareDiamondHandles "Handle preparation interrupted."
+                    acquireLeaf(agent, planner, wood, count, log, depth + 1)
+                        ?: if (!onMainThread { stillActive() }) "Handle preparation interrupted." else null
+                }?.let { return it }
             }
         }
 
