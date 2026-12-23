@@ -75,23 +75,24 @@ object SmeltTool : TypedTool {
     internal fun mealAdvice(
         gains: Map<Identifier, Int>, autoMeal: Identifier?,
         held: (Identifier) -> Boolean, check: (Identifier) -> ToolResult?
-    ): String {
+    ): String = buildString {
         val fish = Identifier.parse("tropical_fish")
         // A multi-kill hunt reports cumulative pickups, including meals already eaten.
-        for ((id, count) in gains) {
-            if (count <= 0 || id.namespace != Identifier.DEFAULT_NAMESPACE) continue
-            if (id != fish && AcquisitionRegistry.SMELT_INPUT["cooked_${id.path}"] != id.path) continue
-            if (!held(id)) return " No ${id.path} left in inventory. Skip the furnace for it."
+        val missing = gains.filter { (id, count) ->
+            count > 0 && id.namespace == Identifier.DEFAULT_NAMESPACE &&
+                (id == fish || AcquisitionRegistry.SMELT_INPUT["cooked_${id.path}"] == id.path) && !held(id)
         }
-        if ((gains[fish] ?: 0) > 0 && check(fish) != null) {
-            val warning = if (autoMeal == fish) " Auto-eat may use it immediately." else ""
-            return " Skip the furnace for tropical_fish. The smelt tool cannot cook it.$warning"
+        if (missing.isNotEmpty()) {
+            append(" No ${missing.keys.joinToString { it.path }} left in inventory. Skip the furnace for these drops.")
         }
-        if (autoMeal == null || autoMeal.namespace != Identifier.DEFAULT_NAMESPACE || (gains[autoMeal] ?: 0) <= 0)
-            return ""
-        if (autoMeal != fish && autoMeal.path !in AcquisitionRegistry.SMELT_INPUT.values) return ""
-        return " Auto-eat may use ${autoMeal.path} immediately. Check inventory before cooking. " +
-            "The smelt tool handles furnace travel."
+        val uncookableFish = (gains[fish] ?: 0) > 0 && fish !in missing && check(fish) != null
+        if (uncookableFish) append(" Skip the furnace for tropical_fish. The smelt tool cannot cook it.")
+        if (autoMeal == null || autoMeal.namespace != Identifier.DEFAULT_NAMESPACE ||
+            autoMeal in missing || (gains[autoMeal] ?: 0) <= 0) return@buildString
+        if (autoMeal != fish && autoMeal.path !in AcquisitionRegistry.SMELT_INPUT.values) return@buildString
+        append(" Auto-eat may use ${autoMeal.path} immediately.")
+        if (autoMeal != fish || !uncookableFish)
+            append(" Check inventory before cooking. The smelt tool handles furnace travel.")
     }
 
     private fun checkInput(agent: Agent, item: Identifier): ToolResult? {

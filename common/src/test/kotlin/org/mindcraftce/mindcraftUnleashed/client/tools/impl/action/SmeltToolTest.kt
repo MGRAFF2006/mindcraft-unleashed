@@ -39,6 +39,17 @@ class SmeltToolTest {
     }
 
     @Test
+    fun consumedMeatDoesNotHideTheRecipeWarningForAHeldFish() {
+        val fish = Identifier.parse("tropical_fish")
+        val gains = mapOf(Identifier.parse("beef") to 1, fish to 1)
+        val advice = SmeltTool.mealAdvice(gains, fish, { it == fish }) {
+            SmeltTool.inputFailure(it, false, false, false)
+        }
+        assertTrue("No beef left" in advice && "Skip the furnace for tropical_fish" in advice)
+        assertTrue("Auto-eat" in advice)
+    }
+
+    @Test
     fun onlyWarnAboutFoodThatAutoEatCanTakeFromTheseGains() {
         val beef = Identifier.parse("beef")
         val other = Identifier.parse("mod:tropical_fish")
