@@ -423,6 +423,7 @@ class Agent(
     private var lastObservedHealth = -1f
     private var lastIdleItemCount = -1
     @Volatile private var lastCombatAlertAt = 0L
+    @Volatile private var lastRetreatNoteAt = 0L
     @Volatile private var lastPeriodicReflectAt = System.currentTimeMillis()
     @Volatile private var hasActivitySinceLastReflect = false
     private val resetEpoch = AtomicInteger(0)
@@ -1082,14 +1083,21 @@ class Agent(
         if (config.behavior.brainEnabled) brain.onEvent(sender, content) else injectTaskNote(sender, content)
     }
 
+    // Called on the client thread. SelfDefenseMode already handles the escape and healing.
     fun onCombatAlert(reason: String, detail: String) {
         val now = System.currentTimeMillis()
         if (now - lastCombatAlertAt < COMBAT_ALERT_COOLDOWN_MS) return
+        val message = "Combat retreat ($reason): $detail. Consider gearing up (weapon, shield, armor), eating, or taking shelter before continuing."
+        if (deathWatcher.canNoteRetreat()) {
+            // A later emergency must still be able to wake the Brain during this cooldown.
+            if (now - lastRetreatNoteAt >= COMBAT_ALERT_COOLDOWN_MS) {
+                lastRetreatNoteAt = now
+                brain.noteEvent("SYSTEM", message)
+            }
+            return
+        }
         lastCombatAlertAt = now
-        onSystemEvent(
-            "SYSTEM",
-            "Combat retreat ($reason): $detail. Consider gearing up (weapon, shield, armor), eating, or taking shelter before continuing."
-        )
+        onSystemEvent("SYSTEM", message)
     }
 
     fun injectTaskNote(sender: String, content: String) = taskLoop.enqueueNote(sender, content)
@@ -1209,6 +1217,7 @@ class Agent(
         lastObservedHealth = -1f
         lastIdleItemCount = -1
         lastCombatAlertAt = 0L
+        lastRetreatNoteAt = 0L
         lastPeriodicReflectAt = System.currentTimeMillis()
         hasActivitySinceLastReflect = false
         deathWatcher.reset()

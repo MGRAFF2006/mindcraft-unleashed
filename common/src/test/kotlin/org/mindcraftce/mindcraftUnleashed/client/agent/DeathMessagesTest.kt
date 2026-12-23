@@ -9,6 +9,7 @@ import org.mindcraftce.mindcraftUnleashed.client.config.MindcraftConfig
 import org.mindcraftce.mindcraftUnleashed.core.agent.DeathArg
 import org.mindcraftce.mindcraftUnleashed.core.agent.DeathMessages
 import org.mindcraftce.mindcraftUnleashed.core.agent.DeathRecord
+import org.mindcraftce.mindcraftUnleashed.core.agent.TaskDirective
 import org.mindcraftce.mindcraftUnleashed.core.config.LlmConfig
 import org.mindcraftce.mindcraftUnleashed.core.config.ModelSelectionConfig
 
@@ -111,6 +112,17 @@ class DeathMessagesTest {
         assertFalse(DeathWatcher.sharesRecoveryModel(config, gemma, gemma.copy(provider = "remote")))
         assertFalse(DeathWatcher.sharesRecoveryModel(config.copy(modelSelection = routing), gemma, gemma))
         assertFalse(DeathWatcher.sharesRecoveryModel(config.copy(brainModelSelection = routing), gemma, gemma))
+    }
+
+    @Test
+    fun retreatCanWaitOnlyWhileTheOriginalRecoveryWorkerIsHealthyAndBusy() {
+        val recovery = TaskDirective("Recover lost gear")
+        assertTrue(DeathWatcher.busyRecovering(recovery, recovery, true, 20f, 15))
+        assertFalse(DeathWatcher.busyRecovering(recovery, recovery.copy(), true, 20f, 15))
+        assertFalse(DeathWatcher.busyRecovering(recovery, null, true, 20f, 15))
+        assertFalse(DeathWatcher.busyRecovering(recovery, recovery, false, 20f, 15))
+        assertFalse(DeathWatcher.busyRecovering(recovery, recovery, true, 12f, 15))
+        assertFalse(DeathWatcher.busyRecovering(recovery, recovery, true, 20f, 6))
     }
 
     @Test

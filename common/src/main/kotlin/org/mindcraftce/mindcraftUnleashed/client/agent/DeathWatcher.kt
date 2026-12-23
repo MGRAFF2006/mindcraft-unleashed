@@ -245,6 +245,16 @@ class DeathWatcher(private val agent: Agent) {
 
     val recoveryInFlight: Boolean get() = recovery?.inFlight() == true
 
+    // A long return through unloaded chunks can outlast the estimated despawn time.
+    // Use the actual assignment here without extending the recovery deadline or blocking retasks.
+    internal fun canNoteRetreat(): Boolean {
+        val assigned = recovery ?: return false
+        val player = client.player ?: return false
+        return agent.config.behavior.brainEnabled && agent.config.behavior.fastMacros &&
+            agent.inventoryOps.privateSurvivalHelper() && sharesRecoveryModel(agent.config, agent.llmConfig, agent.taskLlmConfig) &&
+            busyRecovering(assigned.directive, agent.currentDirective, agent.isProcessing, player.health, player.foodData.foodLevel)
+    }
+
     fun recoveryStatus(): String? {
         val r = recovery?.takeIf { it.inFlight() } ?: return null
         return "Death recovery in flight: the Task is fetching the drops at (${r.death.x}, ${r.death.y}, ${r.death.z}); " +
@@ -297,6 +307,10 @@ class DeathWatcher(private val agent: Agent) {
 
     companion object {
         private const val CAUSE_WINDOW_MS = 2_000L
+
+        internal fun busyRecovering(
+            assigned: TaskDirective, current: TaskDirective?, processing: Boolean, health: Float, food: Int
+        ) = assigned === current && processing && health >= 14f && food >= 8
 
         internal fun sharesRecoveryModel(config: MindcraftConfig, brain: LlmConfig, worker: LlmConfig): Boolean =
             !config.brainModelSelection.enabled && !config.modelSelection.enabled &&
