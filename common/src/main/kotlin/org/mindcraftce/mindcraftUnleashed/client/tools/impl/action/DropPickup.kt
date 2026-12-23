@@ -53,7 +53,9 @@ object DropPickup {
     internal suspend fun sweep(
         agent: Agent, radius: Double, center: Vec3? = null,
         automatic: Boolean = false, targets: Set<Identifier> = emptySet(),
-        observe: ((visible: Boolean) -> String?)? = null, match: (ItemEntity) -> Boolean = { true }
+        observe: ((visible: Boolean) -> String?)? = null,
+        pickupHint: (Map<Identifier, Int>) -> String = { "" },
+        match: (ItemEntity) -> Boolean = { true }
     ): Report {
         val disconnected = Report(ToolResult.cancelled("Collection interrupted by player or world change.", ToolCodes.NOT_CONNECTED))
         val player = agent.client.player ?: return disconnected
@@ -141,7 +143,8 @@ object DropPickup {
                 after.keys.firstOrNull { idString(it) in offhandCandidates }
             } else null
             val diff = InventorySnapshot.diff(before, after)
-            Report(outcome(diff, ids, items.first().blockPosition(), attempted, noRoom, hazard, spare), picked)
+            val result = outcome(diff, ids, items.first().blockPosition(), attempted, noRoom, hazard, spare, pickupHint)
+            Report(result, picked)
         }
     }
 
@@ -153,7 +156,8 @@ object DropPickup {
 
     internal fun outcome(
         diff: Map<Identifier, Int>, dropIds: Set<Identifier>, nearest: BlockPos, attempted: Int,
-        noRoom: Set<Identifier>, hazard: String? = null, spare: Identifier? = null
+        noRoom: Set<Identifier>, hazard: String? = null, spare: Identifier? = null,
+        pickupHint: (Map<Identifier, Int>) -> String = { "" }
     ): ToolResult {
         val gains = diff.filter { (id, count) -> id in dropIds && count > 0 }
         val collected = "Collected: ${InventorySnapshot.formatGains(gains)}"
@@ -173,7 +177,7 @@ object DropPickup {
             if (gains.isNotEmpty()) return ToolResult.partial("$collected. $message", ToolCodes.INCOMPLETE)
             return ToolResult.blocked(message, reason, ToolCodes.NO_PROGRESS)
         }
-        if (gains.isNotEmpty()) return ToolResult.ok(collected)
+        if (gains.isNotEmpty()) return ToolResult.ok(collected + pickupHint(gains))
         val at = "(${nearest.x}, ${nearest.y}, ${nearest.z})"
         val reason = if (attempted > 0) {
             "Picked up nothing. Nearest observed drop at $at."

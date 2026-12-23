@@ -24,6 +24,6 @@ object CollectTool : TypedTool {
         val context = currentCoroutineContext()
         return DropPickup.sweep(agent, radius.toDouble(), observe = { visible ->
             if (context.isActive) agent.deathWatcher.observeCollection(radius, visible) else null
-        }).result
+        }, pickupHint = { gains -> SmeltTool.pickupHint(agent, gains) }).result
     }
 }

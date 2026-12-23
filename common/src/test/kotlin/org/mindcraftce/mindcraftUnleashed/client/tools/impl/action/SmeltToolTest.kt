@@ -14,6 +14,36 @@ class SmeltToolTest {
     private val flesh = Identifier.parse("minecraft:rotten_flesh")
 
     @Test
+    fun tropicalFishPickupChecksSyncedRecipesBeforeSuggestingAFurnaceTrip() {
+        val fish = Identifier.parse("tropical_fish")
+        val gains = mapOf(fish to 1)
+        fun hint(furnace: Boolean?, autoMeal: Identifier?) = SmeltTool.mealAdvice(gains, autoMeal) {
+            SmeltTool.inputFailure(it, furnace, false, false)
+        }
+        val warning = hint(false, fish)
+        assertTrue("Skip the furnace" in warning && "Auto-eat" in warning)
+        assertFalse("Auto-eat" in hint(false, null))
+        assertEquals("", hint(true, null))
+        assertEquals("", hint(null, null))
+        assertFalse("Skip the furnace" in hint(true, fish))
+    }
+
+    @Test
+    fun onlyWarnAboutFoodThatAutoEatCanTakeFromTheseGains() {
+        val beef = Identifier.parse("beef")
+        val other = Identifier.parse("mod:tropical_fish")
+        fun hint(item: Identifier, count: Int, meal: Identifier?) =
+            SmeltTool.mealAdvice(mapOf(item to count), meal) { error("unexpected recipe lookup") }
+        val warning = hint(beef, 2, beef)
+        assertTrue("Auto-eat" in warning && "beef" in warning && "smelt" in warning)
+        assertEquals("", hint(beef, 2, null))
+        assertEquals("", hint(beef, 2, Identifier.parse("cod")))
+        assertEquals("", hint(beef, -1, beef))
+        assertEquals("", hint(other, 1, other))
+        assertEquals("", hint(Identifier.parse("bread"), 1, Identifier.parse("bread")))
+    }
+
+    @Test
     fun acceptsOnlyTheExactInventoryLabelOfAHeldItem() {
         val chicken = Identifier.parse("chicken")
         fun resolve(name: String) = SmeltTool.inventoryLabel(name) {

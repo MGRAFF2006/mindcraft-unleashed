@@ -40,6 +40,23 @@ class DropPickupTest {
     }
 
     @Test
+    fun cookingAdviceOnlySeesVerifiedGainsAndDoesNotMaskHazards() {
+        val fish = Identifier.parse("tropical_fish")
+        val diff = mapOf(fish to 1, dirt to 3)
+        val success = DropPickup.outcome(diff, setOf(fish), pile, 1, emptySet()) { gains ->
+            assertEquals(mapOf(fish to 1), gains)
+            SmeltTool.mealAdvice(gains, fish) { SmeltTool.inputFailure(it, false, false, false) }
+        }
+        assertEquals(ToolStatus.OK, success.status)
+        assertTrue("1 tropical_fish" in success.firstLine() && "Skip the furnace" in success.firstLine())
+        val partial = DropPickup.outcome(diff, setOf(fish), pile, 1, emptySet(), "lava") {
+            error("do not distract from safety advice")
+        }
+        assertEquals(ToolCodes.BLOCKED, partial.code)
+        assertTrue("lava" in partial.text)
+    }
+
+    @Test
     fun blockedDropsAndFullInventorySuggestDifferentRecovery() {
         val blocked = DropPickup.outcome(emptyMap(), setOf(log), pile, 0, emptySet())
         val full = DropPickup.outcome(emptyMap(), setOf(log), pile, 0, setOf(log))

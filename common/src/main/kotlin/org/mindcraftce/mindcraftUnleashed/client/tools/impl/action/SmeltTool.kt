@@ -7,6 +7,7 @@ import net.minecraft.world.level.GameType
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
+import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionRegistry
 import org.mindcraftce.mindcraftUnleashed.client.skills.FoodPolicy
 import org.mindcraftce.mindcraftUnleashed.client.skills.ItemNames
 import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
@@ -58,6 +59,32 @@ object SmeltTool : TypedTool {
         val id = Identifier.tryParse(name.substringBefore(" \"")) ?: return null
         val label = heldLabel(id) ?: return null
         return id.takeIf { name == "${idString(id)} \"$label\"" }
+    }
+
+    // The helper may start walking to a furnace before it calls smelt. Check at pickup too.
+    internal fun pickupHint(agent: Agent, gains: Map<Identifier, Int>): String {
+        if (!agent.activeSurvivalHelper()) return ""
+        val player = agent.client.player ?: return ""
+        val hungry = FoodPolicy.shouldEat(player.foodData.foodLevel, player.health, player.maxHealth, hostileClose = false)
+        val autoMeal = if (agent.config.behavior.autoEat && hungry) {
+            agent.inventoryOps.findFood()?.let { player.inventory.getItem(it).itemId }
+        } else null
+        return mealAdvice(gains, autoMeal) { checkInput(agent, it) }
+    }
+
+    internal fun mealAdvice(
+        gains: Map<Identifier, Int>, autoMeal: Identifier?, check: (Identifier) -> ToolResult?
+    ): String {
+        val fish = Identifier.parse("tropical_fish")
+        if ((gains[fish] ?: 0) > 0 && check(fish) != null) {
+            val warning = if (autoMeal == fish) " Auto-eat may use it immediately." else ""
+            return " Skip the furnace for tropical_fish. The smelt tool cannot cook it.$warning"
+        }
+        if (autoMeal == null || autoMeal.namespace != Identifier.DEFAULT_NAMESPACE || (gains[autoMeal] ?: 0) <= 0)
+            return ""
+        if (autoMeal != fish && autoMeal.path !in AcquisitionRegistry.SMELT_INPUT.values) return ""
+        return " Auto-eat may use ${autoMeal.path} immediately. Check inventory before cooking. " +
+            "The smelt tool handles furnace travel."
     }
 
     private fun checkInput(agent: Agent, item: Identifier): ToolResult? {

@@ -158,9 +158,9 @@ object HuntEntityTool : TypedTool {
         var leg = 0
         val done = HashSet<Int>()
         var lost = 0
-        val drops = LinkedHashMap<String, Int>()
+        val drops = LinkedHashMap<Identifier, Int>()
         fun killedText() = "Hunted $entityType: killed $killed/$count." +
-            (if (drops.isEmpty()) "" else " Picked up ${drops.entries.joinToString(", ") { "${it.value} ${it.key}" }}.")
+            (if (drops.isEmpty()) "" else " Picked up ${drops.entries.joinToString(", ") { "${it.value} ${it.key.path}" }}.")
 
         val types = livestock ?: listOf(entityType)
         fun searchStop(): ToolResult? {
@@ -233,12 +233,17 @@ object HuntEntityTool : TypedTool {
                         val at = target.position()
                         val pickup = DropPickup.afterSettling(agent, DROP_RADIUS, at) { it.age < DROP_MAX_AGE_TICKS }
                         InventorySnapshot.diff(before, InventorySnapshot.take(player)).filter { it.value > 0 }
-                            .forEach { (id, n) -> drops.merge(id.path, n, Int::plus) }
+                            .forEach { (id, n) -> drops.merge(id, n, Int::plus) }
                         if (livestock != null || stop != null) pickupStop(pickup.result)?.let { stop ->
                             return stop.mapText { "${killedText()} $it" }
                         }
                     }
-                    if (killed >= count) return ToolResult.ok(killedText())
+                    if (killed >= count) {
+                        val hint = if (drops.isEmpty()) "" else onMainThread {
+                            if (agent.client.player === player) SmeltTool.pickupHint(agent, drops) else ""
+                        }
+                        return ToolResult.ok(killedText() + hint)
+                    }
                     continue
                 }
                 if (res.startsWith("Target gone") && ++lost <= MAX_LOST) continue
