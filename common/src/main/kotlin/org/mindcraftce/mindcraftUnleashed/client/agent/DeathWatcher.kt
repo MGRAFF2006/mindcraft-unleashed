@@ -15,12 +15,15 @@ import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
 import org.mindcraftce.mindcraftUnleashed.client.awaitUntil
 import org.mindcraftce.mindcraftUnleashed.client.compat.currentScreen
 import org.mindcraftce.mindcraftUnleashed.client.compat.showScreen
+import org.mindcraftce.mindcraftUnleashed.client.config.MindcraftConfig
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.InventorySnapshot
 import org.slf4j.LoggerFactory
 import org.mindcraftce.mindcraftUnleashed.core.agent.TaskDirective
 import org.mindcraftce.mindcraftUnleashed.core.agent.RecoveryPolicy
 import org.mindcraftce.mindcraftUnleashed.core.config.AgentMode
+import org.mindcraftce.mindcraftUnleashed.core.config.LlmConfig
+import org.mindcraftce.mindcraftUnleashed.core.llm.LlmProviders
 import org.mindcraftce.mindcraftUnleashed.core.agent.DeathArg
 import org.mindcraftce.mindcraftUnleashed.core.agent.DeathMessages
 import org.mindcraftce.mindcraftUnleashed.core.agent.DeathRecord
@@ -152,7 +155,7 @@ class DeathWatcher(private val agent: Agent) {
         }
     }
 
-    private fun applyRecoveryPolicy(record: DeathRecord, earlier: List<DeathRecord>, recovering: DeathRecord?) {
+    private suspend fun applyRecoveryPolicy(record: DeathRecord, earlier: List<DeathRecord>, recovering: DeathRecord?) {
         val player = client.player ?: return
         val here = player.blockPosition()
         val respawnDim = WorldPos.normalizeDimension(client.level?.dimension()?.identifier()?.path)
@@ -206,7 +209,7 @@ class DeathWatcher(private val agent: Agent) {
         }
     }
 
-    private fun startRecovery(record: DeathRecord, deadlineAt: Long, died: String, reactPrompt: String) {
+    private suspend fun startRecovery(record: DeathRecord, deadlineAt: Long, died: String, reactPrompt: String) {
         val where = "(${record.x}, ${record.y}, ${record.z})"
         val secondsLeft = (deadlineAt - System.currentTimeMillis()) / 1000
         val objective = "Recover the items you dropped when you died at $where"
@@ -222,6 +225,13 @@ class DeathWatcher(private val agent: Agent) {
         recovery = agent.currentDirective?.let { Recovery(record, it, deadlineAt) }
         // cancel actions started after respawn, they belong to the replaced directive
         agent.actionManager.interrupt()
+        // A chat reaction on the same local model can stall the worker while drops despawn.
+        if (sharesRecoveryModel(agent.config, agent.llmConfig, agent.taskLlmConfig) &&
+            onMainThread { agent.config.behavior.fastMacros && agent.inventoryOps.privateSurvivalHelper() }) {
+            // A stop or reset during the main-thread check retires this assignment.
+            if (recoveryInFlight) agent.brain.noteEvent("SYSTEM", "$died The Task was assigned to recover the drops at $where.")
+            return
+        }
         agent.onSystemEvent("SYSTEM", "$died A recovery task is already running, the only one for this death: " +
             "\"$objective\". Do not directTask for it again; send corrections with injectNote. $reactPrompt.")
     }
@@ -280,7 +290,12 @@ class DeathWatcher(private val agent: Agent) {
         scope.cancel()
     }
 
-    private companion object {
-        const val CAUSE_WINDOW_MS = 2_000L
+    companion object {
+        private const val CAUSE_WINDOW_MS = 2_000L
+
+        internal fun sharesRecoveryModel(config: MindcraftConfig, brain: LlmConfig, worker: LlmConfig): Boolean =
+            !config.brainModelSelection.enabled && !config.modelSelection.enabled &&
+                CoreTools.useCompactSchema(brain) && CoreTools.useCompactSchema(worker) &&
+                LlmProviders.resolveBaseUrl(brain) == LlmProviders.resolveBaseUrl(worker)
     }
 }
