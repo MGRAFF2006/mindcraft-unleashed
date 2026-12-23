@@ -149,7 +149,7 @@ object HuntEntityTool : TypedTool {
         fun searchStop(): ToolResult? {
             if (!canSearch()) return ToolResult.cancelled("Livestock search interrupted.")
             if (!attack || ranged || !agent.config.behavior.fastMacros || !agent.config.behavior.nightSafety ||
-                !agent.activeSurvivalHelper()) return null
+                !agent.inventoryOps.privateSurvivalHelper()) return null
             val world = agent.client.level ?: return null
             if (world.dimension() != Level.OVERWORLD || world.difficulty == Difficulty.PEACEFUL) return null
             return livestockSafetyStop(types, agent.worldReader.getTimeOfDay(), world.isThundering,
