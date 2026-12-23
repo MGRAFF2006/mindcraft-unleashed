@@ -60,7 +60,12 @@ object UseItemOnBlockTool : TypedTool {
     }
 
     override suspend fun perform(agent: Agent, args: Map<String, Any?>): ToolResult {
-        val itemName = args.stringArg("item") ?: return ToolResult.failed("No item specified", ToolCodes.BAD_ARGS)
+        val itemName = args.stringArg("item") ?: run {
+            args.stringArg("block")?.let(Identifier::tryParse)?.let { block ->
+                PlaceBlockTool.fluidRefusal(agent, block, args, missingItem = true)?.let { return it }
+            }
+            return ToolResult.failed("No item specified", ToolCodes.BAD_ARGS)
+        }
         val (x, y, z) = args.coordsArg() ?: return ToolResult.failed("Invalid coordinates (need integer x, y, z)", ToolCodes.BAD_ARGS)
         val pos = BlockPos(x, y, z)
         val faceArg = args.stringArg("face")?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
