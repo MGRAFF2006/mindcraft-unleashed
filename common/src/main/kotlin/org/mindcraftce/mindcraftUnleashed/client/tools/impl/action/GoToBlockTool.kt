@@ -3,6 +3,7 @@ package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 import org.mindcraftce.mindcraftUnleashed.core.tools.coordsArg
 import net.minecraft.core.BlockPos
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.HazardAbortGuard
 import org.mindcraftce.mindcraftUnleashed.client.skills.PathResult
 import org.mindcraftce.mindcraftUnleashed.client.skills.StopKind
@@ -63,7 +64,8 @@ object GoToBlockTool : TypedTool {
         }
 
         val start = agent.client.player?.blockPosition()
-        val nav = agent.navigation.goToOutcome(target)
+        val verifyFirst = onMainThread { agent.inventoryOps.privateSurvivalHelper() }
+        val nav = agent.navigation.approachBlock(target, deferSuccess = verifyFirst)
         val result = nav.result
         val player = agent.client.player ?: return ToolResult.failed("Not connected", ToolCodes.NOT_CONNECTED)
         val final = player.blockPosition()
@@ -76,7 +78,9 @@ object GoToBlockTool : TypedTool {
         return when (result) {
             PathResult.SUCCESS -> {
                 val solid = agent.client.level?.getBlockState(target)?.let { !it.isAir && it.fluidState.isEmpty && !it.canBeReplaced() } ?: false
-                arrival(target, start ?: final, final, solid).also { if (!it.succeeded) agent.navigation.recordTargetResult(target, PathResult.FAILED) }
+                val report = arrival(target, start ?: final, final, solid)
+                arrivalUpdate(report, verifyFirst)?.let { agent.navigation.recordTargetResult(target, it) }
+                report
             }
             PathResult.TIMEOUT -> ToolResult.failed("Timed out navigating to ($x, $y, $z), distance remaining: $dist", ToolCodes.TIMEOUT)
             PathResult.FAILED -> agent.navigation.failureResult(result, "($x, $y, $z)")
@@ -87,6 +91,12 @@ object GoToBlockTool : TypedTool {
             PathResult.NO_BARITONE -> if (dist <= 3) ToolResult.ok("Arrived at ($x, $y, $z)")
                 else ToolResult.failed("Stopped near ($x, $y, $z), distance: $dist (no Baritone)", ToolCodes.NO_BARITONE)
         }
+    }
+
+    internal fun arrivalUpdate(report: ToolResult, deferred: Boolean): PathResult? = when {
+        !report.succeeded -> PathResult.FAILED
+        deferred -> PathResult.SUCCESS
+        else -> null // Navigation already recorded success.
     }
 
     // baritone goes idle when it gives up which looks like SUCCESS, so check where we ended up

@@ -62,6 +62,43 @@ data class PathStatus(
     val estimatedSecondsRemaining: Double?
 )
 
+internal class TargetFailures {
+    private data class FailedTarget(var count: Int, var lastMs: Long)
+    private val failedTargets = HashMap<Long, FailedTarget>()
+    private val failTargetTtlMs = 120_000L
+
+    fun record(pos: BlockPos, result: PathResult, deferSuccess: Boolean = false) = synchronized(failedTargets) {
+        if (deferSuccess && result == PathResult.SUCCESS) return@synchronized
+        val key = pos.asLong()
+        val now = System.currentTimeMillis()
+        when (result) {
+            PathResult.SUCCESS -> failedTargets.remove(key)
+            PathResult.FAILED, PathResult.TIMEOUT -> {
+                val e = failedTargets[key]
+                if (e == null || now - e.lastMs > failTargetTtlMs) {
+                    failedTargets[key] = FailedTarget(1, now)
+                } else {
+                    e.count++
+                    e.lastMs = now
+                }
+            }
+            else -> {}
+        }
+    }
+
+    fun count(pos: BlockPos): Int = synchronized(failedTargets) {
+        val key = pos.asLong()
+        val e = failedTargets[key] ?: return 0
+        if (System.currentTimeMillis() - e.lastMs > failTargetTtlMs) {
+            failedTargets.remove(key)
+            return 0
+        }
+        return e.count
+    }
+
+    fun clear() = synchronized(failedTargets) { failedTargets.clear() }
+}
+
 // all baritone calls on the main thread (off thread can deadlock the client)
 class Navigation(private val client: Minecraft) {
     private val logger = LoggerFactory.getLogger("MindcraftNav")
@@ -103,40 +140,14 @@ class Navigation(private val client: Minecraft) {
 
     val sawUnreachable: Boolean get() = unreachableHits > 0
 
-    private data class FailedTarget(var count: Int, var lastMs: Long)
-    private val failedTargets = HashMap<Long, FailedTarget>()
-    private val failTargetTtlMs = 120_000L
+    private val targetFailures = TargetFailures()
 
-    fun recordTargetResult(pos: BlockPos, result: PathResult) = synchronized(failedTargets) {
-        val key = pos.asLong()
-        val now = System.currentTimeMillis()
-        when (result) {
-            PathResult.SUCCESS -> failedTargets.remove(key)
-            PathResult.FAILED, PathResult.TIMEOUT -> {
-                val e = failedTargets[key]
-                if (e == null || now - e.lastMs > failTargetTtlMs) {
-                    failedTargets[key] = FailedTarget(1, now)
-                } else {
-                    e.count++
-                    e.lastMs = now
-                }
-            }
-            else -> {}
-        }
-    }
+    fun recordTargetResult(pos: BlockPos, result: PathResult) = targetFailures.record(pos, result)
 
-    fun recentFailCount(pos: BlockPos): Int = synchronized(failedTargets) {
-        val key = pos.asLong()
-        val e = failedTargets[key] ?: return 0
-        if (System.currentTimeMillis() - e.lastMs > failTargetTtlMs) {
-            failedTargets.remove(key)
-            return 0
-        }
-        return e.count
-    }
+    fun recentFailCount(pos: BlockPos): Int = targetFailures.count(pos)
 
     fun forgetFailedTargets() {
-        synchronized(failedTargets) { failedTargets.clear() }
+        targetFailures.clear()
         hazardAborts.clear()
     }
 
@@ -328,11 +339,15 @@ class Navigation(private val client: Minecraft) {
     suspend fun goTo(pos: BlockPos, timeoutMs: Long = 60_000): PathResult =
         goToOutcome(pos, timeoutMs).result
 
-    suspend fun goToOutcome(pos: BlockPos, timeoutMs: Long = 60_000): PathOutcome {
+    suspend fun goToOutcome(pos: BlockPos, timeoutMs: Long = 60_000): PathOutcome =
+        approachBlock(pos, deferSuccess = false, timeoutMs = timeoutMs)
+
+    // The coordinate tool must verify the final position before recording a success.
+    internal suspend fun approachBlock(pos: BlockPos, deferSuccess: Boolean, timeoutMs: Long = 60_000): PathOutcome {
         if (client.player?.blockPosition() == pos) return PathOutcome(PathResult.SUCCESS)
         val outcome = runProcessOutcome(timeoutMs, { it.customGoalProcess.setGoalAndPath(GoalBlock(pos)) }, { it.customGoalProcess.isActive })
             .ifNoBaritone { PathOutcome(fallbackWalk(pos)) }
-        recordTargetResult(pos, outcome.result)
+        targetFailures.record(pos, outcome.result, deferSuccess)
         return outcome
     }
 
