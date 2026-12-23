@@ -37,28 +37,42 @@ class HuntEntityToolTest {
     @Test
     fun unarmedNightHuntStopsBeforeSearchingOrRetryingAlternativeSources() {
         val types = requireNotNull(HuntEntityTool.livestockTypes("cow,pig,sheep,chicken"))
-        val night = requireNotNull(HuntEntityTool.livestockSafetyStop(types, 18_000, false, 0, 20, null))
+        val night = requireNotNull(HuntEntityTool.livestockSafetyStop(types, 18_000, false, 0, null))
         assertEquals(ToolStatus.BLOCKED, night.status)
         assertTrue("shelter" in night.text && "daylight" in night.text)
         val leather = AcquisitionRegistry.HUNT_SOURCES.getValue("leather")
         val cow = requireNotNull(HuntEntityTool.livestockSafetyStop(listOf("minecraft:cow"), 12_000, false,
-            Threats.weaponScore("diamond_pickaxe"), 16, null))
+            Threats.weaponScore("diamond_pickaxe"), null))
         assertEquals(cow.text, ObtainTool.huntSearchStop(leather, 1, cow))
-        val partial = requireNotNull(HuntEntityTool.livestockSafetyStop(types, 6_000, true, 0, 20, "Picked up beef."))
+        val partial = requireNotNull(HuntEntityTool.livestockSafetyStop(types, 6_000, true, 0, "Picked up beef."))
         assertEquals(ToolStatus.PARTIAL, partial.status)
         assertEquals(ToolCodes.BLOCKED, partial.code)
         assertTrue(partial.text.startsWith("Picked up beef."))
     }
 
     @Test
+    fun starvingAtNightAllowsNearbyPreyButNoBlindSearchLegs() {
+        val types = listOf("cow", "pig", "sheep")
+        val stop = requireNotNull(HuntEntityTool.livestockSafetyStop(types, 18_000, false,
+            Threats.weaponScore("wooden_pickaxe"), null))
+        assertEquals(ToolStatus.BLOCKED, stop.status)
+        assertTrue(!HuntEntityTool.emergencyMeal(stop, 6, hasTarget = false))
+        assertTrue(!HuntEntityTool.emergencyMeal(stop, 7, hasTarget = true))
+        assertTrue(HuntEntityTool.emergencyMeal(stop, 6, hasTarget = true))
+        assertTrue(!HuntEntityTool.emergencyMeal(ToolResult.cancelled("Stop"), 5, hasTarget = true))
+        val partial = requireNotNull(HuntEntityTool.livestockSafetyStop(types, 18_000, false, 0, "Picked up beef."))
+        assertTrue(!HuntEntityTool.emergencyMeal(partial, 5, hasTarget = false))
+        assertTrue(HuntEntityTool.emergencyMeal(partial, 5, hasTarget = true))
+    }
+
+    @Test
     fun daylightArmedAndNonLivestockSearchesKeepTheirNormalRules() {
         val pigs = listOf("pig")
-        assertNull(HuntEntityTool.livestockSafetyStop(pigs, 11_999, false, 0, 20, null))
-        assertNull(HuntEntityTool.livestockSafetyStop(pigs, 23_000, false, 0, 20, null))
-        assertNull(HuntEntityTool.livestockSafetyStop(pigs, 18_000, false, Threats.weaponScore("stone_axe"), 20, null))
-        assertNull(HuntEntityTool.livestockSafetyStop(pigs, 18_000, false, 0, 5, null))
+        assertNull(HuntEntityTool.livestockSafetyStop(pigs, 11_999, false, 0, null))
+        assertNull(HuntEntityTool.livestockSafetyStop(pigs, 23_000, false, 0, null))
+        assertNull(HuntEntityTool.livestockSafetyStop(pigs, 18_000, false, Threats.weaponScore("stone_axe"), null))
         for (type in listOf("zombie", "skeleton", "mod:pig", "CowFarmer", "cod"))
-            assertNull(HuntEntityTool.livestockSafetyStop(listOf(type), 18_000, false, 0, 20, null))
+            assertNull(HuntEntityTool.livestockSafetyStop(listOf(type), 18_000, false, 0, null))
     }
 
     @Test
@@ -70,6 +84,33 @@ class HuntEntityToolTest {
             assertEquals(result, HuntEntityTool.pickupStop(result))
         assertNull(HuntEntityTool.pickupStop(ToolResult.ok("Picked up beef")))
         assertNull(HuntEntityTool.pickupStop(DropPickup.noDrops(5)))
+    }
+
+    @Test
+    fun onlyFastHelperMeleeAgainstWildTropicalFishGetsAStationaryWindow() {
+        fun hunt(type: String, named: Boolean = false, helper: Boolean = true) =
+            HuntEntityTool.meleeHunt(Identifier.parse(type), named, helper, 120)
+        val fish = hunt("minecraft:tropical_fish")
+        assertTrue(fish.inReachOnly)
+        assertEquals(3_000L, fish.totalMs)
+        val normal = hunt("cow")
+        assertTrue(!normal.inReachOnly)
+        assertEquals(120_000L, normal.totalMs)
+        assertEquals(120, normal.leashBlocks)
+        assertEquals(normal, hunt("tropical_fish", named = true))
+        assertEquals(normal, hunt("tropical_fish", helper = false))
+        for (type in listOf("cod", "salmon", "mod:tropical_fish", "player"))
+            assertEquals(normal, hunt(type))
+    }
+
+    @Test
+    fun fishStopsPreserveProgress() {
+        val stop = requireNotNull(HuntEntityTool.fishStop("Target out of reach or out of sight", null))
+        assertEquals(ToolStatus.BLOCKED, stop.status)
+        assertTrue("dry ground" in stop.text)
+        val partial = requireNotNull(HuntEntityTool.fishStop("Attack timed out", "Killed 1/2."))
+        assertEquals(ToolStatus.PARTIAL, partial.status)
+        assertTrue(partial.text.startsWith("Killed 1/2."))
     }
 
     @Test
