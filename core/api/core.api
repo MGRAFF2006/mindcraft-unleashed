@@ -118,6 +118,7 @@ public abstract interface class org/mindcraftce/mindcraftUnleashed/core/agent/Br
 	public abstract fun getRecoveryInFlight ()Z
 	public abstract fun getSelfPrompterDormant ()Z
 	public abstract fun isProcessing ()Z
+	public fun limitStepAdvice (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun madeProgressWithin (J)Z
 	public fun prepareBrainTurn (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public abstract fun routineTaskStatus (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
@@ -135,6 +136,7 @@ public final class org/mindcraftce/mindcraftUnleashed/core/agent/BrainHost$Defau
 	public static fun brainVisionFrame (Lorg/mindcraftce/mindcraftUnleashed/core/agent/BrainHost;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static fun drainBrainVisionFrame (Lorg/mindcraftce/mindcraftUnleashed/core/agent/BrainHost;)Lorg/mindcraftce/mindcraftUnleashed/core/llm/model/ImageAttachment;
 	public static fun getBrainSummarizer (Lorg/mindcraftce/mindcraftUnleashed/core/agent/BrainHost;)Lorg/mindcraftce/mindcraftUnleashed/core/llm/LlmClient;
+	public static fun limitStepAdvice (Lorg/mindcraftce/mindcraftUnleashed/core/agent/BrainHost;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public static fun prepareBrainTurn (Lorg/mindcraftce/mindcraftUnleashed/core/agent/BrainHost;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 

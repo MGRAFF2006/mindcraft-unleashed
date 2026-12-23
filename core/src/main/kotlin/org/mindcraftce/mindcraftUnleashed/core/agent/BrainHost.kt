@@ -34,6 +34,8 @@ interface BrainHost<T : ToolSpec> : AgentHost {
     ): Boolean = brainNativeToolCalls
     val brainSummarizer: LlmClient get() = brainLlm
     val brainNativeToolCalls: Boolean
+    // Opt in only for routine handoffs where a second adviser would delay the worker.
+    suspend fun limitStepAdvice(): Boolean = false
     fun brainToolSchemas(): List<ToolSchema>
     fun findBrainTool(name: String): T?
     fun brainSystemPrompt(): String
