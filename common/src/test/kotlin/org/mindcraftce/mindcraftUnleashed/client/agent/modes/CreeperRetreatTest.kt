@@ -13,10 +13,14 @@ class CreeperRetreatTest {
     fun incomingCreeperInterruptsAnExistingRouteAfterReleasingItsControls() = runBlocking {
         var approaching = false
         var released = false
+        var stopped = false
         val interrupted = withTimeout(2_000) {
             retreatUntilCreeper(
                 danger = { CombatTactics.urgentCreeper(if (approaching) 5.0 else 8.0, false, true, false) },
-                stopNavigation = { assertTrue(released) },
+                stopNavigation = {
+                    assertTrue(released)
+                    stopped = true
+                },
                 retreat = {
                     approaching = true
                     try {
@@ -28,7 +32,7 @@ class CreeperRetreatTest {
             )
         }
         assertTrue(interrupted)
-        assertTrue(released)
+        assertTrue(stopped)
     }
 
     @Test
