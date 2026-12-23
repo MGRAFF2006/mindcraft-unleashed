@@ -65,6 +65,27 @@ class SmeltToolTest {
     }
 
     @Test
+    fun missingTropicalFishDoesNotSendTheHelperBackForMoreSmeltingInput() {
+        val fish = Identifier.parse("tropical_fish")
+        val missing = requireNotNull(SmeltTool.missingInput(fish, directRequest = true, autoEat = true))
+        assertEquals(ToolStatus.FAILED, missing.status)
+        assertEquals(ToolCodes.SMELT_FAILED, missing.code)
+        assertTrue("Auto-eat" in missing.text && "cod or salmon" in missing.text)
+        assertFalse("Auto-eat" in requireNotNull(SmeltTool.missingInput(fish, true, false)).text)
+        assertNull(SmeltTool.missingInput(fish, directRequest = false, autoEat = true))
+        for (item in listOf("mod:tropical_fish", "cod", "salmon", "raw_iron"))
+            assertNull(SmeltTool.missingInput(Identifier.parse(item), true, true))
+    }
+
+    @Test
+    fun unresolvedTropicalFishAdvicePreservesTheAcquisitionBlocker() {
+        assertEquals("Custom pack note", ObtainTool.unavailableAdvice(Identifier.parse("mod:tropical_fish"), "Custom pack note"))
+        val advice = ObtainTool.unavailableAdvice(Identifier.parse("tropical_fish"), "Custom pack note")
+        assertTrue("eaten raw" in advice && "safe bank" in advice && "cod or salmon" in advice)
+        assertTrue(advice.endsWith("Custom pack note"))
+    }
+
+    @Test
     fun acceptsOnlyTheExactInventoryLabelOfAHeldItem() {
         val chicken = Identifier.parse("chicken")
         fun resolve(name: String) = SmeltTool.inventoryLabel(name) {
