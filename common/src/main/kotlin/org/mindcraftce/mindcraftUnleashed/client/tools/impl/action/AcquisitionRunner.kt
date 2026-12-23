@@ -40,3 +40,20 @@ internal suspend fun runAcquisition(
         }
     }
 }
+
+// Making the prerequisite pickaxes can consume the sticks the outer recipe counted on.
+internal suspend fun prepareDiamondHandles(
+    material: Identifier,
+    target: CraftStep?,
+    plan: suspend (Identifier, Int) -> CraftPlanner.Plan,
+    gather: suspend (Identifier, Int) -> String?
+): String? {
+    if (material != Identifier.parse("diamond") || target?.item != Identifier.parse("diamond_pickaxe")) return null
+    suspend fun missingWood() = (plan(target.item, target.count) as? CraftPlanner.Plan.Insufficient)
+        ?.missing?.entries?.firstOrNull { it.key.namespace == Identifier.DEFAULT_NAMESPACE && it.key.path.endsWith("_log") }
+
+    val (wood, count) = missingWood() ?: return null
+    gather(wood, count)?.let { return it }
+    val missing = missingWood() ?: return null
+    return "Still missing ${missing.value} ${idString(missing.key)} for ${idString(target.item)} before mining diamonds."
+}

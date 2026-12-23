@@ -303,7 +303,7 @@ object ObtainTool : TypedTool {
         return when (strategy) {
             is AcquisitionStrategy.Smelt ->
                 smeltLeaf(agent, planner, id, strategy.input, remaining, log, depth, pendingSteps)
-            is AcquisitionStrategy.Mine -> mineLeaf(agent, id, strategy, remaining, log, depth)
+            is AcquisitionStrategy.Mine -> mineLeaf(agent, planner, id, strategy, remaining, log, depth, pendingSteps.lastOrNull())
             is AcquisitionStrategy.Farm -> farmLeaf(agent, id, strategy, log)
             is AcquisitionStrategy.Hunt -> huntLeaf(agent, id, strategy, remaining, log, depth)
             is AcquisitionStrategy.Fish -> fishLeaf(agent, id, remaining, log, depth)
@@ -423,11 +423,13 @@ object ObtainTool : TypedTool {
 
     private suspend fun mineLeaf(
         agent: Agent,
+        planner: CraftPlanner,
         id: Identifier,
         strategy: AcquisitionStrategy.Mine,
         n: Int,
         log: MutableList<String>,
-        depth: Int
+        depth: Int,
+        target: CraftStep?
     ): String? {
         val firstBlock = strategy.blocks.first()
         val check = MiningRequirements.check(agent, firstBlock)
@@ -441,6 +443,20 @@ object ObtainTool : TypedTool {
             if (MiningRequirements.check(agent, firstBlock).requiredTool != null) {
                 return "cannot mine $firstBlock for ${id.path}: needs ${check.requiredTool} and " +
                     "obtaining a $tier failed: ${sub.blocker ?: sub.firstLine()}"
+            }
+            if (target != null && sub.status == ToolStatus.OK &&
+                onMainThread { agent.activeSurvivalHelper() && agent.config.behavior.fastMacros }) {
+                val player = agent.client.player
+                val directive = agent.currentDirective
+                fun stillActive() = agent.client.player === player && agent.currentDirective === directive &&
+                    agent.activeSurvivalHelper() && agent.config.behavior.fastMacros
+                prepareDiamondHandles(id, target, plan = { item, count ->
+                    onMainThread { planner.plan(item, count) }
+                }) { wood, count ->
+                    if (!onMainThread { stillActive() }) return@prepareDiamondHandles "Handle preparation interrupted."
+                    acquireLeaf(agent, planner, wood, count, log, depth + 1)
+                        ?: if (!onMainThread { stillActive() }) "Handle preparation interrupted." else null
+                }?.let { return it }
             }
         }
 
