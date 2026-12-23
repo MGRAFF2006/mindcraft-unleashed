@@ -13,41 +13,53 @@ import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
 
 class BucketToolSemanticsTest {
 
+    private fun advice(name: String, target: String?, missingItem: Boolean = false, blocker: String? = null) =
+        PlaceBlockTool.fluidAdvice(Identifier.parse(name), target?.let(Identifier::parse), missingItem,
+            { id -> mapOf("minecraft:water_bucket" to 1, "minecraft:obsidian" to 3)[id.toString()] ?: 0 },
+            { blocker })
+
     @Test
     fun rawFluidNamesAndFilledBucketsGetTheSamePlacementAdvice() {
-        val water = Identifier.parse("water_bucket")
         for (name in listOf("water", "minecraft:water", "water_bucket", "minecraft:water_bucket")) {
-            assertEquals(water, PlaceBlockTool.fluidBucket(Identifier.parse(name)))
+            val result = requireNotNull(advice(name, "stone"))
+            assertEquals(ToolStatus.FAILED, result.status)
+            assertTrue("You have water_bucket" in result.text)
+            assertTrue("useItemOnBlock(item=\"water_bucket\"" in result.text)
         }
-        assertEquals(Identifier.parse("lava_bucket"), PlaceBlockTool.fluidBucket(Identifier.parse("lava")))
-        for (name in listOf("other:water", "other:lava_bucket", "bucket", "powder_snow_bucket", "ice")) {
-            assertNull(PlaceBlockTool.fluidBucket(Identifier.parse(name)))
-        }
-        val pour = PlaceBlockTool.fluidAdvice(water, held = true, missingItem = false, obsidianHeld = null, blocker = null)
-        assertEquals(ToolStatus.FAILED, pour.status)
-        assertTrue("You have water_bucket" in pour.text)
-        assertTrue("useItemOnBlock(item=\"water_bucket\"" in pour.text)
-        val missing = PlaceBlockTool.fluidAdvice(water, held = false, missingItem = false, obsidianHeld = null, blocker = null)
+        val missing = requireNotNull(advice("lava", null))
         assertFalse("You have" in missing.text)
+        assertTrue("lava_bucket" in missing.text)
+        for (name in listOf("other:water", "other:lava_bucket", "bucket", "powder_snow_bucket", "ice")) {
+            assertNull(advice(name, "lava"))
+        }
     }
 
     @Test
     fun fluidMistakesAtLavaPreserveRecoveryBeforeSuggestingAnotherTrip() {
-        val water = Identifier.parse("water_bucket")
         val unsafe = requireNotNull(ObtainTool.lavaTripBlocker(6, 20f, -54, canEat = false, full = false))
-        val blocked = PlaceBlockTool.fluidAdvice(water, held = true, missingItem = false, obsidianHeld = 3, blocker = unsafe)
+        val blocked = requireNotNull(advice("water", "lava", blocker = unsafe))
         assertEquals(ToolStatus.BLOCKED, blocked.status)
         assertEquals(unsafe, blocked.blocker)
         assertTrue("You have water_bucket" in blocked.text)
         assertFalse("obtain(" in blocked.text)
         assertFalse("useItemOnBlock(" in blocked.text)
-        val retry = PlaceBlockTool.fluidAdvice(water, held = true, missingItem = false, obsidianHeld = 3, blocker = null)
+        val retry = requireNotNull(advice("water_bucket", "obsidian"))
         assertTrue("obtain(item=\"obsidian\",count=4)" in retry.text)
-        val ambiguous = PlaceBlockTool.fluidAdvice(Identifier.parse("lava_bucket"),
-            held = false, missingItem = true, obsidianHeld = 3, blocker = unsafe)
+        val ambiguous = requireNotNull(advice("lava", "lava", missingItem = true, blocker = unsafe))
         assertEquals(unsafe, ambiguous.blocker)
         assertTrue("item field" in ambiguous.text)
         assertFalse("lava_bucket" in ambiguous.text)
+    }
+
+    @Test
+    fun placingInventoryObsidianInLavaWouldSpendTheReserve() {
+        val result = requireNotNull(advice("obsidian", "lava"))
+        assertFalse(result.succeeded)
+        assertTrue("cannot be dug out" in result.text)
+        assertTrue("count=4" in result.text)
+        assertNull(advice("obsidian", "air"))
+        assertNull(advice("obsidian", null))
+        assertNull(advice("cobblestone", "lava"))
     }
 
     @Test

@@ -43,27 +43,27 @@ object PlaceBlockTool : TypedTool {
     )
     override val isAction = true
 
+    private val OBSIDIAN = Identifier.parse("obsidian")
+    private val LAVA = Identifier.parse("lava")
+
     // A worker can confuse the target fluid with the item to hold. Never infer a pour from either.
     internal suspend fun fluidRefusal(
         agent: Agent, id: Identifier, args: Map<String, Any?>, missingItem: Boolean = false,
     ): ToolResult? {
-        val bucket = fluidBucket(id) ?: return null
+        if (id != OBSIDIAN && fluidBucket(id) == null) return null
         return onMainThread {
-            if (!agent.inventoryOps.privateSurvivalHelper()) return@onMainThread null
+            if (!agent.inventoryOps.privateSurvivalHelper() || !agent.config.behavior.fastMacros) return@onMainThread null
             val world = agent.client.level ?: return@onMainThread null
             val target = args.coordsArg()?.let { (x, y, z) -> BlockPos(x, y, z) }
                 ?.takeIf { world.hasChunkAt(it) }
                 ?.let { BuiltInRegistries.BLOCK.getKey(world.getBlockState(it).block) }
-            val obsidianTrip = target != null && ObtainTool.lavaDestination(target)
-            fluidAdvice(
-                bucket, held = !missingItem && agent.inventoryOps.countItem(bucket) > 0, missingItem = missingItem,
-                obsidianHeld = if (obsidianTrip) agent.inventoryOps.countItem(Identifier.parse("obsidian")) else null,
-                blocker = if (obsidianTrip) ObtainTool.helperTripBlocker(agent) else null,
-            )
+            fluidAdvice(id, target, missingItem, agent.inventoryOps::countItem) {
+                ObtainTool.helperTripBlocker(agent)
+            }
         }
     }
 
-    internal fun fluidBucket(id: Identifier): Identifier? {
+    private fun fluidBucket(id: Identifier): Identifier? {
         if (id.namespace != Identifier.DEFAULT_NAMESPACE) return null
         return when (id.path) {
             "water", "water_bucket" -> Identifier.parse("water_bucket")
@@ -73,18 +73,26 @@ object PlaceBlockTool : TypedTool {
     }
 
     internal fun fluidAdvice(
-        bucket: Identifier, held: Boolean, missingItem: Boolean, obsidianHeld: Int?, blocker: String?,
-    ): ToolResult {
+        id: Identifier, target: Identifier?, missingItem: Boolean,
+        count: (Identifier) -> Int, tripBlocker: () -> String?,
+    ): ToolResult? {
+        val bucket = fluidBucket(id)
         val issue = when {
+            id == OBSIDIAN && target == LAVA && !missingItem ->
+                "Lava cannot be dug out. Placing obsidian spends a block from your inventory."
+            bucket == null -> return null
             missingItem -> "useItemOnBlock needs an item ID in the item field. Specify the target with x, y, z."
-            held -> "You have ${bucket.path}. placeBlock cannot pour fluids."
+            count(bucket) > 0 -> "You have ${bucket.path}. placeBlock cannot pour fluids."
             else -> "placeBlock cannot pour fluids. Pouring requires ${bucket.path}."
         }
-        if (blocker != null) return ToolResult.blocked("$issue $blocker", blocker, ToolCodes.BLOCKED)
         val next = when {
-            obsidianHeld != null -> "For one more obsidian, use obtain(item=\"obsidian\",count=${ObtainTool.obsidianTarget(obsidianHeld, 1)}). Avoid flooding the pool."
+            target != null && ObtainTool.lavaDestination(target) -> {
+                tripBlocker()?.let { return ToolResult.blocked("$issue $it", it, ToolCodes.BLOCKED) }
+                val total = ObtainTool.obsidianTarget(count(OBSIDIAN), 1)
+                "For one more obsidian, use obtain(item=\"obsidian\",count=$total). Avoid flooding the pool."
+            }
             missingItem -> "To pour, specify a filled bucket and click an adjacent solid block face."
-            else -> "Use useItemOnBlock(item=\"${bucket.path}\",x,y,z,face=...) on an adjacent solid block."
+            else -> "Use useItemOnBlock(item=\"${requireNotNull(bucket).path}\",x,y,z,face=...) on an adjacent solid block."
         }
         return ToolResult.failed("$issue $next", ToolCodes.BAD_ARGS)
     }
