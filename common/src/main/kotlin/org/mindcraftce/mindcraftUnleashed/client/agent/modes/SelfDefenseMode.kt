@@ -189,14 +189,17 @@ class SelfDefenseMode : Mode {
         val player = agent.client.player ?: return
         val nearestType = seen.minByOrNull { it.distance }?.type ?: "hostile"
         BrainEventBus.emit("flee", mapOf("from" to nearestType, "reason" to reason))
-        val (detail, here, fleeVec) = onMainThread {
+        val context = currentCoroutineContext()
+        val generation = agent.brain.currentGeneration()
+        val (here, fleeVec) = onMainThread {
+            if (!context.isActive || player !== agent.client.player || !player.isAlive) return@onMainThread null
             val summary = "HP ${player.health.toInt()}/${player.maxHealth.toInt()}, armor ${player.armorValue}, " +
                 "food ${player.foodData.foodLevel}/20, weaponScore ${agent.inventoryOps.bestWeaponScore()}, " +
                 "threats: ${seen.joinToString { "${if (it.baby) "baby " else ""}${it.type} (${it.distance.toInt()}m)" }}"
             val vec = Threats.fleeVector(mobs.map { (it.x - player.x) to (it.z - player.z) })
-            Triple(summary, player.blockPosition(), vec)
-        }
-        agent.onCombatAlert(reason = reason, detail = detail)
+            if (generation == agent.brain.currentGeneration()) agent.onCombatAlert(reason, summary)
+            player.blockPosition() to vec
+        } ?: return
         val spot = safeSpot(agent, here, fleeVec)
         if (spot != null) {
             agent.navigation.goTo(spot, 12_000)

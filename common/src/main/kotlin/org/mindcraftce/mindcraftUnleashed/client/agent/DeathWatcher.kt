@@ -45,7 +45,9 @@ class DeathWatcher(private val agent: Agent) {
     // latest death broadcast, can come a bit before or after health hits 0
     @Volatile private var lastOwnDeath: Pair<Long, ParsedDeath>? = null
 
-    private class Recovery(val death: DeathRecord, val directive: TaskDirective, val deadlineAt: Long)
+    internal class Recovery(val death: DeathRecord, val directive: TaskDirective, val deadlineAt: Long) {
+        fun owns(record: DeathRecord, current: TaskDirective?) = death === record && directive === current
+    }
 
     @Volatile private var recovery: Recovery? = null
 
@@ -221,13 +223,17 @@ class DeathWatcher(private val agent: Agent) {
             agent.onSystemEvent("SYSTEM", "$died $objective. $briefing")
             return
         }
-        agent.submitDirective(TaskDirective(objective, briefing))
-        recovery = agent.currentDirective?.let { Recovery(record, it, deadlineAt) }
+        // Bind the normalized directive under the assignment lock. A retask can win before submission returns.
+        agent.submitRoutine(TaskDirective(objective, briefing)) { next ->
+            recovery = Recovery(record, next, deadlineAt)
+            null
+        }
+        val assigned = recovery ?: return
+        if (!assigned.owns(record, agent.currentDirective)) return
         // cancel actions started after respawn, they belong to the replaced directive
         agent.actionManager.interrupt()
         // A chat reaction on the same local model can stall the worker while drops despawn.
         if (agent.config.behavior.fastMacros && sharesRecoveryModel(agent.config, agent.llmConfig, agent.taskLlmConfig)) {
-            val assigned = recovery ?: return
             val generation = agent.brain.currentGeneration()
             val quiet = onMainThread { agent.inventoryOps.privateSurvivalHelper() }
             // Stop, reset or a replacement during the check invalidates either notification.
@@ -244,6 +250,16 @@ class DeathWatcher(private val agent: Agent) {
     private fun Recovery.inFlight() = agent.currentDirective === directive && System.currentTimeMillis() < deadlineAt
 
     val recoveryInFlight: Boolean get() = recovery?.inFlight() == true
+
+    // A long return through unloaded chunks can outlast the estimated despawn time.
+    // Use the actual assignment here without extending the recovery deadline or blocking retasks.
+    internal fun canNoteRetreat(): Boolean {
+        val assigned = recovery ?: return false
+        val player = client.player ?: return false
+        return agent.config.behavior.brainEnabled && agent.config.behavior.fastMacros &&
+            agent.inventoryOps.privateSurvivalHelper() && sharesRecoveryModel(agent.config, agent.llmConfig, agent.taskLlmConfig) &&
+            busyRecovering(assigned.directive, agent.currentDirective, agent.isProcessing, player.health, player.foodData.foodLevel)
+    }
 
     fun recoveryStatus(): String? {
         val r = recovery?.takeIf { it.inFlight() } ?: return null
@@ -297,6 +313,10 @@ class DeathWatcher(private val agent: Agent) {
 
     companion object {
         private const val CAUSE_WINDOW_MS = 2_000L
+
+        internal fun busyRecovering(
+            assigned: TaskDirective, current: TaskDirective?, processing: Boolean, health: Float, food: Int
+        ) = assigned === current && processing && health >= 14f && food >= 8
 
         internal fun sharesRecoveryModel(config: MindcraftConfig, brain: LlmConfig, worker: LlmConfig): Boolean =
             !config.brainModelSelection.enabled && !config.modelSelection.enabled &&
