@@ -536,6 +536,7 @@ object ObtainTool : TypedTool {
             val r = HuntEntityTool.perform(agent, mapOf("entityType" to entity, "count" to 1, "maxLegs" to 3))
             log += "hunt $entity (for ${id.path}): ${r.firstLine()}"
 
+            if (r.status == ToolStatus.CANCELLED) return r.text
             if (r.code == ToolCodes.NOT_FOUND || r.code == ToolCodes.BLOCKED) {
                 val helper = onMainThread { agent.activeSurvivalHelper() }
                 huntSearchStop(strategy, ++consecutiveNotFound, r, helper)?.let { return it }
