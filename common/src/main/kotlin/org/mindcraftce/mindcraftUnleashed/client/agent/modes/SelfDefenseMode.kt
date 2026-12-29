@@ -62,7 +62,8 @@ internal suspend fun retreatUntilCreeper(
 internal fun defenseCandidate(mob: Mob, player: LocalPlayer, local: Boolean): Boolean {
     if (!mob.isAlive || mob.isDeadOrDying) return false
     if (!local) return mob is Monster
-    if (mob !is Monster && !(mob is Slime && mob.type == EntityType.SLIME && mob.size > 1)) return false
+    if (mob !is Monster && mob.type.category != MobCategory.MONSTER) return false
+    if (mob is Slime && mob.type == EntityType.SLIME && mob.isTiny) return false
     if (mob.type == EntityType.SPIDER && !mob.isAggressive && player.lastHurtByMob !== mob) return false
     return (mob is Creeper && (mob.swellDir > 0 || mob.getSwelling(1f) > 0f)) || player.hasLineOfSight(mob)
 }
@@ -173,22 +174,25 @@ class SelfDefenseMode : Mode {
                             if (outcome.startsWith("Retreating:")) {
                                 val after = onMainThread { scanThreats(agent, player, world) }
                                 val reason = outcome.removePrefix("Retreating:").trim()
-                                if (after.mobs.isNotEmpty()) executeFlee(agent, after.mobs, after.seen, reason)
+                                if (after.mobs.isNotEmpty()) executeFlee(agent, after, reason)
                             }
                         }
                         is Threats.Response.Flee -> {
-                            executeFlee(agent, snap.mobs, snap.seen, response.reason)
+                            executeFlee(agent, snap, response.reason)
                         }
                         Threats.Response.Ignore -> {}
                     }
                 }
                 // yield to any combat action the task started so keys don't conflict
                 while (reaction.isActive) {
-                    if (agent.actionManager.currentAction in COMBAT_ACTIONS) {
+                    // An older chase can still be active when the model pauses combat or starts a goal.
+                    val staleChase = !snap.local && snap.response is Threats.Response.Fight &&
+                        onMainThread { agent.localDefense() || !isEnabled(agent.config.behavior) }
+                    if (staleChase || agent.actionManager.currentAction in COMBAT_ACTIONS) {
                         reaction.cancel()
                         break
                     }
-                    delay(100)
+                    delay(50)
                 }
             }
         } finally {
@@ -228,7 +232,7 @@ class SelfDefenseMode : Mode {
                 if (!current()) return@onMainThread null
                 val scan = scanThreats(agent, player, world)
                 if (scan.response is Threats.Response.Flee) return@onMainThread scan
-                if (scan.response !is Threats.Response.Fight || scan.mobs.singleOrNull() !== target)
+                if (scan.response !is Threats.Response.Fight || scan.mobs[scan.response.target] !== target)
                     return@onMainThread null
                 if (tick == 99) return@onMainThread scan.copy(response = Threats.Response.Flee(0, "fight taking too long"))
                 val keys = agent.client.options
@@ -246,7 +250,7 @@ class SelfDefenseMode : Mode {
                             agent.inventoryOps.selectIfReady(player.inventory.getItem(best).itemId, ::ready)
                         } else if (ready() && player.getAttackStrengthScale(0.5f) >= 1f &&
                             agent.combat.withinMeleeReach(player, target) && agent.combat.strike(target)) {
-                            BrainEventBus.emit("counterattack", mapOf("target" to scan.seen.single().type))
+                            BrainEventBus.emit("counterattack", mapOf("target" to scan.seen[scan.response.target].type))
                         }
                     } finally {
                         lock.unlock()
@@ -256,14 +260,16 @@ class SelfDefenseMode : Mode {
             } ?: return
             val response = refreshed.response
             if (response is Threats.Response.Flee) {
-                executeFlee(agent, refreshed.mobs, refreshed.seen, response.reason)
+                executeFlee(agent, refreshed, response.reason)
                 return
             }
             delay(50)
         }
     }
 
-    private suspend fun executeFlee(agent: Agent, mobs: List<Mob>, seen: List<Threats.Seen>, reason: String) {
+    private suspend fun executeFlee(agent: Agent, scan: ThreatScan, reason: String) {
+        val mobs = scan.mobs
+        val seen = scan.seen
         val player = agent.client.player ?: return
         val nearestType = seen.minByOrNull { it.distance }?.type ?: "hostile"
         BrainEventBus.emit("flee", mapOf("from" to nearestType, "reason" to reason))
@@ -277,7 +283,7 @@ class SelfDefenseMode : Mode {
             val vec = Threats.fleeVector(mobs.map { (it.x - player.x) to (it.z - player.z) })
             if (generation == agent.brain.currentGeneration()) {
                 val routine = agent.assistsActive() && agent.currentDirective != null && agent.isProcessing &&
-                    agent.assists.noteOnly(player.health, player.foodData.foodLevel, seen)
+                    agent.assists.noteOnly(player.health, player.foodData.foodLevel, seen, scan.isolatedAndUnarmed)
                 agent.onCombatAlert(reason, summary, routine)
             }
             player.blockPosition() to vec
@@ -350,6 +356,7 @@ class SelfDefenseMode : Mode {
         val seen: List<Threats.Seen>,
         val response: Threats.Response,
         val local: Boolean,
+        val isolatedAndUnarmed: Boolean = false,
     )
 
     private fun scanThreats(
@@ -372,21 +379,31 @@ class SelfDefenseMode : Mode {
         val weaponScore = agent.inventoryOps.bestWeaponScore()
         val hasShield = player.getItemBySlot(EquipmentSlot.OFFHAND).let { !it.isEmpty && it.itemId == SHIELD }
         if (local) {
-            val threats = seen.indices.filter {
-                CloseDefense.relevant(seen[it], weaponScore, player.armorValue, player.health)
+            // Keep the entire hostile scan for escape, healing and alerts. Only the decision
+            // to stand and fight can discount distant backup.
+            val hostile = seen.indices.filter { Threats.threatens(seen[it]) }
+            val mobs = hostile.map { near[it] }
+            val active = hostile.map { seen[it] }
+            val relevant = active.indices.filter {
+                CloseDefense.relevant(active[it], weaponScore, player.armorValue, player.health)
             }
-            val mobs = threats.map { near[it] }
-            val active = threats.map { seen[it] }
-            val target = mobs.singleOrNull()
+            val target = relevant.singleOrNull()?.let { mobs[it] }
+            val equipped = target != null && (!target.mainHandItem.isEmpty || !target.offhandItem.isEmpty ||
+                EquipGearMode.ARMOR_SUFFIX.keys.any { !target.getItemBySlot(it).isEmpty })
             val response = CloseDefense.decide(
-                active, player.health, player.foodData.foodLevel, weaponScore, world.difficulty == Difficulty.HARD,
+                relevant.map { active[it] }, player.health, player.foodData.foodLevel, weaponScore, world.difficulty == Difficulty.HARD,
                 safe = target != null && safeCounter(player, world, target, weaponScore < 200),
-                armoredOrArmed = target != null && (!target.mainHandItem.isEmpty || !target.offhandItem.isEmpty ||
-                    EquipGearMode.ARMOR_SUFFIX.keys.any { !target.getItemBySlot(it).isEmpty }),
+                armoredOrArmed = equipped,
                 inReach = target != null && agent.combat.withinMeleeReach(player, target),
                 paused = agent.assists.paused(Feature.COMBAT),
             )
-            return ThreatScan(mobs, active, response, local = true)
+            val mapped = when (response) {
+                is Threats.Response.Fight -> response.copy(target = relevant[response.target])
+                is Threats.Response.Flee -> response.copy(from = relevant[response.from])
+                Threats.Response.Ignore -> response
+            }
+            return ThreatScan(mobs, active, mapped, local = true,
+                isolatedAndUnarmed = active.size == 1 && target != null && !equipped && !target.hasCustomName())
         }
         val response = Threats.assess(
             seen = seen,

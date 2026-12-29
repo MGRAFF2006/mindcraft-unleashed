@@ -27,12 +27,12 @@ internal class SurvivalAssists(private val clock: () -> Long = { System.nanoTime
     fun localDefense(hasGoal: Boolean) = hasGoal || paused(Feature.COMBAT)
 
     // Classify at the start of a retreat. A second encounter follows the normal alert path.
-    @Synchronized fun noteOnly(health: Float, food: Int, threats: List<Threats.Seen>): Boolean {
+    @Synchronized fun noteOnly(health: Float, food: Int, threats: List<Threats.Seen>, isolatedAndUnarmed: Boolean): Boolean {
         val now = clock()
         val previous = lastRetreat
         lastRetreat = now
         val mob = threats.singleOrNull() ?: return false
-        if (mob.baby || mob.type !in setOf("zombie", "zombie_villager", "spider", "slime")) return false
+        if (!isolatedAndUnarmed || mob.baby || mob.type !in setOf("zombie", "zombie_villager", "spider", "slime")) return false
         return !paused(Feature.QUIET) && health >= 16f && food >= 14 &&
             (previous == null || now - previous >= 30_000L)
     }

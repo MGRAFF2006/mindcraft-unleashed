@@ -1105,7 +1105,7 @@ class Agent(
         val now = System.currentTimeMillis()
         if (now - lastCombatAlertAt < COMBAT_ALERT_COOLDOWN_MS) return
         val message = "Combat retreat ($reason): $detail. Consider gearing up (weapon, shield, armor), eating, or taking shelter before continuing."
-        if (routine || deathWatcher.canNoteRetreat()) {
+        if (routine || (!assists.paused(SurvivalAssists.Feature.QUIET) && deathWatcher.canNoteRetreat())) {
             // A later emergency must still be able to wake the Brain during this cooldown.
             if (now - lastRetreatNoteAt >= COMBAT_ALERT_COOLDOWN_MS) {
                 lastRetreatNoteAt = now

@@ -36,25 +36,27 @@ class SurvivalAssistsTest {
 
     @Test fun suppressOnlyIsolatedHealthyRetreats() {
         val ordinary = listOf(Seen("zombie", 3.0))
-        assertTrue(assists.noteOnly(20f, 18, ordinary))
+        assertTrue(assists.noteOnly(20f, 18, ordinary, true))
         now += 8_000
-        assertFalse(assists.noteOnly(20f, 18, ordinary))
+        assertFalse(assists.noteOnly(20f, 18, ordinary, true))
         now += 31_000
         for (type in listOf("creeper", "warden", "ravager", "skeleton", "witch", "unknown")) {
-            assertFalse(assists.noteOnly(20f, 18, listOf(Seen(type, 3.0))))
+            assertFalse(assists.noteOnly(20f, 18, listOf(Seen(type, 3.0)), true))
             now += 31_000
         }
         now += 31_000
-        assertFalse(assists.noteOnly(20f, 18, ordinary + ordinary))
+        assertFalse(assists.noteOnly(20f, 18, ordinary + ordinary, true))
         now += 31_000
-        assertFalse(assists.noteOnly(10f, 18, ordinary))
+        assertFalse(assists.noteOnly(20f, 18, ordinary, isolatedAndUnarmed = false))
         now += 31_000
-        assertFalse(assists.noteOnly(20f, 5, ordinary))
+        assertFalse(assists.noteOnly(10f, 18, ordinary, true))
+        now += 31_000
+        assertFalse(assists.noteOnly(20f, 5, ordinary, true))
         now += 31_000
         assists.update(Feature.QUIET, "pause")
-        assertFalse(assists.noteOnly(20f, 18, ordinary))
+        assertFalse(assists.noteOnly(20f, 18, ordinary, true))
         assists.reset()
-        assertTrue(assists.noteOnly(20f, 18, ordinary))
+        assertTrue(assists.noteOnly(20f, 18, ordinary, true))
     }
 
     @Test fun brainAndWorkerSeeTheSameSessionTool() {
