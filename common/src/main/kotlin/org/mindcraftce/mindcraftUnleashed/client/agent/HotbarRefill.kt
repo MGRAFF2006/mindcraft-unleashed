@@ -106,7 +106,7 @@ internal class HotbarRefill {
             val from = inv.getItem(source).copy()
             game.handleContainerInput(menu.containerId, source, hotbar, ContainerInput.SWAP, player)
             if (inv.getItem(source).isEmpty && ItemStack.matches(from, inv.getItem(hotbar)))
-                BrainEventBus.emit("hotbar_refill", mapOf("item" to from.itemId.path, "slot" to hotbar))
+                BrainEventBus.emit("hotbar_refill", mapOf("item" to from.itemId.path, "slot" to hotbar.toString()))
         } finally {
             lock.unlock()
         }
