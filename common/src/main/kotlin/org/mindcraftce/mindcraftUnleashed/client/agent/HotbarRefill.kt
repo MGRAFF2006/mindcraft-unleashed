@@ -44,7 +44,7 @@ internal class HotbarRefill {
             if (isDamageableItem) maxDamage - damageValue else null)
     }
 
-    fun reset() {
+    @Synchronized fun reset() {
         owner = null
         directive = null
         last = null
@@ -71,7 +71,7 @@ internal class HotbarRefill {
         return null
     }
 
-    fun tick(agent: Agent) {
+    @Synchronized fun tick(agent: Agent) {
         val client = agent.client
         val player = client.player ?: return reset()
         val game = client.gameMode ?: return reset()

@@ -1,6 +1,7 @@
 package org.mindcraftce.mindcraftUnleashed.client.agent.modes
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.mindcraftce.mindcraftUnleashed.client.skills.Threats.Response
@@ -15,6 +16,17 @@ class CloseDefenseTest {
         listOfNotNull(Seen(type, distance, baby = baby), extra), health, food, weapon, hard,
         safe, equipped, distance <= 3, paused,
     )
+
+    @Test fun onlyWellGearedHelpersCanDiscountDistantSlowBackup() {
+        val backup = Seen("zombie", 9.0)
+        assertFalse(CloseDefense.relevant(backup, 304, 10, 20f))
+        assertTrue(CloseDefense.relevant(backup.copy(distance = 4.0), 304, 10, 20f))
+        assertTrue(CloseDefense.relevant(backup.copy(baby = true), 304, 10, 20f))
+        assertTrue(CloseDefense.relevant(backup.copy(type = "skeleton"), 304, 10, 20f))
+        assertTrue(CloseDefense.relevant(backup.copy(type = "creeper"), 304, 10, 20f))
+        assertTrue(CloseDefense.relevant(backup, 304, 0, 20f))
+        assertTrue(CloseDefense.relevant(backup.copy(distance = 14.0), 0, 0, 20f))
+    }
 
     @Test fun armedHelperCountersLoneAttackersButNeverPursues() {
         for (type in listOf("slime", "zombie", "spider", "husk", "drowned")) {
@@ -40,6 +52,7 @@ class CloseDefenseTest {
 
     @Test fun onlyPlainAdultZombiesQualifyForAnUnarmedCounter() {
         assertEquals(Response.Fight(0), decide(weapon = 0))
+        assertTrue(decide(weapon = 0, extra = Seen("zombie", 14.0)) is Response.Flee)
         assertTrue(decide(weapon = 0, equipped = true) is Response.Flee)
         assertTrue(decide(weapon = 0, hard = true) is Response.Flee)
         assertTrue(decide(weapon = 0, baby = true) is Response.Flee)

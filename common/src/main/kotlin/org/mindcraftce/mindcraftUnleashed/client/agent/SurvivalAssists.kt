@@ -1,5 +1,6 @@
 package org.mindcraftce.mindcraftUnleashed.client.agent
 
+import org.mindcraftce.mindcraftUnleashed.client.skills.Threats
 import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
 
 /** Per-session exceptions. Never enable a behavior disabled by the operator. */
@@ -23,12 +24,16 @@ internal class SurvivalAssists(private val clock: () -> Long = { System.nanoTime
         return "${feature.name.lowercase()} $state"
     }
 
-    // Only the first ordinary encounter is quiet. A pursuit or serious damage needs help.
-    @Synchronized fun noteOnly(health: Float, food: Int, threats: Int, urgent: Boolean): Boolean {
+    fun localDefense(hasGoal: Boolean) = hasGoal || paused(Feature.COMBAT)
+
+    // Classify at the start of a retreat. A second encounter follows the normal alert path.
+    @Synchronized fun noteOnly(health: Float, food: Int, threats: List<Threats.Seen>): Boolean {
         val now = clock()
         val previous = lastRetreat
         lastRetreat = now
-        return !paused(Feature.QUIET) && !urgent && threats == 1 && health >= 16f && food >= 14 &&
+        val mob = threats.singleOrNull() ?: return false
+        if (mob.baby || mob.type !in setOf("zombie", "zombie_villager", "spider", "slime")) return false
+        return !paused(Feature.QUIET) && health >= 16f && food >= 14 &&
             (previous == null || now - previous >= 30_000L)
     }
 
@@ -43,3 +48,6 @@ internal fun Agent.privateAssists() = config.behavior.fastMacros && config.behav
 
 internal fun Agent.assistsActive() = privateAssists() && !client.isPaused && !BrainEventBus.isPaused.get() &&
     client.player?.isAlive == true && goalManager.getActiveGoal() != null
+
+// A temporary combat pause also covers the gap between goals.
+internal fun Agent.localDefense() = privateAssists() && assists.localDefense(goalManager.getActiveGoal() != null)

@@ -7,6 +7,17 @@ internal object CloseDefense {
     private val melee = setOf("zombie", "husk", "drowned", "zombie_villager", "spider", "slime")
     private val archers = setOf("skeleton", "stray", "bogged")
 
+    // An equipped helper can finish the immediate threat while slower melee backup is distant.
+    // Always count ranged attackers, creepers and fast babies, and keep the full unarmed scan.
+    fun relevant(mob: Threats.Seen, weapon: Int, armor: Int, health: Float): Boolean {
+        if (!Threats.threatens(mob)) return false
+        if (weapon < 200) return true
+        if (!Threats.inRange(mob)) return false
+        val equipped = weapon >= 204
+        return !equipped || armor < 8 || health < 16f || mob.baby || mob.distance <= 6.0 ||
+            mob.type !in setOf("zombie", "husk", "zombie_villager")
+    }
+
     // A close counter never grants permission to follow a mob or to start a hunt.
     fun decide(
         seen: List<Threats.Seen>, health: Float, food: Int, weapon: Int, hard: Boolean,
@@ -20,7 +31,7 @@ internal object CloseDefense {
         if (!safe || mob.baby || health < 12f || food <= FoodPolicy.STARVING) return flee("unsafe close fight")
         if (weapon < 200) {
             if (!armoredOrArmed && Threats.canCounterUnarmed(seen, health, food, hard))
-                return Threats.Response.Fight(closest)
+                return if (mob.distance <= 4.5) Threats.Response.Fight(closest) else Threats.Response.Ignore
             return flee("no suitable weapon against ${mob.type}")
         }
         if (hard && health < 16f) return flee("low health on hard difficulty")

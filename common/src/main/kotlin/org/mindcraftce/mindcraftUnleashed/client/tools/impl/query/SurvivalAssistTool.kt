@@ -4,7 +4,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.agent.SurvivalAssists.Feature
-import org.mindcraftce.mindcraftUnleashed.client.agent.assistsActive
+import org.mindcraftce.mindcraftUnleashed.client.agent.privateAssists
+import org.mindcraftce.mindcraftUnleashed.client.tools.ToolRegistry
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.tools.TypedTool
 import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
@@ -23,6 +24,13 @@ object SurvivalAssistTool : TypedTool {
         ToolParameter("action", description = "Temporary override", enum = listOf("pause", "resume", "status")),
     )
 
+    // Game mode, LAN publication and operator settings can change without another join.
+    internal fun syncRegistration(enabled: Boolean) {
+        val existing = ToolRegistry.get(name)
+        if (enabled && existing == null) ToolRegistry.register(this)
+        if (!enabled && existing === this) ToolRegistry.unregister(name)
+    }
+
     override suspend fun perform(agent: Agent, args: Map<String, Any?>): ToolResult {
         val feature = Feature.entries.firstOrNull { it.name.lowercase() == args.stringArg("feature") }
             ?: return ToolResult.failed("Choose combat, refill or quiet.", ToolCodes.BAD_ARGS)
@@ -32,8 +40,9 @@ object SurvivalAssistTool : TypedTool {
         val player = agent.client.player
         return onMainThread {
             if (!context.isActive || generation != agent.brain.currentGeneration() ||
-                agent.client.player !== player || !agent.assistsActive())
-                return@onMainThread ToolResult.cancelled("Needs an active private survival goal.")
+                agent.client.player !== player || player?.isAlive != true || !agent.privateAssists() ||
+                agent.client.isPaused || BrainEventBus.isPaused.get())
+                return@onMainThread ToolResult.cancelled("Needs an unpaused private survival session.")
             val state = agent.assists.update(feature, action)
                 ?: return@onMainThread ToolResult.failed("Choose pause, resume or status.", ToolCodes.BAD_ARGS)
             if (action != "status") BrainEventBus.emit("survival_assist", mapOf("state" to state))

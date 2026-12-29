@@ -562,7 +562,9 @@ class Agent(
         sessionLogger.start()
         training.start()
         ToolRegistry.registerDefaults()
-        if (privateAssists()) ToolRegistry.register(SurvivalAssistTool)
+        assists.reset()
+        refill.reset()
+        SurvivalAssistTool.syncRegistration(privateAssists())
         if (!scriptEngine.available) listOf("runScript", "saveSkill", "scriptApi").forEach(ToolRegistry::unregister)
         val unsafe = config.unsafe
         if (!unsafe.http.enabled) ToolRegistry.unregister("httpRequest")
@@ -636,6 +638,7 @@ class Agent(
 
     fun tick() {
         deathWatcher.tick()
+        SurvivalAssistTool.syncRegistration(privateAssists())
         modeRunner.tick()
         if (assists.paused(SurvivalAssists.Feature.REFILL)) refill.reset() else refill.tick(this)
         idleLook.tick(client)
