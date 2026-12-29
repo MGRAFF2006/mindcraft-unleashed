@@ -1,7 +1,8 @@
 package org.mindcraftce.mindcraftUnleashed.client.agent.modes
 
 import net.minecraft.world.entity.EntityType
-import net.minecraft.world.entity.monster.Monster
+import net.minecraft.world.entity.Mob
+import org.mindcraftce.mindcraftUnleashed.client.agent.localDefense
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.skills.FoodPolicy
 import org.mindcraftce.mindcraftUnleashed.client.skills.Threats
@@ -42,10 +43,12 @@ class AutoEatMode : Mode {
     private fun hasCloseHostile(agent: Agent): Boolean {
         val player = agent.client.player ?: return false
         val world = agent.client.level ?: return false
+        val local = agent.localDefense()
         return world.entitiesForRendering().any { entity ->
-            if (entity !is Monster || !entity.isAlive || entity.isDeadOrDying) return@any false
-            if (entity.distanceToSqr(player) > HOSTILE_CLEARANCE_SQ) return@any false
-            val type = EntityType.getKey(entity.type).path
+            if (entity !is Mob || entity.distanceToSqr(player) > HOSTILE_CLEARANCE_SQ ||
+                !defenseCandidate(entity, player, local)) return@any false
+            val id = EntityType.getKey(entity.type)
+            val type = if (local && id.namespace != "minecraft") id.toString() else id.path
             Threats.threatens(Threats.Seen(type, entity.distanceTo(player).toDouble(), aggressive = entity.isAggressive || player.lastHurtByMob === entity))
         }
     }

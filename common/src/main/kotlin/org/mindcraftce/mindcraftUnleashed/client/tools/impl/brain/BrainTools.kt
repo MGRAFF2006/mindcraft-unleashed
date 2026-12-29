@@ -26,6 +26,7 @@ import org.mindcraftce.mindcraftUnleashed.client.tools.impl.query.ReportGapTool
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.query.ResumeGoalTool
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.query.ScanAreaTool
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.query.SetGoalTool
+import org.mindcraftce.mindcraftUnleashed.client.tools.impl.query.SurvivalAssistTool
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.unsafe.WebSearchTool
 import org.mindcraftce.mindcraftUnleashed.core.LenientJson
 import org.mindcraftce.mindcraftUnleashed.core.agent.ToolGrants
@@ -285,7 +286,7 @@ object BrainToolRegistry {
     init {
         listOf(
             DirectTaskTool, QuickActionTool, InjectNoteTool, StopTaskTool, SayTool, AdjustTrustTool, WaitTool,
-            SetPlaystyleTool, BasePlanTool,
+            SetPlaystyleTool, BasePlanTool, SurvivalAssistTool,
             SetGoalTool, AddSubGoalTool, GoalCompleteTool, GoalProgressTool, PauseGoalTool, ResumeGoalTool,
             EnvironmentTool, WebSearchTool, ScanAreaTool, InspectNetworkTool,
             ReportGapTool, KnowledgeTool, AskResearcherTool, RecipeTool, RememberTool, RecallTool, ForgetTool, PlanObtainTool, PlanStepTool,
@@ -313,6 +314,7 @@ object BrainToolRegistry {
         includeTrust: Boolean
     ) = when (t) {
         is WebSearchTool -> ToolRegistry.get(t.name) != null
+        is SurvivalAssistTool -> ToolRegistry.get(t.name) === t
         is BrainCaptureViewTool -> includeCaptureView
         is QuickActionTool -> includeQuickAction
         is AdjustTrustTool -> includeTrust
