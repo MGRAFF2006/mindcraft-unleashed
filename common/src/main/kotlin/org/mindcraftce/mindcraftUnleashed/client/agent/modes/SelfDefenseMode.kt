@@ -126,7 +126,8 @@ class SelfDefenseMode : Mode {
             .filterIsInstance<Mob>()
             .filter { it.distanceToSqr(player) <= HURT_RANGE_SQ && defenseCandidate(it, player, local) }
             .filter { mob ->
-                val type = EntityType.getKey(mob.type).path
+                val id = EntityType.getKey(mob.type)
+                val type = if (local && id.namespace != "minecraft") id.toString() else id.path
                 val aggressive = mob.isAggressive || player.lastHurtByMob === mob
                 Threats.threatens(Threats.Seen(type, mob.distanceTo(player).toDouble(), aggressive = aggressive))
             }
@@ -170,7 +171,13 @@ class SelfDefenseMode : Mode {
                                 defendInPlace(agent, player, world, snap.mobs[response.target])
                                 return@launch
                             }
-                            val outcome = agent.combat.attackUntilDead(snap.mobs[response.target], allowRetreat = true)
+                            val job = currentCoroutineContext()
+                            val outcome = agent.combat.attackUntilDead(snap.mobs[response.target], allowRetreat = true) {
+                                job.isActive && agent.client.player === player && agent.client.level === world &&
+                                    isEnabled(agent.config.behavior) && !agent.localDefense() &&
+                                    agent.actionManager.currentAction !in COMBAT_ACTIONS &&
+                                    !(agent.privateAssists() && (agent.client.isPaused || BrainEventBus.isPaused.get()))
+                            }
                             if (outcome.startsWith("Retreating:")) {
                                 val after = onMainThread { scanThreats(agent, player, world) }
                                 val reason = outcome.removePrefix("Retreating:").trim()
@@ -368,8 +375,9 @@ class SelfDefenseMode : Mode {
         val near = world.entitiesForRendering().filterIsInstance<Mob>()
             .filter { it.distanceTo(player) <= Threats.RANGED_RADIUS && defenseCandidate(it, player, local) }
         val seen = near.map { m ->
+            val id = EntityType.getKey(m.type)
             Threats.Seen(
-                type = EntityType.getKey(m.type).path,
+                type = if (local && id.namespace != "minecraft") id.toString() else id.path,
                 distance = m.distanceTo(player).toDouble(),
                 fusing = m is Creeper && (m.swellDir > 0 || m.getSwelling(1f) > 0f),
                 aggressive = m.isAggressive || player.lastHurtByMob === m,

@@ -11,10 +11,10 @@ internal object CloseDefense {
     // Always count ranged attackers, creepers and fast babies, and keep the full unarmed scan.
     fun relevant(mob: Threats.Seen, weapon: Int, armor: Int, health: Float): Boolean {
         if (!Threats.threatens(mob)) return false
-        if (weapon < 200) return true
+        if (weapon < 200 || mob.baby || mob.type == "creeper" || Threats.isRanged(mob.type)) return true
         if (!Threats.inRange(mob)) return false
         val equipped = weapon >= 204
-        return !equipped || armor < 8 || health < 16f || mob.baby || mob.distance <= 6.0 ||
+        return !equipped || armor < 8 || health < 16f || mob.distance <= 6.0 ||
             mob.type !in setOf("zombie", "husk", "zombie_villager")
     }
 

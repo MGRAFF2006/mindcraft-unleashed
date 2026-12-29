@@ -47,7 +47,8 @@ class AutoEatMode : Mode {
         return world.entitiesForRendering().any { entity ->
             if (entity !is Mob || entity.distanceToSqr(player) > HOSTILE_CLEARANCE_SQ ||
                 !defenseCandidate(entity, player, local)) return@any false
-            val type = EntityType.getKey(entity.type).path
+            val id = EntityType.getKey(entity.type)
+            val type = if (local && id.namespace != "minecraft") id.toString() else id.path
             Threats.threatens(Threats.Seen(type, entity.distanceTo(player).toDouble(), aggressive = entity.isAggressive || player.lastHurtByMob === entity))
         }
     }

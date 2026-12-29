@@ -174,13 +174,16 @@ class Combat(
         entity: Entity,
         chase: Chase? = null,
         allowRetreat: Boolean = false,
+        // Called on the client thread. An automatic chase can lose ownership after queuing a swing.
+        canContinue: () -> Boolean = { true },
     ): String = withCombatCleanup {
         val player = client.player ?: return@withCombatCleanup "Not connected"
         var target = entity
         if (chase?.inReachOnly == true && !onMainThread { withinMeleeReach(player, target) })
             return@withCombatCleanup "Target out of reach or out of sight"
+        if (!onMainThread(canContinue)) return@withCombatCleanup "Combat interrupted"
         prepareToFight(target)
-        if (target is Creeper) return@withCombatCleanup fightCreeper(target)
+        if (target is Creeper) return@withCombatCleanup fightCreeper(target, canContinue)
 
         val startTime = System.currentTimeMillis()
         val origin = onMainThread { player.blockPosition() }
@@ -192,7 +195,8 @@ class Combat(
 
         while (System.currentTimeMillis() - startTime < (chase?.totalMs ?: 60_000)) {
             val now = System.currentTimeMillis()
-            val snap = onMainThread { readTick(player, target) } ?: return@withCombatCleanup "Not connected"
+            val snap = onMainThread { if (canContinue()) readTick(player, target) else null }
+                ?: return@withCombatCleanup "Combat interrupted"
             if (snap.playerDead) return@withCombatCleanup "Player died"
             snap.targetGone?.let { return@withCombatCleanup it }
 
@@ -211,7 +215,7 @@ class Combat(
                             if (chase == null) {
                                 val next = reassess.mobs.getOrNull(response.target)
                                 if (next != null && next !== target) {
-                                    if (next is Creeper) return@withCombatCleanup fightCreeper(next)
+                                    if (next is Creeper) return@withCombatCleanup fightCreeper(next, canContinue)
                                     target = next
                                 }
                             }
@@ -238,7 +242,7 @@ class Combat(
                 when (CombatTactics.stationaryStep(snap.reachDist, snap.attackReach, snap.hasLos, snap.attackScale)) {
                     CombatTactics.Stationary.STOP -> return@withCombatCleanup "Target out of reach or out of sight"
                     CombatTactics.Stationary.WAIT -> Unit
-                    CombatTactics.Stationary.STRIKE -> onMainThread { strike(target) }
+                    CombatTactics.Stationary.STRIKE -> onMainThread { if (canContinue()) strike(target) }
                 }
                 delay(50)
                 continue
@@ -262,7 +266,7 @@ class Combat(
             val ranged = Threats.isRanged(snap.targetType)
             val needPath = !snap.hasLos || snap.feetDist > DIRECT_APPROACH_DIST || abs(snap.targetY - snap.playerY) > 1.5
             if (needPath && !(ranged && snap.hasLos && snap.feetDist <= 14.0)) {
-                baritoneApproach(target, 2)
+                baritoneApproach(target, 2, canContinue)
                 usedBaritone = true
                 delay(100)
                 continue
@@ -286,6 +290,7 @@ class Combat(
             )
 
             val attacked = onMainThread {
+                if (!canContinue()) return@onMainThread false
                 val im = client.gameMode ?: return@onMainThread false
                 applyMeleeAction(player, target, action, im)
             }
@@ -296,7 +301,7 @@ class Combat(
     }
 
     // hit creepers between fuse cycles and back off past CREEPER_SAFE to reset it
-    private suspend fun fightCreeper(creeper: Creeper): String {
+    private suspend fun fightCreeper(creeper: Creeper, canContinue: () -> Boolean = { true }): String {
         val player = client.player ?: return "Not connected"
         cancelOwnedBaritone()
         val startTime = System.currentTimeMillis()
@@ -304,6 +309,7 @@ class Combat(
         while (System.currentTimeMillis() - startTime < 60_000) {
             val now = System.currentTimeMillis()
             val state = onMainThread {
+                if (!canContinue()) return@onMainThread CreeperState(goneMsg = "Combat interrupted")
                 val goneMsg = gone(creeper)
                 if (goneMsg != null) return@onMainThread CreeperState(goneMsg = goneMsg)
                 if (player.isDeadOrDying) return@onMainThread CreeperState(goneMsg = "Player died")
@@ -323,6 +329,7 @@ class Combat(
                 state.fusing && state.dist < 3.5 && state.hasShield -> {
                     // blocking while facing a fusing creeper eats the blast if we can't get away
                     onMainThread {
+                        if (!canContinue()) return@onMainThread
                         player.aimAt(aimPoint(creeper))
                         client.options.keyUp.isDown = false
                         client.options.keyDown.isDown = safeStep(player.x - creeper.x, player.z - creeper.z)
@@ -334,6 +341,7 @@ class Combat(
                 }
                 (state.fusing && state.dist < CombatTactics.CREEPER_SAFE) || now < backOffUntil -> {
                     onMainThread {
+                        if (!canContinue()) return@onMainThread
                         client.options.keyUse.isDown = false
                         runFrom(creeper)
                     }
@@ -341,6 +349,7 @@ class Combat(
                 }
                 state.reachDist <= state.attackReach && state.hasLos && state.attackScale >= 1.0f -> {
                     onMainThread {
+                        if (!canContinue()) return@onMainThread
                         client.options.keyUse.isDown = false
                         approachEntity(creeper)
                         client.gameMode?.attack(player, creeper)
@@ -351,6 +360,7 @@ class Combat(
                 }
                 state.dist <= 3.5 -> {
                     onMainThread {
+                        if (!canContinue()) return@onMainThread
                         client.options.keyUse.isDown = false
                         client.options.keyUp.isDown = false
                         client.options.keyDown.isDown = state.dist < 2.5 && safeStep(player.x - creeper.x, player.z - creeper.z)
@@ -364,6 +374,7 @@ class Combat(
                 }
                 else -> {
                     onMainThread {
+                        if (!canContinue()) return@onMainThread
                         client.options.keyUse.isDown = false
                         approachEntity(creeper)
                     }
@@ -820,12 +831,13 @@ class Combat(
         }
     }
 
-    private suspend fun baritoneApproach(entity: Entity, range: Int) {
+    private suspend fun baritoneApproach(entity: Entity, range: Int, canContinue: () -> Boolean = { true }) {
         if (baritone == null) {
-            onMainThread { approachEntity(entity) }
+            onMainThread { if (canContinue()) approachEntity(entity) }
             return
         }
         onMainThread {
+            if (!canContinue()) return@onMainThread
             val target = entity.blockPosition()
             val stale = approachGoal?.let { it.distSqr(target) > APPROACH_REPATH_SQ } ?: true
             if (!baritone.customGoalProcess.isActive || baritone.pathingBehavior.goal !is GoalNear || stale) {

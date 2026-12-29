@@ -21,9 +21,9 @@ class CloseDefenseTest {
         val backup = Seen("zombie", 9.0)
         assertFalse(CloseDefense.relevant(backup, 304, 10, 20f))
         assertTrue(CloseDefense.relevant(backup.copy(distance = 4.0), 304, 10, 20f))
-        assertTrue(CloseDefense.relevant(backup.copy(baby = true), 304, 10, 20f))
+        assertTrue(CloseDefense.relevant(backup.copy(baby = true, distance = 14.0), 304, 10, 20f))
         assertTrue(CloseDefense.relevant(backup.copy(type = "skeleton"), 304, 10, 20f))
-        assertTrue(CloseDefense.relevant(backup.copy(type = "creeper"), 304, 10, 20f))
+        assertTrue(CloseDefense.relevant(backup.copy(type = "creeper", distance = 14.0), 304, 10, 20f))
         assertTrue(CloseDefense.relevant(backup, 304, 0, 20f))
         assertTrue(CloseDefense.relevant(backup.copy(distance = 14.0), 0, 0, 20f))
     }
@@ -53,6 +53,8 @@ class CloseDefenseTest {
     @Test fun onlyPlainAdultZombiesQualifyForAnUnarmedCounter() {
         assertEquals(Response.Fight(0), decide(weapon = 0))
         assertTrue(decide(weapon = 0, extra = Seen("zombie", 14.0)) is Response.Flee)
+        assertTrue(decide("mod:zombie", weapon = 0) is Response.Flee)
+        assertTrue(decide("mod:spider", weapon = 304) is Response.Flee)
         assertTrue(decide(weapon = 0, equipped = true) is Response.Flee)
         assertTrue(decide(weapon = 0, hard = true) is Response.Flee)
         assertTrue(decide(weapon = 0, baby = true) is Response.Flee)
