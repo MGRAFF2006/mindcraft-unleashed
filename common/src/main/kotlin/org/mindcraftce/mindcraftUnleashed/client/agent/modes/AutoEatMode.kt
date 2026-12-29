@@ -2,6 +2,8 @@ package org.mindcraftce.mindcraftUnleashed.client.agent.modes
 
 import net.minecraft.world.entity.EntityType
 import net.minecraft.world.entity.monster.Monster
+import net.minecraft.world.entity.monster.Slime
+import org.mindcraftce.mindcraftUnleashed.client.agent.assistsActive
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.skills.FoodPolicy
 import org.mindcraftce.mindcraftUnleashed.client.skills.Threats
@@ -42,7 +44,10 @@ class AutoEatMode : Mode {
     private fun hasCloseHostile(agent: Agent): Boolean {
         val player = agent.client.player ?: return false
         val world = agent.client.level ?: return false
+        val local = agent.assistsActive()
         return world.entitiesForRendering().any { entity ->
+            if (local && entity is Slime && entity.type == EntityType.SLIME && entity.size > 1)
+                return@any entity.isAlive && entity.distanceToSqr(player) <= HOSTILE_CLEARANCE_SQ && player.hasLineOfSight(entity)
             if (entity !is Monster || !entity.isAlive || entity.isDeadOrDying) return@any false
             if (entity.distanceToSqr(player) > HOSTILE_CLEARANCE_SQ) return@any false
             val type = EntityType.getKey(entity.type).path

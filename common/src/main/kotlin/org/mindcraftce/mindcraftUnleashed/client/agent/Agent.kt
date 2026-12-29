@@ -62,6 +62,7 @@ import org.mindcraftce.mindcraftUnleashed.client.tools.ToolRegistry
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.brain.BrainToolRegistry
+import org.mindcraftce.mindcraftUnleashed.client.tools.impl.query.SurvivalAssistTool
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.query.SpeakTool
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.query.UseToolTool
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.unsafe.WorkspaceTool
@@ -221,6 +222,8 @@ class Agent(
         withPrefix = ::withPrefix
     )
     val modeRunner = ModeRunner(this)
+    internal val assists = SurvivalAssists()
+    private val refill = HotbarRefill()
     val idleLook = IdleLook(this)
     val scriptEngine = ScriptEngine(this)
     val storage = BotStorage(this)
@@ -559,6 +562,7 @@ class Agent(
         sessionLogger.start()
         training.start()
         ToolRegistry.registerDefaults()
+        if (privateAssists()) ToolRegistry.register(SurvivalAssistTool)
         if (!scriptEngine.available) listOf("runScript", "saveSkill", "scriptApi").forEach(ToolRegistry::unregister)
         val unsafe = config.unsafe
         if (!unsafe.http.enabled) ToolRegistry.unregister("httpRequest")
@@ -633,6 +637,7 @@ class Agent(
     fun tick() {
         deathWatcher.tick()
         modeRunner.tick()
+        if (assists.paused(SurvivalAssists.Feature.REFILL)) refill.reset() else refill.tick(this)
         idleLook.tick(client)
         packs.tick()
         gaps.tick()
@@ -1093,11 +1098,11 @@ class Agent(
     }
 
     // Called on the client thread. SelfDefenseMode already handles the escape and healing.
-    fun onCombatAlert(reason: String, detail: String) {
+    fun onCombatAlert(reason: String, detail: String, routine: Boolean = false) {
         val now = System.currentTimeMillis()
         if (now - lastCombatAlertAt < COMBAT_ALERT_COOLDOWN_MS) return
         val message = "Combat retreat ($reason): $detail. Consider gearing up (weapon, shield, armor), eating, or taking shelter before continuing."
-        if (deathWatcher.canNoteRetreat()) {
+        if (routine || deathWatcher.canNoteRetreat()) {
             // A later emergency must still be able to wake the Brain during this cooldown.
             if (now - lastRetreatNoteAt >= COMBAT_ALERT_COOLDOWN_MS) {
                 lastRetreatNoteAt = now
@@ -1231,6 +1236,8 @@ class Agent(
         hasActivitySinceLastReflect = false
         deathWatcher.reset()
         modeRunner.reset()
+        assists.reset()
+        refill.reset()
         idleLook.reset()
         containerMemory.clear()
         toolGrants.clear()
@@ -1403,7 +1410,9 @@ class Agent(
             config = directive?.let(::taskLlmConfigFor),
             scriptAvailable = scriptEngine.available,
             includeCaptureView = taskCanCaptureView(directive)
-        )
+        ).let { tools ->
+            if (ToolRegistry.get(SurvivalAssistTool.name) === SurvivalAssistTool) tools + SurvivalAssistTool.name else tools
+        }
     override fun toolSchemas(directive: TaskDirective?) =
         if (directive == null) ToolRegistry.toSchemas(null) else ToolRegistry.toSchemas(coreSchemaTools(directive))
     override fun availableTools(directive: TaskDirective?): Set<String>? = null
