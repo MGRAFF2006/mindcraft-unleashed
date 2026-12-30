@@ -16,6 +16,13 @@ class ExpeditionBankTest {
     private val gold = Stack(35, "gold_ingot", 5)
     private val emeralds = Stack(40, "emerald", 11)
 
+    @Test fun ambiguousMissionsDoNotPermitBanking() {
+        for (text in listOf("Craft powered rails", "make a clock", "Rüstung bauen", "Gather iron and gold"))
+            assertFalse(bank.recognized(text))
+        assertTrue(bank.recognized("Mine coal"))
+        assertTrue(bank.recognized("Obtain full enchanted diamond equipment in survival."))
+    }
+
     @Test fun onlyPlainMaterialsCanLeaveTheBagAndThePickaxeReserveStays() {
         val bag = listOf(diamonds, gold, emeralds, Stack(28, "diamond_pickaxe", 1),
             Stack(42, "golden_apple", 6), Stack(49, "mod:diamond", 9), Stack(52, "iron_ingot", 32))

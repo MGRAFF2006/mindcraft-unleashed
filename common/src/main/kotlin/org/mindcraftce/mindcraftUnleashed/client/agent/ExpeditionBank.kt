@@ -46,6 +46,14 @@ internal class ExpeditionBank {
     internal data class Stack(val slot: Int, val item: String, val count: Int)
     internal data class Deposit(val source: Stack, val keep: Int)
 
+    // Free-form projects can implicitly need gems or gold (rails, gear, clocks).
+    // Only bank on recognized resource, travel and diamond-equipment missions.
+    internal fun recognized(text: String): Boolean =
+        text.isBlank() || text == "Assemble enchanted diamond equipment" || SurvivalRoute.parse(text) != null ||
+            org.mindcraftce.mindcraftUnleashed.core.agent.GoalManager.parseTarget(text) is
+                org.mindcraftce.mindcraftUnleashed.core.agent.GoalTarget.LocationReached ||
+            Regex("""(?i)(mine|gather|collect) (?:[0-9]+ )?(coal|wood|stone|iron|cobblestone|logs)|explore (?:a |the )?(cave|area|surface)""").matches(text.trim())
+
     // One stack per material, with three loose diamonds kept for a replacement pickaxe.
     internal fun plan(stacks: List<Stack>, mission: String): List<Deposit> {
         val text = mission.lowercase()
@@ -86,8 +94,11 @@ internal class ExpeditionBank {
             player.onGround() && !player.isInWater && !player.isInLava && !player.isOnFire &&
             !player.isUsingItem && !player.isSleeping && player.health >= 14 && player.foodData.foodLevel >= 8 &&
             ShelterTool.nearestHostile(agent) == null
-        fun mission() = listOf(agent.goalManager.toText(), directive.objective, directive.briefing, directive.directive)
-            .joinToString(" ")
+        fun mission(): String? {
+            val jobs = listOf(goal.description, directive.objective, directive.briefing, directive.directive)
+            if (goal.subGoals.isNotEmpty() || !jobs.all(::recognized)) return null
+            return agent.goalManager.toText() + " " + jobs.joinToString(" ")
+        }
         fun available(record: ContainerRecord): Boolean {
             val here = agent.currentWorldPos() ?: return false
             val pos = BlockPos(record.pos.x, record.pos.y, record.pos.z)
@@ -121,7 +132,7 @@ internal class ExpeditionBank {
                         (1..4).any { player.inventoryMenu.slots[it].hasItem() } || client.options.keyShift.isDown ||
                         lastAttempt?.let { System.nanoTime() - it < 60_000_000_000L } == true) return@onMainThread null
                     val inv = player.inventory
-                    val deposits = plan((0..35).mapNotNull { inv.getItem(it).plain(it) }, mission())
+                    val deposits = plan((0..35).mapNotNull { inv.getItem(it).plain(it) }, mission() ?: return@onMainThread null)
                     if (deposits.isEmpty()) return@onMainThread null
                     // A plain loose gem or ingot cannot be placed or used on a block either.
                     val hand = (0..8).firstOrNull { inv.getItem(it).isEmpty }
@@ -147,8 +158,8 @@ internal class ExpeditionBank {
                 } ?: return@cleanup
                 awaitUntil(600) { onMainThread { client.player !== player || player.containerMenu !== player.inventoryMenu } }
                 val menu = onMainThread { player.containerMenu as? ChestMenu } ?: return@cleanup
-                before = serverContents(menu, pos) ?: return@cleanup
                 opened = menu
+                before = serverContents(menu, pos) ?: return@cleanup
                 awaitUntil(200) { onMainThread { menu.stateId != 0 } }
             }
             val menu = opened ?: return
@@ -161,7 +172,7 @@ internal class ExpeditionBank {
                 if (!ownsScreen(menu) || menu.rowCount != 3 || initial.size != menu.slots.size ||
                     menu.stateId == 0 || initial.indices.any { !ItemStack.matches(initial[it], menu.slots[it].item) })
                     return@onMainThread emptyList()
-                val deposits = plan((27 until initial.size).mapNotNull { initial[it].plain(it) }, mission())
+                val deposits = plan((27 until initial.size).mapNotNull { initial[it].plain(it) }, mission() ?: return@onMainThread emptyList())
                 val sent = mutableListOf<Deposit>()
                 for (deposit in deposits) {
                     if (!current() || !available(record) || agent.memoryBank.world.containerAt(record.pos) != record) break

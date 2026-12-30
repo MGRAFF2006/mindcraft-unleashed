@@ -45,7 +45,7 @@ class BrainTest {
             FakeBrainTool("planObtain"),
             FakeBrainTool("planStep", "question" to true),
             FakeBrainTool("pauseGoal", "id" to false),
-            FakeBrainTool("resumeGoal"),
+            FakeBrainTool("resumeGoal", "id" to false),
             FakeBrainTool("recipe", "item" to true),
             FakeBrainTool("knowledge", "query" to true),
         ).associateBy { it.name }
@@ -234,9 +234,9 @@ class BrainTest {
         host.survival = true
         val goal = host.goalManager.addGoal("get enchanted gear")
         val sub = host.goalManager.addSubGoal(goal.id, "get food")!!
-        host.script = { text("!pauseGoal(id=\"${goal.id}\") !pauseGoal(id=\"${sub.id}\") !wait()") }
+        host.script = { text("!pauseGoal(id=\"${goal.id}\") !pauseGoal(id=\"${sub.id}\") !resumeGoal(id=\"${sub.id}\") !wait()") }
         wake("idle")
-        assertEquals(listOf("pauseGoal", "wait"), host.ran)
+        assertEquals(listOf("pauseGoal", "resumeGoal", "wait"), host.ran)
     }
 
     @Test

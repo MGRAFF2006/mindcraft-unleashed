@@ -94,7 +94,7 @@ class InventoryOps @JvmOverloads constructor(
             p.containerMenu === p.inventoryMenu && p.inventoryMenu.carried.isEmpty && client.currentScreen() == null)
     }
 
-    private suspend fun directBite(abortIf: () -> Boolean): Boolean {
+    internal suspend fun directBite(abortIf: () -> Boolean, plainFoodOnly: Boolean = false): Boolean {
         val player = client.player ?: return false
         val context = currentCoroutineContext()
         fun current() = context.isActive && player === client.player && player.isAlive && privateSurvivalHelper() &&
@@ -108,6 +108,9 @@ class InventoryOps @JvmOverloads constructor(
                 if (!current() || player.isUsingItem || client.options.keyUse.isDown) return@onMainThread null
                 val slot = findFood() ?: return@onMainThread null
                 val id = player.inventory.getItem(slot).itemId
+                if (plainFoodOnly && (id.namespace != "minecraft" || FoodPolicy.isPrecious(id.path) ||
+                        id.path == "rotten_flesh" || id.path == "chicken" || findItem(id) != slot ||
+                        !player.inventory.getItem(slot).componentsPatch.isEmpty)) return@onMainThread null
                 val count = countItem(id)
                 val hunger = player.foodData.foodLevel
                 previous = player.inventory.selectedSlot

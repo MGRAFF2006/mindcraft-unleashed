@@ -63,6 +63,7 @@ import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.brain.BrainToolRegistry
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.query.SurvivalAssistTool
+import org.mindcraftce.mindcraftUnleashed.client.tools.impl.query.PlannerGoalTool
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.query.SpeakTool
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.query.UseToolTool
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.unsafe.WorkspaceTool
@@ -547,7 +548,8 @@ class Agent(
     override fun drainBrainVisionFrame(): ImageAttachment? = pendingBrainVisionFrameRef.getAndSet(null)
     fun stashBrainVisionFrame(image: ImageAttachment) = pendingBrainVisionFrameRef.set(image)
     override suspend fun submitBrainDirective(directive: TaskDirective) = submitDirective(directive)
-    override suspend fun runBrainTool(tool: Tool, args: Map<String, Any?>) = tool.execute(this, args)
+    override suspend fun runBrainTool(tool: Tool, args: Map<String, Any?>): String =
+        if (tool is PlannerGoalTool) tool.runAsPlanner(this, args) else tool.execute(this, args)
     override val selfPrompterDormant get() = selfPrompter.dormant
     override val recoveryInFlight get() = deathWatcher.recoveryInFlight
     override val currentObjective get() = currentDirective?.objective

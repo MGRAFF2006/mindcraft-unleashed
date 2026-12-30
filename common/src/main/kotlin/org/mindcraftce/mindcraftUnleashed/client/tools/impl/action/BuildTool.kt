@@ -9,7 +9,7 @@ import net.minecraft.world.level.block.Block
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.core.BlockPos
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
-import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
+import org.mindcraftce.mindcraftUnleashed.client.agent.privateAssists
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.PathResult
 import org.mindcraftce.mindcraftUnleashed.client.skills.Schematics
@@ -83,7 +83,7 @@ object BuildTool : Tool {
         val volume = schematic.widthX() * schematic.heightY() * schematic.lengthZ()
         if (volume > MAX_VOLUME) return "That build is too large ($volume cells; max $MAX_VOLUME). Make it smaller."
 
-        if (onMainThread { agent.activeSurvivalHelper() && agent.config.behavior.fastMacros }) {
+        if (onMainThread { agent.privateAssists() }) {
             return SurvivalBuild.run(agent, shape, origin, schematic, state)
         }
 

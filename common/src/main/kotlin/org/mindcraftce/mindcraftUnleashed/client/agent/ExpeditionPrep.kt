@@ -50,7 +50,10 @@ internal object ExpeditionPrep {
                 it.distanceToSqr(player) <= Threats.RANGED_RADIUS * Threats.RANGED_RADIUS }
         fun canEat() = clear() && agent.config.behavior.autoEat && !agent.assists.paused(Feature.TRIP)
         val y = if (action == "goToYLevel") args.intArg("y") ?: return null else null
-        if (!onMainThread { current() && (y == null || y < player.blockPosition().y) }) return null
+        if (!onMainThread {
+                current() && client.currentScreen() == null && player.containerMenu === player.inventoryMenu &&
+                    player.inventoryMenu.carried.isEmpty && (y == null || y < player.blockPosition().y)
+            }) return null
         val meal = onMainThread {
             if (!canEat() || player.foodData.foodLevel >= FoodPolicy.REGEN_MIN || !agent.inventoryOps.canStartMeal())
                 return@onMainThread false
@@ -60,7 +63,7 @@ internal object ExpeditionPrep {
                 !FoodPolicy.isPrecious(food.itemId.path) && food.itemId.path !in setOf("chicken", "rotten_flesh") &&
                 agent.inventoryOps.findItem(food.itemId) == slot
         }
-        if (meal && agent.inventoryOps.eatOnce { !canEat() }) BrainEventBus.emit("expedition_meal")
+        if (meal && agent.inventoryOps.directBite({ !canEat() }, plainFoodOnly = true)) BrainEventBus.emit("expedition_meal")
 
         val interrupted = ToolResult.cancelled("Trip changed during preparation. Recheck the assignment.")
         val blocker = onMainThread {
@@ -77,8 +80,12 @@ internal object ExpeditionPrep {
         context.ensureActive()
         if (onMainThread { clear() && !agent.assists.paused(Feature.BANK) }) agent.expeditionBank.prepare(agent, action)
         return onMainThread {
-            if (!current() || player.containerMenu !== player.inventoryMenu || !player.inventoryMenu.carried.isEmpty ||
-                client.currentScreen() != null) interrupted else null
+            when {
+                !current() -> interrupted
+                player.containerMenu !== player.inventoryMenu || !player.inventoryMenu.carried.isEmpty ->
+                    ToolResult.cancelled("A container is still open. Check its contents and close it before travelling.")
+                else -> null
+            }
         }
     }
 }

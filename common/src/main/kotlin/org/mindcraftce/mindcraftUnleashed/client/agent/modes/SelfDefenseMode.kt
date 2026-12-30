@@ -12,6 +12,8 @@ import net.minecraft.core.BlockPos
 import net.minecraft.resources.Identifier
 import net.minecraft.world.Difficulty
 import net.minecraft.world.InteractionHand
+import net.minecraft.world.item.CrossbowItem
+import net.minecraft.world.item.Items
 import net.minecraft.world.entity.EntityType
 import net.minecraft.world.entity.EquipmentSlot
 import net.minecraft.world.entity.LivingEntity
@@ -360,6 +362,9 @@ class SelfDefenseMode : Mode {
             onMainThread {
                 if (!blockBeforeRetreat(seen, player.health) || !ready() || keys.keyUse.isDown || player.isUsingItem ||
                     player.cooldowns.isOnCooldown(player.offhandItem)) return@onMainThread
+                val drawing = archer.isUsingItem && archer.useItem.item == Items.BOW && archer.ticksUsingItem >= 9
+                val charged = archer.mainHandItem.item == Items.CROSSBOW && CrossbowItem.isCharged(archer.mainHandItem)
+                if (!drawing && !charged) return@onMainThread
                 player.aimAt(archer.eyePosition)
                 client.gameMode?.useItem(player, InteractionHand.OFF_HAND)
                 if (!blocking()) return@onMainThread

@@ -405,6 +405,10 @@ class Brain<T : ToolSpec>(
 
     // The client registers this capability only for an unpublished survival helper.
     // Recovery work belongs under the current goal. Player requests can still redirect it.
+    private fun isDescendant(goal: Goal, id: String): Boolean = synchronized(agent.goalManager) {
+        goal.subGoals.any { it.id == id || isDescendant(it, id) }
+    }
+
     private fun survivalFocus(reason: String): Goal? {
         if (reason == "player" || agent.behavior.agentMode != AgentMode.HELPER ||
             agent.findBrainTool("survivalAssist") == null) return null
@@ -416,7 +420,7 @@ class Brain<T : ToolSpec>(
         val focused = survivalFocus(reason) != null
         val continuing = continuingGoal(reason) || focused
         tools.filterNot {
-            (continuing && it.function.name == "setGoal") || (focused && it.function.name == "resumeGoal") ||
+            (continuing && it.function.name == "setGoal") ||
                 (adviceSpent && it.function.name == PLAN_STEP)
         }
     }
@@ -562,7 +566,7 @@ class Brain<T : ToolSpec>(
                 if (name == "setGoal" || name == "resumeGoal" || name == "pauseGoal") {
                     val root = survivalFocus(reason)
                     val id = args.stringArg("id")?.trim().orEmpty()
-                    if (root != null && (name != "pauseGoal" || id.isEmpty() || id == root.id)) {
+                    if (root != null && (name == "setGoal" || id.isEmpty() || !isDescendant(root, id))) {
                         return "Keep [${root.id}] active. Handle the blocker with directTask or addSubGoal, then " +
                             "continue the original goal. If unsafe, report the blocker and wait."
                     }

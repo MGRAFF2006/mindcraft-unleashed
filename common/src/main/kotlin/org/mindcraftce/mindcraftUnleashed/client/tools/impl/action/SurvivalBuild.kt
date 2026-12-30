@@ -24,7 +24,9 @@ import net.minecraft.world.level.block.state.BlockState
 import net.minecraft.world.phys.Vec3
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.agent.SurvivalAssists
-import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
+import org.mindcraftce.mindcraftUnleashed.client.agent.privateAssists
+import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
+import net.minecraft.world.level.block.ShulkerBoxBlock
 import org.mindcraftce.mindcraftUnleashed.client.cleanup
 import org.mindcraftce.mindcraftUnleashed.client.compat.currentScreen
 import org.mindcraftce.mindcraftUnleashed.client.compat.swingMainHand
@@ -34,30 +36,34 @@ import org.mindcraftce.mindcraftUnleashed.client.skills.aimAt
 import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
 import org.mindcraftce.mindcraftUnleashed.client.skills.nonEmptyStacks
 
-internal fun Agent.buildAssistActive() = activeSurvivalHelper() && config.behavior.fastMacros &&
-    !assists.paused(SurvivalAssists.Feature.BUILD)
+internal fun Agent.buildAssistActive() = privateAssists() && !recoveryInFlight && !llmPaused &&
+    !client.isPaused && !BrainEventBus.isPaused.get() && client.player?.isAlive == true &&
+    (currentDirective != null || goalManager.getActiveGoal() != null) && !assists.paused(SurvivalAssists.Feature.BUILD)
 
 internal object SurvivalBuild {
     private val air = Identifier.parse("air")
 
     fun blocksAccess(world: Level, pos: BlockPos): Boolean {
         val below = world.getBlockState(pos.below())
-        if (!below.hasBlockEntity()) return false
-        val path = BuiltInRegistries.BLOCK.getKey(below.block).path
-        return path.endsWith("chest") || path.endsWith("shulker_box")
+        if (below.hasBlockEntity() && BuiltInRegistries.BLOCK.getKey(below.block).path.endsWith("chest")) return true
+        return Direction.entries.any { side ->
+            val adjacent = world.getBlockState(pos.relative(side))
+            adjacent.block is ShulkerBoxBlock && adjacent.getValue(ShulkerBoxBlock.FACING) == side.opposite
+        }
     }
 
     suspend fun run(agent: Agent, shape: String, origin: BlockPos, schematic: ISchematic, state: BlockState): String {
         if (agent.assists.paused(SurvivalAssists.Feature.BUILD)) return "Blocker: Build assistance is paused."
-        val stopped = "Blocker: Build interrupted. Recheck the site and resume at the same origin."
+        val stopped = "Blocker: Build interrupted. Recheck the site and resume at (${origin.toShortString()})."
         val world = agent.client.level ?: return stopped
         val player = agent.client.player ?: return stopped
         val directive = agent.currentDirective
-        val goal = agent.goalManager.getActiveGoal()?.id ?: return stopped
+        val goal = agent.goalManager.getActiveGoal()?.id
         val context = currentCoroutineContext()
         fun current() = context.isActive && agent.client.level === world && agent.client.player === player &&
             agent.currentDirective === directive && agent.goalManager.getActiveGoal()?.id == goal &&
-            agent.buildAssistActive() && !agent.modeRunner.isRunning
+            agent.buildAssistActive() && !agent.modeRunner.isRunning && !BaritoneAPI.getSettings().buildOnlySelection.value &&
+            state.block !in BaritoneAPI.getSettings().buildSkipBlocks.value
 
         val material = BuiltInRegistries.BLOCK.getKey(state.block)
         if ((state.block.asItem() as? BlockItem)?.block != state.block || state.hasBlockEntity() ||
@@ -80,6 +86,8 @@ internal object SurvivalBuild {
             },
             blocksAccess = { blocksAccess(world, it) }
         )
+        if (BaritoneAPI.getSettings().buildOnlySelection.value || state.block in BaritoneAPI.getSettings().buildSkipBlocks.value)
+            return "Blocker: Baritone selection or skip settings restrict this build."
         val before = onMainThread { if (current()) survey() else null } ?: return stopped
         if (!before.ready) return before.report(shape, origin)
         val settings = BaritoneAPI.getSettings()
@@ -174,10 +182,11 @@ internal object SurvivalBuild {
             val guard = launch {
                 while (isActive) {
                     delay(100)
-                    if (!onMainThread { allowed() && !settings.allowBreak.value && settings.allowBreakAnyway.value.isEmpty() }) {
-                        agent.navigation.stop()
-                        break
-                    }
+                    if (!onMainThread {
+                            val valid = allowed() && !settings.allowBreak.value && settings.allowBreakAnyway.value.isEmpty()
+                            if (!valid) agent.navigation.baritone?.builderProcess?.takeIf { it.isActive }?.onLostControl()
+                            valid
+                        }) break
                 }
             }
             try {
@@ -193,7 +202,7 @@ internal object SurvivalBuild {
                 guard.cancel()
                 cleanup {
                     onMainThread {
-                        if (agent.navigation.baritone?.builderProcess?.isActive == true) agent.navigation.stop()
+                        agent.navigation.baritone?.builderProcess?.takeIf { it.isActive }?.onLostControl()
                         settings.allowBreak.value = allowBreak && agent.config.behavior.baritoneAllowBreak
                         settings.allowBreakAnyway.value = exceptions
                         settings.acceptableThrowawayItems.value = scaffold

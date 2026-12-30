@@ -33,7 +33,7 @@ import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
 
 internal class ShieldRoutine {
     companion object {
-        private val trips = setOf("mine", "goToYLevel", "goToBlock", "goToBlockType", "goToWaypoint", "explore")
+        private val trips = setOf("mine", "goToYLevel", "explore")
         private val shield = Identifier.parse("shield")
         private val table = Identifier.parse("crafting_table")
 
