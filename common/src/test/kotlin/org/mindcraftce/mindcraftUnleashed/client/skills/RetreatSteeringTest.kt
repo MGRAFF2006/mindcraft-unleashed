@@ -2,20 +2,23 @@ package org.mindcraftce.mindcraftUnleashed.client.skills
 
 import net.minecraft.core.BlockPos
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.mindcraftce.mindcraftUnleashed.client.skills.RetreatSteering.Cell
+import org.mindcraftce.mindcraftUnleashed.client.skills.RetreatSteering.Threat
+import kotlin.math.abs
 
 class RetreatSteeringTest {
     private fun flat(pos: BlockPos) = if (pos.y < 64) Cell.SUPPORT else Cell.OPEN
 
     private fun choose(
         z: Double = 0.5,
-        away: Pair<Double, Double> = 2.0 to 0.0,
-        mobs: List<Pair<Double, Double>> = listOf(-2.0 to 0.0),
+        mobs: List<Threat> = listOf(Threat(-2.0, 0.0)),
+        nearby: List<Threat> = emptyList(),
         cell: (BlockPos) -> Cell = ::flat,
-    ) = RetreatSteering.choose(0.5, 64, z, 0.3, away, mobs, cell)
+    ) = RetreatSteering.choose(0.5, 64.0, z, 0.3, mobs, nearby, cell)?.direction
 
     @Test fun straightOnOpenGroundButTurnsBeforeTheDitchBeyondTheFirstBlock() {
         assertEquals(1.0 to 0.0, choose())
@@ -41,7 +44,10 @@ class RetreatSteeringTest {
 
     @Test fun wallOrUnsafeFootingCannotBeTheOnlyWayOut() {
         val obstacles = mapOf(
-            "wall" to mapOf(64 to Cell.SUPPORT),
+            "two-high wall" to mapOf(64 to Cell.SUPPORT, 65 to Cell.SUPPORT),
+            "low ceiling over step" to mapOf(64 to Cell.SUPPORT, 66 to Cell.SUPPORT),
+            "hazard at jump apex" to mapOf(64 to Cell.SUPPORT, 67 to Cell.BLOCKED),
+            "burning step" to mapOf(64 to Cell.SUPPORT, 65 to Cell.BLOCKED),
             "ceiling" to mapOf(65 to Cell.SUPPORT),
             "liquid" to mapOf(63 to Cell.BLOCKED),
             "fire" to mapOf(64 to Cell.BLOCKED),
@@ -94,15 +100,111 @@ class RetreatSteeringTest {
     }
 
     @Test fun detourAvoidsAZombieBesideTheFuseEscape() {
-        val turn = requireNotNull(choose(mobs = listOf(-2.0 to 0.0, 0.0 to 2.0)) { pos ->
+        val turn = requireNotNull(choose(mobs = listOf(Threat(-2.0, 0.0, fusing = true), Threat(0.0, 2.0))) { pos ->
             if (pos.x == 2 && pos.z == 0) Cell.BLOCKED else flat(pos)
         })
         assertTrue(turn.first >= 0 && turn.second < 0)
     }
 
     @Test fun opposingMobsLeaveASidewaysEscapeEvenWhenTheirForcesCancel() {
-        val mobs = listOf(-2.0 to 0.0, 2.0 to 0.0)
-        val turn = requireNotNull(choose(away = requireNotNull(Threats.fleeVector(mobs)), mobs = mobs))
+        val mobs = listOf(Threat(-2.0, 0.0), Threat(2.0, 0.0))
+        val turn = requireNotNull(choose(mobs = mobs))
         assertEquals(0.0, turn.first, 1e-6)
+    }
+
+    @Test fun fractionalFloorsSupportAnEscapeAndAnOrdinaryStepOntoFullBlocks() {
+        for ((feet, surface) in listOf(63.9375 to Cell.PATH, 63.5 to Cell.BOTTOM_SLAB)) {
+            val course = requireNotNull(RetreatSteering.choose(0.5, feet, 0.5, 0.3, listOf(Threat(-2.0, 0.0))) { pos ->
+                if (pos.x <= 2 && pos.y == 63) surface else flat(pos)
+            })
+            assertEquals(1.0 to 0.0, course.direction)
+            assertFalse(course.jump)
+        }
+    }
+
+    @Test fun aSlabDoesNotMakeTheNextFullBlockAndAHalfClimbable() {
+        val course = RetreatSteering.choose(0.5, 63.5, 0.5, 0.3, listOf(Threat(-2.0, 0.0))) { pos ->
+            when {
+                pos.z != 0 -> Cell.BLOCKED
+                pos.x == 0 && pos.y == 63 -> Cell.BOTTOM_SLAB
+                pos.x > 0 && pos.y == 64 -> Cell.SUPPORT
+                else -> flat(pos)
+            }
+        }
+        assertNull(course)
+    }
+
+    @Test fun jumpOutOfADryDitchOnlyWithRoomAtTakeoffAndADryLanding() {
+        fun escape(ceiling: Boolean = false, pit: Boolean = false, ledge: Int = 1) =
+            RetreatSteering.choose(0.5, 64.0, 0.5, 0.3, listOf(Threat(-2.0, 0.0))) { pos ->
+                when {
+                    pos.z != 0 -> Cell.BLOCKED
+                    ceiling && pos.x == 0 && pos.y == 66 -> Cell.SUPPORT
+                    pit && pos.x == 2 -> Cell.OPEN
+                    pos.x >= ledge && pos.y == 64 -> Cell.SUPPORT
+                    else -> flat(pos)
+                }
+            }
+
+        val course = requireNotNull(escape())
+        assertEquals(1.0 to 0.0, course.direction)
+        assertTrue(course.jump)
+        assertFalse(requireNotNull(escape(ledge = 3)).jump)
+        assertNull(escape(ceiling = true))
+        assertNull(escape(pit = true))
+    }
+
+    @Test fun sprintContinuesDuringTheJumpWithoutRequestingAnother() {
+        for (feet in listOf(64.75, 65.2)) {
+            val course = requireNotNull(RetreatSteering.choose(
+                0.65, feet, 0.5, 0.3, listOf(Threat(-2.0, 0.0)), onGround = false,
+            ) { pos ->
+                when {
+                    pos.z != 0 -> Cell.BLOCKED
+                    pos.x > 0 && pos.y == 64 -> Cell.SUPPORT
+                    else -> flat(pos)
+                }
+            })
+            assertEquals(1.0 to 0.0, course.direction)
+            assertFalse(course.jump)
+        }
+    }
+
+    @Test fun surroundedOnFlatGroundRunsThroughAGapBetweenMobs() {
+        val ring = listOf(Threat(-2.0, 0.0), Threat(2.0, 0.0), Threat(0.0, -2.0), Threat(0.0, 2.0))
+        val turn = requireNotNull(choose(mobs = ring))
+        assertTrue(abs(turn.first) > 0.6 && abs(turn.second) > 0.6)
+        assertNull(choose(mobs = ring) { pos -> if (pos.x == 0 && pos.z == 0) flat(pos) else Cell.BLOCKED })
+    }
+
+    @Test fun evenTheFallbackCannotRunTowardANewFuse() {
+        val pack = listOf(Threat(-1.0, 0.0), Threat(0.0, -2.0), Threat(0.0, 2.0))
+        val fuse = listOf(Threat(4.0, 0.0, fusing = true))
+        val turn = requireNotNull(choose(mobs = pack, nearby = fuse))
+        assertTrue(turn.first <= 0.0)
+        assertNull(choose(mobs = pack, nearby = fuse) { pos ->
+            if (pos.z != 0 || pos.x < 0) Cell.BLOCKED else flat(pos)
+        })
+    }
+
+    @Test fun aSecondFuseRulesOutTheOnlyCorridorEvenOutsideMeleeRange() {
+        val primary = listOf(Threat(-2.0, 0.0, fusing = true))
+        val other = listOf(Threat(7.0, 0.0, fusing = true))
+        assertNull(choose(mobs = primary, nearby = other) { pos ->
+            if (pos.z != 0) Cell.BLOCKED else flat(pos)
+        })
+    }
+
+    @Test fun calmNeutralsAndHarmlessSlimesDoNotDivertAnEscape() {
+        fun nearby(type: String, angry: Boolean = false, tiny: Boolean = false) =
+            RetreatSteering.threat(2.0, 0.0, Threats.Seen(type, 2.0, aggressive = angry), tiny)
+
+        for (type in listOf("enderman", "piglin", "zombified_piglin", "spider")) {
+            assertNull(nearby(type), type)
+            val attacker = requireNotNull(nearby(type, angry = true))
+            assertEquals(0.0, requireNotNull(choose(nearby = listOf(attacker))).first, 1e-6)
+        }
+        assertNull(nearby("slime", tiny = true))
+        assertEquals(Threat(2.0, 0.0), nearby("magma_cube", tiny = true))
     }
 }

@@ -19,7 +19,10 @@ import net.minecraft.world.entity.Mob
 import net.minecraft.world.entity.MobCategory
 import net.minecraft.world.entity.monster.Creeper
 import net.minecraft.world.entity.monster.Monster
+import net.minecraft.world.entity.monster.Slime
 import net.minecraft.world.level.block.Blocks
+import net.minecraft.world.level.block.SlabBlock
+import net.minecraft.world.level.block.state.properties.SlabType
 import net.minecraft.world.phys.BlockHitResult
 import net.minecraft.world.phys.Vec3
 import org.mindcraftce.mindcraftUnleashed.client.awaitUntil
@@ -433,8 +436,8 @@ class Combat(
                     if (!current()) return@onMainThread false
                     val creeper = closeCreeper(player, escaping = true) ?: return@onMainThread false
                     steering = true
-                    if (terrainAware() && inventoryOps.privateSurvivalHelper()) {
-                        steerRetreat(player, (player.x - creeper.x) to (player.z - creeper.z), listOf(creeper))
+                    if (terrainAware() && inventoryOps.privateSurvivalHelper() && !player.isInWater) {
+                        steerRetreat(player, listOf(creeper))
                     } else runFrom(creeper)
                     true
                 }
@@ -936,38 +939,55 @@ class Combat(
     }
 
     private fun sprintFromGroup(player: LocalPlayer, active: List<Entity>, terrainAware: () -> Boolean): Boolean {
-        val offsets = active.map { (it.x - player.x) to (it.z - player.z) }
-        val vec = Threats.fleeVector(offsets) ?: return false
-        if (terrainAware() && inventoryOps.privateSurvivalHelper()) steerRetreat(player, vec, active)
-        else sprintDirection(vec.first, vec.second)
+        // Swimmers still need sprintDirection's jump-to-surface behavior.
+        if (terrainAware() && inventoryOps.privateSurvivalHelper() && !player.isInWater)
+            return steerRetreat(player, active)
+        val vec = Threats.fleeVector(active.map { (it.x - player.x) to (it.z - player.z) }) ?: return false
+        sprintDirection(vec.first, vec.second)
         return true
     }
 
     // Main thread. Include new visible threats beside the escape route, even on a fuse interrupt.
-    private fun steerRetreat(player: LocalPlayer, away: Pair<Double, Double>, active: List<Entity>) {
-        val level = client.level ?: return
-        // Swimming needs the existing jump-to-surface behavior. Dry-ground clearance
-        // deliberately rejects all fluid and would leave a swimmer stationary.
-        if (player.isInWater) return sprintDirection(away.first, away.second)
+    private fun steerRetreat(player: LocalPlayer, active: List<Entity>): Boolean {
+        val level = client.level ?: return false
+
+        fun threat(entity: Entity): RetreatSteering.Threat? {
+            val id = EntityType.getKey(entity.type)
+            val seen = Threats.Seen(
+                type = if (id.namespace == "minecraft") id.path else id.toString(),
+                distance = entity.distanceTo(player).toDouble(),
+                aggressive = (entity is Mob && entity.isAggressive) || player.lastHurtByMob === entity,
+                fusing = entity is Creeper && (entity.swellDir > 0 || entity.getSwelling(1f) > 0f),
+            )
+            return RetreatSteering.threat(
+                entity.x - player.x, entity.z - player.z, seen, tinySlime = entity is Slime && entity.isTiny,
+            )
+        }
+
+        val primary = active.mapNotNull(::threat)
+        if (primary.isEmpty()) return false
         val nearby = level.getEntitiesOfClass(Mob::class.java, player.boundingBox.inflate(CombatTactics.CREEPER_SAFE)) {
             it !in active && it.isAlive && (it is Monster || it.type.category == MobCategory.MONSTER) &&
-                player.hasLineOfSight(it)
+                ((it is Creeper && (it.swellDir > 0 || it.getSwelling(1f) > 0f)) || player.hasLineOfSight(it))
         }
-        val offsets = (active + nearby).map { (it.x - player.x) to (it.z - player.z) }
         val clear = RetreatSteering.choose(
-            player.x, player.blockPosition().y, player.z, player.bbWidth / 2.0, away, offsets,
+            player.x, player.y, player.z, player.bbWidth / 2.0, primary, nearby.mapNotNull(::threat),
+            onGround = player.onGround(),
         ) { pos ->
             if (!level.isLoaded(pos)) return@choose Cell.BLOCKED
             val state = level.getBlockState(pos)
             when {
                 !state.fluidState.isEmpty || state.block in RETREAT_HAZARDS -> Cell.BLOCKED
                 state.isAir || state.getCollisionShape(level, pos).isEmpty -> Cell.OPEN
+                state.block == Blocks.DIRT_PATH || state.block == Blocks.FARMLAND -> Cell.PATH
+                state.block is SlabBlock && state.getValue(SlabBlock.TYPE) == SlabType.BOTTOM -> Cell.BOTTOM_SLAB
                 state.isFaceSturdy(level, pos, Direction.UP) -> Cell.SUPPORT
                 else -> Cell.BLOCKED
             }
         }
         if (clear == null) client.options.releaseMovementKeys()
-        else sprint(player, clear, jump = false)
+        else sprint(player, clear.direction, clear.jump)
+        return true
     }
 
     private fun sprint(player: LocalPlayer, clear: Pair<Double, Double>, jump: Boolean) {

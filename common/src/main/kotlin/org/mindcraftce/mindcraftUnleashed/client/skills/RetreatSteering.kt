@@ -7,33 +7,74 @@ import kotlin.math.hypot
 import kotlin.math.sin
 
 internal object RetreatSteering {
-    enum class Cell { OPEN, SUPPORT, BLOCKED }
+    enum class Cell(val height: Double = 0.0) {
+        OPEN, SUPPORT(1.0), PATH(15.0 / 16), BOTTOM_SLAB(0.5), BLOCKED
+    }
 
-    private enum class Lane { BLOCKED, SHORT, LOWER, LEVEL }
+    data class Threat(val dx: Double, val dz: Double, val fusing: Boolean = false)
+    data class Course(val direction: Pair<Double, Double>, val jump: Boolean)
+
+    fun threat(dx: Double, dz: Double, seen: Threats.Seen, tinySlime: Boolean = false): Threat? {
+        if (!Threats.threatens(seen) || (seen.type == "spider" && !seen.aggressive)) return null
+        if (seen.type == "slime" && tinySlime) return null
+        return Threat(dx, dz, seen.fusing)
+    }
+
+    private data class Column(val top: Double, val ceiling: Double)
+    private enum class Lane(val priority: Int) { BLOCKED(0), SHORT(1), LOWER(2), JUMP(3), LEVEL(3) }
 
     private const val REACH = 3.5
     private const val STEP = 0.25
+    private const val WALK_UP = 0.6
+    private const val PLAYER_HEIGHT = 1.8
+    private const val JUMP_HEIGHT = 1.25
     private val angles = listOf(0, 1, -1, 2, -2, 3, -3, 4, -4).map {
         val angle = Math.toRadians(it * 22.5)
         cos(angle) to sin(angle)
     }
 
-    // Offsets point toward mobs. The desired heading points away from the fuse or group.
     fun choose(
-        x: Double, feetY: Int, z: Double, halfWidth: Double,
-        away: Pair<Double, Double>, offsets: List<Pair<Double, Double>>,
+        x: Double, y: Double, z: Double, halfWidth: Double,
+        active: List<Threat>, nearby: List<Threat> = emptyList(),
+        onGround: Boolean = true,
         cell: (BlockPos) -> Cell,
-    ): Pair<Double, Double>? {
-        val length = hypot(away.first, away.second)
-        if (length < 1e-4) return null
-        val columns = mutableMapOf<BlockPos, Int>()
-        fun drop(feet: BlockPos): Int = columns.getOrPut(feet) {
-            if (cell(feet) != Cell.OPEN || cell(feet.above()) != Cell.OPEN) return@getOrPut -1
-            when (cell(feet.below())) {
-                Cell.SUPPORT -> 0
-                Cell.OPEN -> if (cell(feet.below(2)) == Cell.SUPPORT) 1 else -1
-                Cell.BLOCKED -> -1
+    ): Course? {
+        val threats = active + nearby
+        val fuse = threats.filter { it.fusing }.minByOrNull { hypot(it.dx, it.dz) }
+        val primary = if (fuse == null) active else listOf(fuse)
+        if (primary.isEmpty()) return null
+        val away = Threats.fleeVector(primary.map { it.dx to it.dz }) ?: (1.0 to 0.0)
+
+        // Keep steering through a jump. Measuring drops from the airborne feet
+        // would turn the takeoff block into a trench halfway through the arc.
+        val feetY = if (onGround) y else {
+            val feet = BlockPos.containing(x, y, z)
+            (0..2).firstNotNullOfOrNull { depth ->
+                val pos = feet.below(depth)
+                val height = cell(pos).height
+                (pos.y + height).takeIf { height > 0 && it <= y && y - it <= JUMP_HEIGHT }
+            } ?: y
+        }
+
+        // A path or slab can share the feet block or form the next step up.
+        val baseY = floor(feetY).toInt()
+        val jumpHead = feetY + JUMP_HEIGHT + PLAYER_HEIGHT
+        val columns = mutableMapOf<BlockPos, Column>()
+        val blocked = Column(Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY)
+        fun column(feet: BlockPos): Column = columns.getOrPut(feet) {
+            for (offset in 1 downTo -2) {
+                val pos = feet.above(offset)
+                val surface = cell(pos)
+                if (surface == Cell.OPEN) continue
+                if (surface == Cell.BLOCKED) return@getOrPut blocked
+                val top = pos.y + surface.height
+                if (top < feetY - 1.0 || top > feetY + 1.0) return@getOrPut blocked
+                for (above in 1..(floor(jumpHead).toInt() - pos.y)) {
+                    if (cell(pos.above(above)) != Cell.OPEN) return@getOrPut Column(top, pos.y + above.toDouble())
+                }
+                return@getOrPut Column(top, Double.POSITIVE_INFINITY)
             }
+            blocked
         }
 
         fun overlaps(bx: Int, bz: Int, px: Double, pz: Double) =
@@ -41,10 +82,13 @@ internal object RetreatSteering {
                 bz < pz + halfWidth && bz + 1 > pz - halfWidth
 
         // Sweep the whole player box between samples, including diagonal corners.
-        // A short, flat run can get around a bend. Only descend onto a long dry landing.
+        // Require a long dry landing for a jump or descent, even when boxed in.
         fun lane(dx: Double, dz: Double): Lane {
             var lower = false
             var descended = false
+            var highest = feetY
+            var ceiling = Double.POSITIVE_INFINITY
+            var jump = false
             var clear = 0.0
             while (clear < REACH) {
                 val next = clear + STEP
@@ -54,44 +98,60 @@ internal object RetreatSteering {
                 val x1 = floor(maxOf(x + dx * clear, nx) + halfWidth).toInt()
                 val z0 = floor(minOf(z + dz * clear, nz) - halfWidth).toInt()
                 val z1 = floor(maxOf(z + dz * clear, nz) + halfWidth).toInt()
-                var level = false
+                var support = Double.NEGATIVE_INFINITY
                 for (bx in x0..x1) for (bz in z0..z1) {
-                    when (drop(BlockPos(bx, feetY, bz))) {
-                        // Only support under the new footprint can keep us out of a trench.
-                        0 -> if (overlaps(bx, bz, nx, nz)) level = true
-                        1 -> lower = true
-                        else -> {
-                            // Permit stepping away from an edge already under one shoulder.
-                            if (next <= 0.75 && overlaps(bx, bz, x, z)) continue
-                            return if (clear >= 1.5 && !lower) Lane.SHORT else Lane.BLOCKED
-                        }
+                    val ground = column(BlockPos(bx, baseY, bz))
+                    if (ground === blocked) {
+                        // Permit stepping away from an edge already under one shoulder.
+                        if (next <= 0.75 && overlaps(bx, bz, x, z)) continue
+                        return if (clear >= 1.5 && !lower && highest <= feetY + WALK_UP) Lane.SHORT else Lane.BLOCKED
                     }
+                    ceiling = minOf(ceiling, ground.ceiling)
+                    highest = maxOf(highest, ground.top)
+                    if (ground.top < feetY - 0.5) lower = true
+                    // Only support under the new footprint keeps us out of a trench.
+                    if (overlaps(bx, bz, nx, nz)) support = maxOf(support, ground.top)
                 }
-                if (descended && level) return Lane.BLOCKED
-                if (lower && !level) descended = true
+                if (highest + PLAYER_HEIGHT > ceiling) return Lane.BLOCKED
+                if (descended && support >= feetY - 0.5) return Lane.BLOCKED
+                if (lower && support < feetY - 0.5) descended = true
+                if (highest > feetY + WALK_UP) {
+                    if (jumpHead > ceiling || lower || support < highest - 0.5) return Lane.BLOCKED
+                    // Re-evaluate each tick. Don't launch at a distant ledge.
+                    if (onGround && next <= 1.0) jump = true
+                }
                 clear = next
             }
-            return if (lower) Lane.LOWER else Lane.LEVEL
+            return when {
+                lower -> Lane.LOWER
+                jump -> Lane.JUMP
+                else -> Lane.LEVEL
+            }
         }
 
-        var best: Pair<Double, Double>? = null
+        var best: Course? = null
         var bestLane = Lane.BLOCKED
-        for ((c, s) in angles) {
-            val dx = (away.first * c - away.second * s) / length
-            val dz = (away.first * s + away.second * c) / length
-            // Check the closest point along the run, not just its end. Never cut
-            // inside melee range or close on a mob already within it.
-            val safe = offsets.none { (mx, mz) ->
-                val along = (mx * dx + mz * dz).coerceIn(0.0, REACH)
-                along > 1e-4 && hypot(mx - along * dx, mz - along * dz) < 3.0
+        var bestClearance = -1.0
+        heading@ for ((c, s) in angles) {
+            val dx = away.first * c - away.second * s
+            val dz = away.first * s + away.second * c
+            // Maximize the closest pass if every course enters melee range.
+            // Even then, never close on a live fuse.
+            var clearance = 3.0
+            for ((mx, mz, fusing) in threats) {
+                val along = (mx * dx + mz * dz).coerceAtMost(REACH)
+                if (along <= 1e-4) continue
+                if (fusing) continue@heading
+                clearance = minOf(clearance, hypot(mx - along * dx, mz - along * dz))
             }
-            if (!safe) continue
+            if (clearance < bestClearance) continue
             val quality = lane(dx, dz)
-            // Angles are ordered by progress away from the primary danger.
-            if (quality == Lane.LEVEL) return dx to dz
-            if (quality > bestLane) {
-                best = dx to dz
+            if (quality == Lane.BLOCKED) continue
+            if (clearance > bestClearance || quality.priority > bestLane.priority) {
+                best = Course(dx to dz, quality == Lane.JUMP)
                 bestLane = quality
+                bestClearance = clearance
+                if (quality.priority == Lane.LEVEL.priority && clearance == 3.0) break
             }
         }
         return best
