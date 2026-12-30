@@ -63,6 +63,8 @@ function Landscape({ night }) {
 function playerActivity(status) {
   if (!status?.connected) return 'Out of world'
   if (status.paused) return 'Paused'
+  if (status.action === 'goToYLevel') return 'Changing depth'
+  if (status.action === 'mine') return 'Mining'
   if (status.action && status.action !== 'idle') {
     return clean(status.action).replace(/([a-z])([A-Z])/g, '$1 $2')
   }

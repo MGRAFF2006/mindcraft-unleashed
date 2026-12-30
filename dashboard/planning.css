@@ -88,6 +88,7 @@
   gap: 22px;
 }
 
+.plan-history:empty { padding: 0; }
 .plan-history > * { flex: none; }
 .plan-start { max-width: 415px; margin-top: clamp(24px, 6vh, 68px); }
 

@@ -169,7 +169,8 @@ pre { margin: 5px 0; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12
 .inspect-body .pnl { margin: 14px 0 }
 .inspect-body .pnl:first-child { min-height: 340px !important; margin-top: 0 }
 .scene { width: 100%; display: block; border-radius: 4px; margin-bottom: 14px }
-.inspector-head span { margin-right: auto; text-transform: capitalize; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.inspector-head span { margin-right: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.inspector-head span::first-letter { text-transform: uppercase }
 .inspector-head button { flex: none; padding: 10px }
 .vitals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 11px }
 .vitals > div { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: 12px; --meter: #ec918b }
