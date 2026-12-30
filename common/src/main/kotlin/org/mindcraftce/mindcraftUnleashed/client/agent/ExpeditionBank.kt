@@ -1,10 +1,7 @@
 package org.mindcraftce.mindcraftUnleashed.client.agent
 
-import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen
 import net.minecraft.core.BlockPos
 import net.minecraft.world.InteractionHand
@@ -115,6 +112,7 @@ internal class ExpeditionBank {
 
         fun ownsScreen(menu: ChestMenu) = client.player === player && player.containerMenu === menu &&
             (client.currentScreen() as? AbstractContainerScreen<*>)?.menu === menu && menu.carried.isEmpty
+        val chestAccess = TripChest(server, player, world)
         val lock = agent.inventoryOps.autoEquipLock
         if (!lock.tryLock()) return
         var opened: ChestMenu? = null
@@ -123,12 +121,6 @@ internal class ExpeditionBank {
             // Finish identifying the chest even if Stop arrives between the click and its open packet.
             var before: List<ItemStack>? = null
             var target: ContainerRecord? = null
-            suspend fun serverContents(menu: ChestMenu, pos: BlockPos) = withContext(server.asCoroutineDispatcher()) {
-                val remote = server.playerList.getPlayer(player.uuid)?.containerMenu as? ChestMenu
-                if (remote == null || remote.containerId != menu.containerId || !remote.carried.isEmpty ||
-                    remote.slots.first().container !== server.getLevel(world.dimension())?.getBlockEntity(pos)) null
-                else remote.slots.map { it.item.copy() }
-            }
             cleanup(1_000) {
                 val opening = currentCoroutineContext()
                 val pos = onMainThread {
@@ -163,7 +155,7 @@ internal class ExpeditionBank {
                 } ?: return@cleanup
                 awaitUntil(600) { onMainThread { client.player !== player || player.containerMenu !== player.inventoryMenu } }
                 val menu = onMainThread { player.containerMenu as? ChestMenu } ?: return@cleanup
-                before = serverContents(menu, pos) ?: return@cleanup
+                before = chestAccess.contents(menu, pos) ?: return@cleanup
                 opened = menu
                 awaitUntil(200) { onMainThread { menu.stateId != 0 } }
             }
@@ -202,17 +194,9 @@ internal class ExpeditionBank {
                 sent
             }
             if (moved.isEmpty()) return
-            val verified = withTimeoutOrNull(600) {
-                awaitUntil(500) {
-                    val actual = serverContents(menu, pos)
-                    actual != null && actual.size == expected.size && expected.indices.all { ItemStack.matches(expected[it], actual[it]) }
-                }
-            }
-            if (verified == true) onMainThread {
+            if (chestAccess.verified(menu, pos, expected)) onMainThread {
                 if (!current() || !available(record) || agent.memoryBank.world.containerAt(record.pos) != record) return@onMainThread
-                val contents = expected.take(27).filterNot { it.isEmpty }
-                val counts = contents.groupingBy { it.itemId }.fold(0) { total, stack -> total + stack.count }
-                agent.containerMemory.record(pos, counts, dimension = record.pos.dimension, freeSlots = 27 - contents.size)
+                chestAccess.record(agent, pos, record.pos.dimension, expected)
                 BrainEventBus.emit("expedition_bank", mapOf("chest" to record.pos.shortText(),
                     "deposited" to moved.joinToString { "${it.source.item} x${it.source.count - it.keep}" }))
             }
@@ -220,7 +204,7 @@ internal class ExpeditionBank {
             try {
                 val pos = attempted
                 if (pos != null && opened == null) TripMenu.closeLate(agent, player) {
-                    it is ChestMenu && it.slots.first().container === server.getLevel(world.dimension())?.getBlockEntity(pos)
+                    chestAccess.expected(it, pos)
                 }
                 opened?.let { menu -> cleanup { onMainThread {
                     if (ownsScreen(menu)) player.closeContainer()
