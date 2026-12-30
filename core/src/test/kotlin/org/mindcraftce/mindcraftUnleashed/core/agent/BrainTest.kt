@@ -44,7 +44,8 @@ class BrainTest {
             FakeBrainTool("setGoal"),
             FakeBrainTool("planObtain"),
             FakeBrainTool("planStep", "question" to true),
-            FakeBrainTool("pauseGoal"),
+            FakeBrainTool("pauseGoal", "id" to false),
+            FakeBrainTool("resumeGoal"),
             FakeBrainTool("recipe", "item" to true),
             FakeBrainTool("knowledge", "query" to true),
         ).associateBy { it.name }
@@ -99,7 +100,9 @@ class BrainTest {
         var limitAdvice = false
         override suspend fun limitStepAdvice() = limitAdvice
         override fun brainToolSchemas() = ToolSchemas.schemasFor(tools.values)
-        override fun findBrainTool(name: String) = tools[name]
+        var survival = false
+        override fun findBrainTool(name: String): ToolSpec? =
+            if (survival && name == "survivalAssist") FakeBrainTool(name) else tools[name]
         override fun brainSystemPrompt() = "brain system"
         override fun brainStatusNote(wakeNote: String?) = listOfNotNull("STATUS", wakeNote).joinToString("\n")
         var taskStatus: String? = null
@@ -207,6 +210,33 @@ class BrainTest {
         assertEquals("bring me logs", host.directives.single().objective)
         assertTrue(events.any { it.type == "brain_error" && "Brain LLM request failed" in it.data["message"].orEmpty() })
         assertTrue(events.none { it.type == "error" })
+    }
+
+    @Test
+    fun automaticRecoveryCannotParkOrReplaceTheActiveSurvivalGoal() {
+        host.behavior.agentMode = AgentMode.HELPER
+        host.survival = true
+        val goal = host.goalManager.addGoal("get enchanted gear")
+        host.script = { calls("pauseGoal", "setGoal", "resumeGoal", "directTask") }
+        wake("event")
+        assertEquals(listOf("directTask"), host.ran)
+        assertFalse("setGoal" in host.advertised.first())
+        assertEquals(goal.id, host.goalManager.getActiveGoal()?.id)
+        host.script = { calls("setGoal", "wait") }
+        playerSays("change the goal")
+        assertTrue("setGoal" in host.ran)
+    }
+
+    @Test
+    fun survivalFocusGuardsTextCallsButStillAllowsPausingASubgoal() {
+        host.behavior.agentMode = AgentMode.HELPER
+        host.brainNativeToolCalls = false
+        host.survival = true
+        val goal = host.goalManager.addGoal("get enchanted gear")
+        val sub = host.goalManager.addSubGoal(goal.id, "get food")!!
+        host.script = { text("!pauseGoal(id=\"${goal.id}\") !pauseGoal(id=\"${sub.id}\") !wait()") }
+        wake("idle")
+        assertEquals(listOf("pauseGoal", "wait"), host.ran)
     }
 
     @Test

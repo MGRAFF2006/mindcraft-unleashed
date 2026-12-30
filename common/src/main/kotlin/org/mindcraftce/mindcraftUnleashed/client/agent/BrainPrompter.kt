@@ -108,6 +108,8 @@ class BrainPrompter(private val agent: Agent, private val knowledge: KnowledgeLi
         val active = goals.substringBefore("\nPaused goals:")
         sb.appendLine(if (active.startsWith("Active goals:")) active else goals.take(1200).ifEmpty { "No goals set" })
         sb.appendLine()
+        if (agent.privateAssists() && agent.goalManager.getActiveGoal() != null)
+            sb.appendLine("Keep the active goal. Use directTask for food, shelter and recovery, then return to the goal. Only change goals at the player's request.")
         sb.appendLine("=== TASK STATUS (what your Task agent is doing right now) ===")
         sb.appendLine(agent.taskStatusDigest())
         agent.lastSpoken?.let { said ->
