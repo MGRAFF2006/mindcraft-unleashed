@@ -1,0 +1,6 @@
+{
+  "server": { "autoConnect": false, "autoReconnect": false, "agentWithoutAutoConnect": true },
+  "behavior": { "agentMode": "helper", "brainEnabled": true, "fastMacros": true },
+  "llm": { "provider": "ollama", "model": "qwen3:8b", "nativeToolCalls": true },
+  "api": { "enabled": false, "bindAddress": "127.0.0.1", "port": 8081 }
+}
