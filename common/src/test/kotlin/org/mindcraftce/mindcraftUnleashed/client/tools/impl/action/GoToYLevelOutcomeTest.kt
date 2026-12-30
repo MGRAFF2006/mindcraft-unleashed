@@ -2,6 +2,7 @@ package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
 import net.minecraft.core.BlockPos
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.mindcraftce.mindcraftUnleashed.client.skills.PathResult
@@ -38,6 +39,26 @@ class GoToYLevelOutcomeTest {
     fun preservesTimeout() {
         assertEquals(ToolCodes.TIMEOUT, GoToYLevelTool.outcome(PathResult.TIMEOUT, 62, 0, 10).code)
         assertEquals(ToolStatus.CANCELLED, GoToYLevelTool.outcome(PathResult.CANCELLED, 62, 0, 10).status)
+    }
+
+    @Test
+    fun fairPlayKeepsLavaForClimbAvoidanceAndOutOfToolTextAndBlockers() {
+        val lava = BlockPos(-612, 29, 121)
+        val cause = StopCause(StopKind.HAZARD, "hazard: in lava at (-612, 29, 121)", lava, lava = true)
+        val safe = cause.forTools(true)
+        assertTrue(safe.lava)
+        assertEquals(lava, safe.pos)
+        val climb = GoToYLevelTool.outcome(PathResult.CANCELLED, 70, 25, 28, safe)
+        val mining = MiningOutcome.interrupted("iron_ore", 0, "0 collected", safe.detail)
+        for (result in listOf(climb, mining)) {
+            assertEquals(ToolStatus.BLOCKED, result.status)
+            assertEquals(safe.detail, result.blocker)
+            for (coordinate in listOf("-612", "29", "121")) {
+                assertFalse(coordinate in result.text, result.text)
+                assertFalse(coordinate in result.blocker.orEmpty())
+            }
+        }
+        assertEquals(cause, cause.forTools(false))
     }
 
     @Test

@@ -22,7 +22,10 @@ object ThrowItemTool : Tool {
         if (!agent.inventoryOps.equip(Identifier.parse(itemName))) {
             return "No '$itemName' in inventory"
         }
-        val target = args.stringArg("entityType")?.let { agent.worldReader.findNearestEntity(it) }
-        return agent.combat.throwAt(target)
+        val target = args.stringArg("entityType")?.let {
+            agent.worldReader.findNearestEntity(it)
+                ?: if (agent.fairPlay) return "Blocker: No visible $it. Item kept." else null
+        }
+        return combatReport(agent.combat.throwAt(target))
     }
 }

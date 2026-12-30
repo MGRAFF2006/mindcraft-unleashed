@@ -3,6 +3,7 @@ package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 import net.minecraft.core.BlockPos
 import net.minecraft.resources.Identifier
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.Building
 import org.mindcraftce.mindcraftUnleashed.client.skills.PlacedBlocks
 import org.mindcraftce.mindcraftUnleashed.client.tools.Tool
@@ -38,6 +39,10 @@ object FillAreaTool : Tool {
         val a = BlockPos(c[0], c[1], c[2])
         val b = BlockPos(c[3], c[4], c[5])
         val tooLarge = "Region too large (> ${Building.MAX_AREA} cells). Use a smaller box."
+        if (agent.fairPlay && !onMainThread {
+            agent.worldReader.canSee(a) && agent.worldReader.canSee(b) &&
+                BlockPos.betweenClosed(a, b).asSequence().take(Building.MAX_AREA + 1).all { agent.worldReader.canSee(it) }
+        }) return "Blocker: Some cells are out of sight. Work on one visible layer at a time."
         if (block.equals("air", ignoreCase = true)) {
             val r = agent.building.clearArea(a, b, args.boolArg("breakPlaced")) ?: return tooLarge
             if (r.broken == 0 && r.spared > 0)
@@ -45,7 +50,7 @@ object FillAreaTool : Tool {
             return "Cleared ${r.broken} blocks from the region" +
                 if (r.spared > 0) "; left ${r.spared} blocks you placed yourself standing (breakPlaced=true breaks them)" else ""
         }
-        if (block.removePrefix("minecraft:").equals("farmland", ignoreCase = true)) return agent.building.tillArea(a, b) ?: tooLarge
+        if (block.removePrefix("minecraft:").equals("farmland", ignoreCase = true)) return agent.building.tillArea(a, b, visibleOnly = agent.fairPlay) ?: tooLarge
         if (agent.inventoryOps.findItem(Identifier.parse(block)) == null) return "No '$block' in inventory"
         val placed = agent.building.fillArea(Identifier.parse(block), a, b)
         return if (placed < 0) tooLarge else "Filled $placed air cells with $block"

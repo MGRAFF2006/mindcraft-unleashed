@@ -217,6 +217,17 @@ object FluidLogistics {
         val center = onMainThread { agent.client.player?.blockPosition() } ?: return emptyList()
         val targetState = if (kind == FluidKind.LAVA) Blocks.LAVA.defaultBlockState() else Blocks.WATER.defaultBlockState()
         val isLava = kind == FluidKind.LAVA
+        if (agent.fairPlay) return onMainThread {
+            val player = agent.client.player ?: return@onMainThread emptyList()
+            val visited = HashSet<Long>()
+            agent.worldReader.visibleBlocks().asSequence().filter { (pos, state) ->
+                state === targetState && (yRange == null || pos.y in yRange) &&
+                    pos.distSqr(center) <= radius.toDouble() * radius && world.getBlockState(pos.above()).isAir
+            }.mapNotNull { (pos, _) ->
+                if (pos.asLong() in visited) null
+                else clusterPool(agent, world, player, center, pos, targetState, kind, desiredSources, visited)
+            }.sortedBy { it.score }.toList()
+        }
         val chunkRadius = (radius + 15) / 16
         val radiusSq = radius.toLong() * radius
         val perChunkCap = if (isLava) 96 else 64
@@ -335,6 +346,10 @@ object FluidLogistics {
             var isEdge = false
             for (dir in Direction.Plane.HORIZONTAL) {
                 val next = cur.relative(dir)
+                if (!agent.worldReader.canSee(next)) {
+                    isEdge = true
+                    continue
+                }
                 val st = world.getBlockState(next)
                 if (st === targetState && world.getBlockState(next.above()).isAir) {
                     if (visitedPool.add(next.asLong())) queue.add(next)
@@ -367,6 +382,7 @@ object FluidLogistics {
     fun findScoopSpotFor(agent: Agent, sourcePos: BlockPos, kind: FluidKind): ScoopSpot? {
         val world = agent.client.level ?: return null
         val player = agent.client.player ?: return null
+        if (!agent.worldReader.canSee(sourcePos)) return null
         val spots = findSpotsAround(agent, world, player, sourcePos, kind == FluidKind.LAVA)
         return FluidScoop.rankSpots(spots, player.blockPosition(), kind == FluidKind.LAVA).firstOrNull()
     }
@@ -564,7 +580,7 @@ object FluidLogistics {
         }.sortedBy { if (it == preferred) -1.0 else it.distSqr(feet) }
 
         for (src in candidates) {
-            if (world.getBlockState(src) !== targetState || !world.getBlockState(src.above()).isAir) continue
+            if (!agent.worldReader.canSee(src) || world.getBlockState(src) !== targetState || !world.getBlockState(src.above()).isAir) continue
             val hit = verifyScoopAim(world, player, feet, src, isLava, maxReach, maxReachSq) ?: continue
             return Triple(src, hit.first, hit.second)
         }
@@ -686,6 +702,9 @@ object FluidLogistics {
     ): Boolean {
         val world = agent.client.level ?: return false
         val center = agent.client.player?.blockPosition() ?: return false
+        if (agent.fairPlay) return agent.worldReader.visibleBlocks().any { (pos, state) ->
+            state === targetState && pos.distSqr(center) <= radius.toDouble() * radius
+        }
         val cr = (radius + 15) / 16
         val bcx = center.x shr 4
         val bcz = center.z shr 4

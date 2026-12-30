@@ -1,6 +1,7 @@
 package org.mindcraftce.mindcraftUnleashed.client.tools.impl.query
 
 import org.mindcraftce.mindcraftUnleashed.client.world.invalidBlock
+import org.mindcraftce.mindcraftUnleashed.client.world.PlayerSight
 import net.minecraft.resources.Identifier
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.tools.Tool
@@ -13,8 +14,8 @@ import kotlin.math.sqrt
 
 object FindBlocksTool : Tool {
     override val name = "findBlocks"
-    override val description = "Search for a block type, or a comma-separated list of them, across loaded chunks " +
-        "(fast, long range). Omit 'block' to instead list all block types around you."
+    override val description = "Search for a block type or a comma-separated list. Fair play searches visible blocks only. " +
+        "Omit 'block' to list nearby types."
     override val parameters = listOf(
         ToolParameter("block", "string", "Block type to find, like 'diamond_ore', 'chest', 'spawner', or a " +
             "comma-separated list, like 'iron_ore,deepslate_iron_ore'. Omit to list all nearby block types instead", required = false),
@@ -24,11 +25,14 @@ object FindBlocksTool : Tool {
     override val isAction = false
 
     override suspend fun execute(agent: Agent, args: Map<String, Any?>): String {
+        fun searchRadius(default: Int) = (args.intArg("radius") ?: default).let {
+            if (agent.fairPlay) it.coerceIn(1, PlayerSight.RANGE) else it
+        }
         val blockNames = args.listArg("block")
-            ?: return agent.botState.getNearbyBlocksText(args.intArg("radius") ?: 16)
+            ?: return agent.botState.getNearbyBlocksText(searchRadius(16))
         blockNames.firstNotNullOfOrNull { invalidBlock(it) }?.let { return "Error: $it" }
-        val maxCount = args.intArg("maxCount") ?: 10
-        val radius = args.intArg("radius") ?: 128
+        val maxCount = (args.intArg("maxCount") ?: 10).coerceAtLeast(0)
+        val radius = searchRadius(128)
         val label = blockNames.joinToString("/")
 
         val player = agent.client.player ?: return "Not connected"
@@ -40,7 +44,8 @@ object FindBlocksTool : Tool {
         val toolNotes = blockNames.mapNotNull { name -> MiningRequirements.describeForSearch(agent, name)?.let { name to it } }
 
         if (results.isEmpty()) {
-            val base = "No ${blockNames.joinToString(", ") { "'$it'" }} found within $radius blocks"
+            val base = if (agent.fairPlay) "No visible $label within $radius blocks. Move to a new viewpoint or uncover more terrain."
+                else "No ${blockNames.joinToString(", ") { "'$it'" }} found within $radius blocks"
             return if (toolNotes.isEmpty()) base
                 else "$base (note: ${toolNotes.joinToString("; ") { (name, note) -> "$name $note" }})"
         }

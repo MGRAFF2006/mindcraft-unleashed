@@ -367,8 +367,8 @@ class NightSafetyMode : Mode {
         val torches = agent.inventoryOps.countItem(Identifier.parse("torch"))
         val food = stacks.filter { it.get(DataComponents.FOOD) != null }.sumOf { it.count }
         val objective = agent.currentDirective?.objective ?: agent.goalManager.getActiveGoal()?.description ?: "none"
-        val hostile = ShelterTool.nearestHostile(agent, HOSTILES_RADIUS)
-            ?.let { (type, d) -> "a $type ${d.toInt()} blocks away" } ?: "none within ${HOSTILES_RADIUS.toInt()} blocks"
+        val hostile = ShelterTool.nearestHostile(agent, HOSTILES_RADIUS, visibleOnly = agent.fairPlay)
+            ?.let { (type, d) -> "a $type ${d.toInt()} blocks away" } ?: if (agent.fairPlay) "none in sight" else "none within ${HOSTILES_RADIUS.toInt()} blocks"
         val home = nearestKnownShelter(agent, player.blockPosition())
             ?.let { p -> "(${p.x}, ${p.y}, ${p.z}), ${sqrt(p.distSqr(player.blockPosition())).toInt()} blocks away" }
             ?: "none nearby"

@@ -14,6 +14,12 @@ import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
 
 class AcquisitionRunnerTest {
+    @Test fun unseenContainerStopsWithdrawalBeforeForgettingTheChest() {
+        val result = ContainerTool.sightBlocker()
+        assertEquals(ToolCodes.BLOCKED, result.code)
+        assertEquals(result.text, ObtainTool.chestStop(result, privateHelper = true))
+    }
+
     private val iron = Identifier.parse("iron_ingot")
     private val diamond = Identifier.parse("diamond")
     private val stick = Identifier.parse("stick")

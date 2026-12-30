@@ -43,10 +43,10 @@ object GoToYLevelTool : TypedTool {
 
         agent.navigation.recentYHazardAbort(y, startPos)?.let { abort ->
             val ago = ((System.currentTimeMillis() - abort.atMs) / 1000).coerceAtLeast(1)
-            val at = "(${abort.hazardPos.x}, ${abort.hazardPos.y}, ${abort.hazardPos.z})"
             val hint = onMainThread {
                 val world = agent.client.level ?: return@onMainThread null
                 if (player !== agent.client.player || !player.isAlive) return@onMainThread null
+                if (agent.fairPlay) return@onMainThread "Look for a visible side passage away from the obstruction."
                 fun clear(p: BlockPos) = agent.navigation.recentYHazardAbort(y, p) == null &&
                     agent.navigation.recentBlockHazardAbort(p, startPos) == null &&
                     agent.navigation.recentFailCount(p) == 0
@@ -73,7 +73,7 @@ object GoToYLevelTool : TypedTool {
             } ?: "No clear walking detour found. Change route or report taskBlocked."
             return ToolResult.failed(
                 "Refused goToYLevel($y): moving toward Y=${abort.targetY} from here was aborted ${ago}s ago " +
-                    "(${abort.detail} at $at). Move at least ${HazardAbortGuard.DEFAULT_Y_CLEARANCE} blocks " +
+                    "(${abort.description(agent.fairPlay)}). Move at least ${HazardAbortGuard.DEFAULT_Y_CLEARANCE} blocks " +
                     "away horizontally first. $hint",
                 ToolCodes.REPEATED_FAILURE
             )
@@ -103,7 +103,7 @@ object GoToYLevelTool : TypedTool {
         if (nav.result == PathResult.CANCELLED && nav.cause?.kind == StopKind.HAZARD) {
             agent.navigation.recordYHazardAbort(y, startY, finalPos, nav.cause)
             val hazard = nav.cause.pos
-            if (hazard != null && y > startY && "lava" in nav.cause.detail) {
+            if (hazard != null && y > startY && nav.cause.lava) {
                 agent.navigation.hazardAborts.rememberClimb(agent.currentDimension(), y, hazard, nav.cause.atMs)
             }
         }

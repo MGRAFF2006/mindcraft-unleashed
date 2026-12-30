@@ -47,8 +47,16 @@ data class StopCause(
     val kind: StopKind,
     val detail: String,
     val pos: BlockPos? = null,
-    val atMs: Long = System.currentTimeMillis()
-)
+    val atMs: Long = System.currentTimeMillis(),
+    val lava: Boolean = false,
+) {
+    // Keep the anchor and climb information for avoidance, but never pass a hidden
+    // location to a tool through its text or blocker.
+    internal fun forTools(fairPlay: Boolean): StopCause =
+        if (fairPlay && kind == StopKind.HAZARD && pos != null) copy(detail = NEARBY_HAZARD) else this
+}
+
+private const val NEARBY_HAZARD = "nearby hazard"
 
 data class PathOutcome(
     val result: PathResult,
@@ -100,7 +108,11 @@ internal class TargetFailures {
 }
 
 // all baritone calls on the main thread (off thread can deadlock the client)
-class Navigation(private val client: Minecraft) {
+class Navigation @JvmOverloads constructor(
+    private val client: Minecraft,
+    private val fairPlay: () -> Boolean = { false },
+    internal val canTrack: (Entity) -> Boolean = { true }
+) {
     private val logger = LoggerFactory.getLogger("MindcraftNav")
 
     private var _baritone: IBaritone? = null
@@ -146,9 +158,9 @@ class Navigation(private val client: Minecraft) {
 
     fun recentFailCount(pos: BlockPos): Int = targetFailures.count(pos)
 
-    fun forgetFailedTargets() {
+    fun forgetFailedTargets(keepHazards: Boolean = false) {
         targetFailures.clear()
-        hazardAborts.clear()
+        if (!keepHazards) hazardAborts.clear()
     }
 
     fun recordYHazardAbort(targetY: Int, startY: Int, finalPos: BlockPos, cause: StopCause) {
@@ -449,12 +461,14 @@ class Navigation(private val client: Minecraft) {
         mineMultipleOutcome(blockNames, count, timeoutMs).result
 
     suspend fun mineMultipleOutcome(blockNames: List<String>, count: Int, timeoutMs: Long = 300_000): PathOutcome {
+        // Baritone's mine process searches chunk data independently of WorldReader.
+        if (fairPlay()) return PathOutcome(PathResult.FAILED)
         val filter = blockLookup(blockNames) ?: return PathOutcome(PathResult.FAILED)
         return runProcessOutcome(timeoutMs, { b ->
             val held = client.player?.inventory?.nonEmptyStacks()
                 ?.filter { it.index < Inventory.INVENTORY_SIZE && filter.has(it.value) }
                 ?.sumOf { it.value.count } ?: 0
-            b.mineProcess.mine(mineQuantity(held, count), filter)
+            if (!fairPlay()) b.mineProcess.mine(mineQuantity(held, count), filter)
         }, { it.mineProcess.isActive }, leashed = true)
     }
 
@@ -481,7 +495,7 @@ class Navigation(private val client: Minecraft) {
     }
 
     suspend fun farm(radius: Int, timeoutMs: Long = 300_000): PathResult =
-        runProcess(timeoutMs, { it.farmProcess.farm(radius) }, { it.farmProcess.isActive })
+        if (fairPlay()) PathResult.FAILED else runProcess(timeoutMs, { if (!fairPlay()) it.farmProcess.farm(radius) }, { it.farmProcess.isActive })
 
     suspend fun buildSchematic(
         name: String,
@@ -585,7 +599,7 @@ class Navigation(private val client: Minecraft) {
     }
 
     suspend fun follow(entity: Entity, timeoutMs: Long = 300_000): PathResult =
-        runProcess(timeoutMs, { it.followProcess.follow { e -> e.id == entity.id } }, { it.followProcess.isActive })
+        runProcess(timeoutMs, { it.followProcess.follow { e -> e.id == entity.id && canTrack(e) } }, { it.followProcess.isActive })
 
     fun stopFollowing() {
         try { _baritone?.followProcess?.cancel() } catch (_: Exception) {}
@@ -602,7 +616,7 @@ class Navigation(private val client: Minecraft) {
 
     fun stop(cause: StopCause? = null) {
         val effective = cause ?: StopCause(StopKind.STOPPED, "stopped")
-        activeDeferred?.complete(PathOutcome(PathResult.CANCELLED, effective))
+        activeDeferred?.complete(PathOutcome(PathResult.CANCELLED, effective.forTools(fairPlay())))
         activeCheck = null
         activeFailFast = null
         activeDeferred = null
@@ -883,16 +897,20 @@ class HazardAbortGuard(
         val targetY: Int,
         val direction: Int,
         val hazardPos: BlockPos,
-        val detail: String,
+        private val detail: String,
         val atMs: Long,
-    )
+    ) {
+        fun description(fairPlay: Boolean) = cooldownDescription(detail, hazardPos, fairPlay)
+    }
 
     data class BlockAbort(
         val target: BlockPos,
         val hazardPos: BlockPos,
-        val detail: String,
+        private val detail: String,
         val atMs: Long,
-    )
+    ) {
+        fun description(fairPlay: Boolean) = cooldownDescription(detail, hazardPos, fairPlay)
+    }
 
     private val yAborts = ArrayList<YAbort>()
     private var lastClimb: Pair<String, YAbort>? = null
@@ -1019,6 +1037,10 @@ class HazardAbortGuard(
     }
 
     companion object {
+        // Cooldowns survive a Fair play toggle, including details recorded in ordinary mode.
+        private fun cooldownDescription(detail: String, pos: BlockPos, fairPlay: Boolean) =
+            if (fairPlay) NEARBY_HAZARD else "$detail at (${pos.x}, ${pos.y}, ${pos.z})"
+
         const val DEFAULT_TTL_MS = 60_000L
         const val DEFAULT_Y_CLEARANCE = 12
         const val DEFAULT_BLOCK_CLEARANCE = 12

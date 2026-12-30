@@ -57,6 +57,7 @@ object ShelterTool : Tool {
             if (skip != null) return skip
         }
         nearestHostile(agent)?.let { (type, dist) ->
+            if (agent.fairPlay) return "Shelter not started: check for nearby threats and find a safe place to dig."
             return "Shelter not started: a $type is ${dist.toInt()} blocks away and would hit you while you dig. " +
                 "Fight it (huntEntity) or flee first, then shelter."
         }
@@ -135,11 +136,11 @@ object ShelterTool : Tool {
         else -> null
     }
 
-    fun nearestHostile(agent: Agent, radius: Double = HOSTILE_CLEARANCE): Pair<String, Double>? {
+    fun nearestHostile(agent: Agent, radius: Double = HOSTILE_CLEARANCE, visibleOnly: Boolean = false): Pair<String, Double>? {
         val player = agent.client.player ?: return null
         val world = agent.client.level ?: return null
         return world.entitiesForRendering().asSequence().filterIsInstance<Monster>()
-            .filter { it.isAlive && it.distanceTo(player) <= radius }
+            .filter { it.isAlive && it.distanceTo(player) <= radius && (!visibleOnly || agent.worldReader.canSee(it)) }
             .map { EntityType.getKey(it.type).path to it.distanceTo(player).toDouble() }
             .filter { (type, d) -> Threats.threatens(Threats.Seen(type, d)) }
             .minByOrNull { it.second }

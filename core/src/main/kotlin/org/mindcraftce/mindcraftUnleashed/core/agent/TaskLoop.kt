@@ -548,7 +548,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         if (verified) {
             retireRoutine(plan)
             agent.signalTaskComplete("Verified goal in the live world.")
-        } else if (result.status != ToolStatus.OK) {
+        } else if (result.status != ToolStatus.OK && !plan.canContinue(result)) {
             retireRoutine(plan)
             agent.signalTaskBlocked(plan.withAdvice("${step.name}: ${result.blocker ?: result.text.take(320)}"))
         }

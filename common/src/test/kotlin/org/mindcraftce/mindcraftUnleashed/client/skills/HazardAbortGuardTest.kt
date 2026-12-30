@@ -1,6 +1,7 @@
 package org.mindcraftce.mindcraftUnleashed.client.skills
 
 import net.minecraft.core.BlockPos
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -8,6 +9,33 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 
 class HazardAbortGuardTest {
+    @Test
+    fun ordinaryCooldownsKeepTheirSafetyAnchorsButHideBothSourcesOfCoordinatesAfterSwitching() {
+        val guard = HazardAbortGuard()
+        val feet = BlockPos(10, 64, 10)
+        val lava = feet.east()
+        val target = feet.north(8)
+        val names = listOf("iron_ore")
+        val detail = "hazard: lava near (11, 64, 10)"
+        val cause = StopCause(StopKind.HAZARD, detail, lava, 1000, lava = true)
+        guard.recordYAbort(16, 64, lava, detail, 1000)
+        guard.recordBlockAbort(target, lava, detail, 1000)
+        guard.recordMineAbort(names, "overworld", feet, cause)
+
+        val descent = checkNotNull(guard.recentYAbort(16, feet, 2000))
+        val walk = checkNotNull(guard.recentBlockAbort(target, feet, 2000))
+        val mine = checkNotNull(guard.recentMineAbort(names, "overworld", feet, 2000))
+        assertEquals(lava, descent.hazardPos)
+        assertEquals(lava, walk.hazardPos)
+        assertEquals(lava, mine.forTools(true).pos)
+        for (report in listOf(descent.description(true), walk.description(true), mine.forTools(true).detail)) {
+            assertFalse(report.any { it.isDigit() }, report)
+            assertTrue("hazard" in report, report)
+        }
+        assertTrue(detail in descent.description(false))
+        assertTrue(detail in walk.description(false))
+        assertEquals(detail, mine.forTools(false).detail)
+    }
 
     @Test fun climbingAfterRelocationKeepsTheNewColumnPastTheRefusalCooldown() {
         val guard = HazardAbortGuard()

@@ -42,10 +42,9 @@ object GoToBlockTool : TypedTool {
         agent.client.player?.blockPosition()?.let { here ->
             agent.navigation.recentBlockHazardAbort(target, here)?.let { abort ->
                 val ago = ((System.currentTimeMillis() - abort.atMs) / 1000).coerceAtLeast(1)
-                val at = "(${abort.hazardPos.x}, ${abort.hazardPos.y}, ${abort.hazardPos.z})"
                 return ToolResult.failed(
                     "Refused goToBlock($x, $y, $z): pathing to this spot was aborted ${ago}s ago " +
-                        "(${abort.detail} at $at). Pick a different destination or move at least " +
+                        "(${abort.description(agent.fairPlay)}). Pick a different destination or move at least " +
                         "${HazardAbortGuard.DEFAULT_BLOCK_CLEARANCE} blocks around the hazard first.",
                     ToolCodes.REPEATED_FAILURE
                 )
@@ -60,8 +59,14 @@ object GoToBlockTool : TypedTool {
                 ToolCodes.REPEATED_FAILURE)
         }
 
-        // baritone digs out the goal cell to stand in it, that would break chests or machines
-        val machine = agent.client.level?.let { level -> level.getBlockEntity(target)?.let { idString(BuiltInRegistries.BLOCK.getKey(level.getBlockState(target).block)) } }
+        // Baritone can dig out the goal cell. Approach remembered, unseen destinations from
+        // beside them without using a hidden machine's identity to pick a path or report.
+        val (seen, machine) = onMainThread {
+            if (!agent.worldReader.canSee(target)) return@onMainThread false to null
+            true to agent.client.level?.let { level ->
+                level.getBlockEntity(target)?.let { idString(BuiltInRegistries.BLOCK.getKey(level.getBlockState(target).block)) }
+            }
+        }
         if (machine != null) {
             val nav = agent.navigation.goToGetBlockOutcome(target)
             if (nav.result == PathResult.CANCELLED && nav.cause?.kind == StopKind.HAZARD) {
@@ -76,11 +81,12 @@ object GoToBlockTool : TypedTool {
         val goal = agent.goalManager.getActiveGoal()
         val start = original?.blockPosition()
         val verifyFirst = onMainThread { agent.inventoryOps.privateSurvivalHelper() }
-        val nav = agent.navigation.approachBlock(target, deferSuccess = verifyFirst)
+        val nav = if (seen) agent.navigation.approachBlock(target, deferSuccess = verifyFirst)
+            else agent.navigation.goNearOutcome(target, 1)
         val result = nav.result
         val player = agent.client.player ?: return ToolResult.failed("Not connected", ToolCodes.NOT_CONNECTED)
         var final = player.blockPosition()
-        if (verifyFirst && priorFails == 0 && result == PathResult.SUCCESS && player === original &&
+        if (seen && verifyFirst && priorFails == 0 && result == PathResult.SUCCESS && player === original &&
             directive != null && goal != null && !arrival(target, start ?: final, final, false).succeeded) {
             val context = currentCoroutineContext()
             val level = agent.client.level
@@ -124,7 +130,11 @@ object GoToBlockTool : TypedTool {
 
         return when (result) {
             PathResult.SUCCESS -> {
-                val solid = agent.client.level?.getBlockState(target)?.let { !it.isAir && it.fluidState.isEmpty && !it.canBeReplaced() } ?: false
+                val solid = onMainThread {
+                    agent.worldReader.canSee(target) && agent.client.level?.getBlockState(target)?.let {
+                        !it.isAir && it.fluidState.isEmpty && !it.canBeReplaced()
+                    } == true
+                }
                 val report = arrival(target, start ?: final, final, solid)
                 arrivalUpdate(report, verifyFirst)?.let { agent.navigation.recordTargetResult(target, it) }
                 report

@@ -173,9 +173,12 @@ class Agent(
     override val decisions: DecisionService get() = decisionService
     private val settingsLock = config
 
-    val worldReader = WorldReader(client)
+    @Volatile var fairPlay = false
+        private set
+    internal val sightMemory = SurvivalMemory()
+    val worldReader = WorldReader(client) { fairPlay }
     val botState = BotState(client, worldReader)
-    val navigation = Navigation(client)
+    val navigation = Navigation(client, { fairPlay }, worldReader::canSee)
     internal val pickups = PickupRoutes(client, navigation)
     val blockInteraction = BlockInteraction(client)
     val menuOps = MenuOps(client)
@@ -345,6 +348,20 @@ class Agent(
     private var pulseTickCounter = 0
     private var checkpointTicks = 0
 
+    // Change the rules only between jobs: an existing Baritone process already has its targets.
+    internal fun selectFairPlay(enabled: Boolean): String? {
+        if (disconnected || (enabled && !inventoryOps.privateSurvivalHelper())) return "Private survival Helper only."
+        if (isProcessing || actionManager.currentAction != null || modeRunner.isRunning || navigation.isPathing ||
+            brain.isThinking || currentDirective != null || recoveryInFlight)
+            return "Finish or stop the task before switching Fair play."
+        fairPlay = enabled
+        worldPulse = null
+        memoryBank.survival.suspendSampling()
+        sightMemory.suspendSampling()
+        navigation.forgetFailedTargets(keepHazards = true)
+        return null
+    }
+
     internal fun worldPulseSnapshot(): WorldPulseSnapshot? = worldPulse
 
     fun currentDimension(): String =
@@ -404,7 +421,7 @@ class Agent(
         try {
             observeSurvival()
         } catch (e: RuntimeException) {
-            memoryBank.survival.suspendSampling()
+            (if (fairPlay) sightMemory else memoryBank.survival).suspendSampling()
             logger.warn("Survival observation skipped: {}", e.toString())
         }
         val player = client.player
@@ -1232,6 +1249,7 @@ class Agent(
         history.clear()
         goalManager.clear()
         memoryBank.clear()
+        sightMemory.load(null)
         playstyle.reset()
         episodicMemory.clear()
         reflector.reset()

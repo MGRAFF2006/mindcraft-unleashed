@@ -21,7 +21,7 @@ object FollowPlayerTool : Tool {
         if (!agent.navigation.isAvailable) return "Following requires Baritone"
 
         val targetPlayer = world.players().find {
-            it.name.string.equals(playerName, ignoreCase = true)
+            it.name.string.equals(playerName, ignoreCase = true) && agent.worldReader.canSee(it)
         } ?: return "Player '$playerName' not found nearby"
 
         return when (agent.navigation.follow(targetPlayer)) {

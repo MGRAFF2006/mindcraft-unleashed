@@ -33,6 +33,7 @@ object ActivateBlockTool : Tool {
         val (x, y, z) = args.coordsArg() ?: return "Invalid coordinates (need integer x, y, z)"
         val pos = BlockPos(x, y, z)
         val world = agent.client.level ?: return "Not connected"
+        if (!onMainThread { agent.worldReader.canSee(pos) }) return "Blocker: Move into sight of the block before activation."
         if (world.getBlockState(pos).isAir) return "Nothing to activate at ($x, $y, $z)"
         val item = args.stringArg("item")?.takeIf { it.isNotBlank() }?.let(Identifier::parse)
         if (item != null && !agent.inventoryOps.equip(item)) return "No '${idString(item)}' in inventory"
@@ -41,6 +42,7 @@ object ActivateBlockTool : Tool {
         agent.navigation.goNear(pos, 2)
         val client = agent.client
         val before = onMainThread { client.currentScreen() }
+        if (!onMainThread { agent.worldReader.canSee(pos) }) return "Blocker: The block is no longer visible."
         val ok = agent.blockInteraction.useBlock(pos, sneak)
         val how = listOfNotNull(item?.let { "with ${idString(it)}" }, "sneaking".takeIf { sneak }).joinToString(" ")
         if (!ok) return "Could not reach the block at ($x, $y, $z) to activate it"

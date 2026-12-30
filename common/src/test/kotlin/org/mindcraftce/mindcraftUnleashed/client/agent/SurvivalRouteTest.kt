@@ -7,6 +7,9 @@ import org.junit.jupiter.api.Test
 import org.mindcraftce.mindcraftUnleashed.client.agent.SurvivalRoute.State
 import org.mindcraftce.mindcraftUnleashed.core.agent.RoutineStep
 import org.mindcraftce.mindcraftUnleashed.core.agent.RoutineStep.Call
+import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.SightMining
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
 
 class SurvivalRouteTest {
     private val request = "Obtain full enchanted diamond equipment in survival. " +
@@ -270,5 +273,48 @@ class SurvivalRouteTest {
             }
         }
         error("Spent the 13 calls remaining after the first seven tool upgrades and mining actions")
+    }
+
+    @Test fun sightMiningRetriesFullBranchesAndRecountsPartialVeins() {
+        val pick = mapOf("stone_pickaxe" to 1)
+        val state = State(pick, 16, fairPlay = true)
+        val route = SurvivalRoute.parse("Get 3 raw_iron")!!
+        val empty = ToolResult.failed("Full branch", SightMining.EMPTY_BRANCH)
+        val partial = ToolResult.partial("Small vein", ToolCodes.INCOMPLETE)
+        assertEquals("mine", (route.next(state) as Call).name)
+        assertTrue(route.canContinue(empty))
+        assertEquals("mine", (route.next(state) as Call).name)
+        assertTrue(route.canContinue(partial))
+        val richer = state.copy(inventory = pick + ("raw_iron" to 2))
+        repeat(2) {
+            assertEquals(1, (route.next(richer) as Call).args["count"])
+            assertTrue(route.canContinue(empty))
+        }
+        assertEquals(1, (route.next(richer) as Call).args["count"])
+        assertTrue(!route.canContinue(empty))
+        assertTrue(!route.canContinue(ToolResult.cancelled("Stop")))
+        assertTrue(!route.canContinue(ToolResult.failed("Short branch", ToolCodes.NOT_FOUND)))
+        assertTrue(route.canContinue(partial))
+        assertTrue(route.next(richer) is RoutineStep.Blocked)
+        val ordinary = SurvivalRoute.parse("Get 3 raw_iron")!!
+        ordinary.next(state.copy(fairPlay = false))
+        assertTrue(!ordinary.canContinue(partial))
+        assertTrue(!ordinary.canContinue(empty))
+    }
+
+    @Test fun sightMiningUsesOreBandsRatherThanLookingThroughRock() {
+        val pick = mapOf("diamond_pickaxe" to 1)
+        val route = SurvivalRoute.parse(request)!!
+        assertEquals(Call("goToYLevel", mapOf("y" to -58)), route.next(State(pick, -42, fairPlay = true)))
+        assertEquals("deepslate_diamond_ore", (route.next(State(pick, -58, fairPlay = true)) as Call).args["block"])
+        val lapis = SurvivalRoute.parse(request)!!
+        val stocked = equipped.copy(inventory = gear + ("enchanting_table" to 1), y = -58, fairPlay = true)
+        assertEquals(Call("goToYLevel", mapOf("y" to 0)), lapis.next(stocked))
+        assertEquals(Call("mine", mapOf("block" to "lapis_ore,deepslate_lapis_ore", "count" to 1)),
+            lapis.next(stocked.copy(y = 0)))
+        val gained = stocked.copy(y = 0, inventory = stocked.inventory + ("lapis_lazuli" to 4))
+        assertEquals("enchant", (lapis.next(gained) as Call).name)
+        val iron = SurvivalRoute.parse("Get 3 raw_iron")!!
+        assertEquals(Call("goToYLevel", mapOf("y" to 16)), iron.next(State(pick, 26, fairPlay = true)))
     }
 }

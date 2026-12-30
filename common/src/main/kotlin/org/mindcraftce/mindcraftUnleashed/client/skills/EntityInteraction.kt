@@ -17,15 +17,17 @@ class EntityInteraction(
 
     suspend fun approach(entity: Entity): Boolean {
         val player = client.player ?: return false
+        if (!onMainThread { navigation.canTrack(entity) }) return false
         if (player.distanceToSqr(entity) <= 9.0) return true
         navigation.goNear(entity.blockPosition(), 2)
-        return player.distanceToSqr(entity) <= 16.0
+        return onMainThread { navigation.canTrack(entity) && player.distanceToSqr(entity) <= 16.0 }
     }
 
     suspend fun interact(entity: Entity): Boolean {
         val player = client.player ?: return false
         val im = client.gameMode ?: return false
         val accepted = onMainThread {
+            if (!navigation.canTrack(entity)) return@onMainThread false
             player.aimAt(entity.eyePosition)
             im.interact(player, entity, EntityHitResult(entity, entity.boundingBox.center), InteractionHand.MAIN_HAND).consumesAction()
                 .also { player.swingMainHand() }

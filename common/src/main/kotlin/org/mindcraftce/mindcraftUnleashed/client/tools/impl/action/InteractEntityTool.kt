@@ -4,6 +4,7 @@ import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.Identifier
 import net.minecraft.world.entity.TamableAnimal
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolParameter
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
@@ -45,11 +46,14 @@ object InteractEntityTool : TypedTool {
         val player = agent.client.player ?: return ToolResult.failed("Not connected", ToolCodes.NOT_CONNECTED)
         val food = Identifier.parse(item)
         if (!agent.inventoryOps.equip(food)) return ToolResult.failed("No '$item' in inventory", ToolCodes.MISSING_ITEM)
-        val targets = world.entitiesForRendering()
-            .filter { it != player && it.distanceToSqr(player) <= 1024.0 }
-            .filter { BuiltInRegistries.ENTITY_TYPE.getKey(it.type).path.equals(entityType, ignoreCase = true) }
-            .sortedBy { it.distanceToSqr(player) }
-            .take(2)
+        val targets = onMainThread {
+            world.entitiesForRendering()
+                .filter { it != player && it.distanceToSqr(player) <= 1024.0 }
+                .filter { BuiltInRegistries.ENTITY_TYPE.getKey(it.type).path.equals(entityType, ignoreCase = true) }
+                .filter { agent.worldReader.canSee(it) }
+                .sortedBy { it.distanceToSqr(player) }
+                .take(2)
+        }
         if (targets.isEmpty()) return ToolResult.failed("No '$entityType' found nearby", ToolCodes.NOT_FOUND)
         var fed = 0
         for (t in targets) {
