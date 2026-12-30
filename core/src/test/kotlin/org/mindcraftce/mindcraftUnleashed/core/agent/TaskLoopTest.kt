@@ -760,6 +760,28 @@ class TaskLoopTest {
         assertEquals(1, replacement.count { it.content == "[BRAIN]: Begin the assigned task." })
     }
 
+    @Test fun finalCommandLeavesReplacementStartupForTheNextTurnWithoutStop() {
+        val h = host(BehaviorConfig(maxCommandsPerTurn = 1, maxCommandsHardCap = 1))
+        val finished = CountDownLatch(1)
+        events.subscribe {
+            if (it.type == "message_received" && it.data["content"] == "first note") {
+                h.directive = TaskDirective("craft sticks")
+                h.loop.continueDirective("Begin the assigned task.")
+            }
+            if (it.type == "turn_end" && it.data["end_reason"] == "done") finished.countDown()
+        }
+        h.script = {
+            if (it == 0) {
+                h.loop.enqueueNote("BRAIN", "first note")
+                calls(mineLog)
+            } else calls(done)
+        }
+        h.run()
+        assertTrue(finished.await(2, TimeUnit.SECONDS))
+        assertEquals(listOf("mine", "taskDone"), h.ran.map { it.first })
+        assertTrue(h.requests.last().any { "Begin the assigned task." in it.content.orEmpty() })
+    }
+
     @Test
     fun replacementQueuedDuringNoteDrainBelongsToTheNextTurn() {
         val h = host()

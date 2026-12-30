@@ -34,6 +34,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
     private val logger = LoggerFactory.getLogger("MindcraftAgent")
     private val processing = AtomicBoolean(false)
     private val routine = AtomicReference<TaskRoutine?>()
+    internal var onWorkerCheckpoint: (TaskDirective?, Boolean) -> Unit = { _, _ -> }
     internal var onWorkerFailure: (TaskDirective?) -> Unit = {}
 
     internal fun setRoutine(value: TaskRoutine?) {
@@ -150,14 +151,15 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
                     turnHandoff = "reset"
                     break
                 }
-                drainSystemNotes(turnStopEpoch)
+                budget = maxOf(budget, commandBudget())
+                val exhausted = commandsRun >= budget || iterations >= agent.behavior.maxCommandsHardCap
+                drainSystemNotes(turnStopEpoch, preserveReplacement = exhausted)
                 if (stopRequested || stopEpoch.get() != turnStopEpoch) {
                     if (turnHandoff == null) turnHandoff = "stopped"
                     break
                 }
-                budget = maxOf(budget, commandBudget())
-                if (commandsRun >= budget) break
-                if (++iterations > agent.behavior.maxCommandsHardCap) break
+                if (exhausted) break
+                iterations++
                 if (agent.llmPaused) {
                     turnHandoff = BudgetedLlmClient.PAUSED
                     break
@@ -468,13 +470,19 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
             agent.scheduleGoalCheck()
             val inventoryAtEnd = agent.inventoryText()
             val progress = inventoryAtEnd != inventoryAtStart || agent.goalManager.lastProgressAtMs > progressAtStart
-            val end = turnHandoff ?: when {
-                stopRequested || stopEpoch.get() != turnStopEpoch || directiveReplaced(turnDirective) -> "stopped"
+            val replacement = agent.currentDirective?.let { it !== turnDirective } == true
+            val handoff = turnHandoff
+            val end = when {
+                handoff == "reset" -> handoff
+                replacement || stopRequested || stopEpoch.get() != turnStopEpoch -> "stopped"
+                handoff != null -> handoff
+                directiveReplaced(turnDirective) -> "stopped"
                 commandsRun >= budget -> "budget"
                 else -> "pause"
             }
             // An old turn can finish after a replacement has already staged its own recipe.
-            if (end != "done" && !(end == "budget" && progress)) onWorkerFailure(turnDirective)
+            if (end == "done" || end == "budget" && progress) onWorkerCheckpoint(turnDirective, end == "budget")
+            else onWorkerFailure(turnDirective)
             agent.events.emit("turn_end", mapOf(
                 "commands_run" to commandsRun.toString(),
                 "budget" to budget.toString(),
@@ -591,13 +599,15 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         agent.events.emit("tool_calls_dropped", mapOf("count" to dropped.toString(), "reason" to "directive_changed"))
     }
 
-    private fun drainSystemNotes(turnStopEpoch: Int): Boolean {
+    private fun drainSystemNotes(turnStopEpoch: Int, preserveReplacement: Boolean = false): Boolean {
         var any = false
         while (true) {
             // A replacement may already have cleared stopRequested and queued its first note.
             // Check the turn's generation atomically with removing each note.
             val (noteSender, noteContent, continuation) = synchronized(pendingSystemNotes) {
                 if (stopEpoch.get() != turnStopEpoch) return any
+                // A new directive can arrive without stop(). Its startup must survive a spent turn.
+                if (preserveReplacement && agent.currentDirective !== turnDirective) return any
                 pendingSystemNotes.removeFirstOrNull()
             } ?: break
             if (!continuation) routine.get()?.let(::retireRoutine)

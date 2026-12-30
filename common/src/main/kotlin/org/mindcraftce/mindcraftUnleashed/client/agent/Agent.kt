@@ -309,7 +309,10 @@ class Agent(
         override fun deliver(batch: List<Transcript>) = batch.forEach(::onVoiceMessage)
         override fun event(type: String, data: Map<String, Any?>) = onVoiceEvent(type, data)
     })
-    internal val taskLoop = TaskLoop(this).also { it.onWorkerFailure = brain::discardStepFor }
+    internal val taskLoop = TaskLoop(this).also {
+        it.onWorkerFailure = brain::discardStepFor
+        it.onWorkerCheckpoint = brain::readyStepFor
+    }
     // start() runs on every join, only tell about saved goals on the first one
     private val firstStart = AtomicBoolean(true)
 

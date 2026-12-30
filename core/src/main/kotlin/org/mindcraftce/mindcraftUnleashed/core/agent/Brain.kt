@@ -36,14 +36,23 @@ class Brain<T : ToolSpec>(
 
     // One conditional continuation, installed with the assignment. Claim on the game
     // thread only after checking live state. Any newer instruction can revoke it.
-    private class Prepared(val owner: TaskDirective?, val budget: Boolean, val start: suspend (() -> Boolean) -> Boolean)
+    private class Prepared(val owner: TaskDirective, val budget: Boolean, val start: suspend (() -> Boolean) -> Boolean) {
+        @Volatile var ready = false
+    }
     private val prepared = AtomicReference<Prepared?>()
 
-    internal fun prepareStep(owner: TaskDirective? = null, budget: Boolean = false, start: suspend (() -> Boolean) -> Boolean) {
+    internal fun prepareStep(owner: TaskDirective, budget: Boolean = false, start: suspend (() -> Boolean) -> Boolean) {
         prepared.set(Prepared(owner, budget, start))
     }
 
     internal fun discardStep() { prepared.set(null) }
+
+    // Only the owning turn can make its preparation eligible. A delayed wake is just
+    // a notification and must never consume the next assignment's work.
+    internal fun readyStepFor(owner: TaskDirective?, budget: Boolean) {
+        val step = prepared.get() ?: return
+        if (step.owner === owner && step.budget == budget) step.ready = true
+    }
 
     internal fun discardStepFor(owner: TaskDirective?) {
         val step = prepared.get() ?: return
@@ -52,7 +61,7 @@ class Brain<T : ToolSpec>(
 
     private suspend fun tryPrepared(budget: Boolean, wakeGen: Int): Boolean {
         val step = prepared.get() ?: return false
-        if (step.budget != budget) return false
+        if (!step.ready || step.budget != budget) return false
         try {
             return step.start {
                 generation.get() == wakeGen && !agent.llmPaused && !agent.recoveryInFlight &&
