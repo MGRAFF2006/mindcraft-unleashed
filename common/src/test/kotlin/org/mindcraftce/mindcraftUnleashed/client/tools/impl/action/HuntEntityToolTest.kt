@@ -6,12 +6,40 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionRegistry
+import org.mindcraftce.mindcraftUnleashed.client.skills.LOST_SIGHT
 import org.mindcraftce.mindcraftUnleashed.client.skills.Threats
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
 
 class HuntEntityToolTest {
+    @Test
+    fun aBrieflyHiddenCowIsEligibleForTheNextVisibleScanButFinishedTargetsAreSkipped() {
+        val attempts = HuntEntityTool.HuntAttempts()
+        assertTrue(!attempts.waitingForSight(0))
+        assertTrue(attempts.retryAfterLoss(17, LOST_SIGHT, 1_000))
+        assertTrue(attempts.waitingForSight(1_500))
+        assertTrue(17 !in attempts.done)
+        assertTrue(!attempts.retryAfterLoss(17, "Target killed", 1_800))
+        assertTrue(17 in attempts.done)
+        assertTrue(!attempts.waitingForSight(1_800))
+        assertTrue(attempts.retryAfterLoss(23, "Target gone", 1_900))
+        assertEquals(setOf(17, 23), attempts.done)
+        assertTrue(!attempts.waitingForSight(1_900))
+    }
+
+    @Test
+    fun repeatedSightLossHasBothADeadlineAndARetryLimit() {
+        val attempts = HuntEntityTool.HuntAttempts()
+        assertTrue(attempts.retryAfterLoss(17, LOST_SIGHT, 1_000))
+        assertTrue(!attempts.waitingForSight(3_000))
+        assertTrue(attempts.retryAfterLoss(17, LOST_SIGHT, 3_100))
+        assertTrue(attempts.retryAfterLoss(17, LOST_SIGHT, 3_300))
+        assertTrue(!attempts.retryAfterLoss(17, LOST_SIGHT, 3_500))
+        assertTrue(!attempts.waitingForSight(3_500))
+        assertTrue(!HuntEntityTool.HuntAttempts().retryAfterLoss(17, "Combat interrupted", 0))
+    }
+
     @Test
     fun criticalSearchLimitOnlyAppliesToFastHelperMeleeForLivestock() {
         fun limited(type: String, attack: Boolean = true, ranged: Boolean = false, helper: Boolean = true) =

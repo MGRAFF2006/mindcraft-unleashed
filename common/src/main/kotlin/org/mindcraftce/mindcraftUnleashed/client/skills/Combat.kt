@@ -28,6 +28,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+internal const val LOST_SIGHT = "Lost sight of target"
+
 internal object CombatTactics {
     enum class Move { APPROACH, BACKPEDAL, STRAFE, ZIGZAG, HOLD }
 
@@ -132,6 +134,7 @@ class Combat(
         val offhandEmpty = onMainThread { player.getItemBySlot(EquipmentSlot.OFFHAND).isEmpty }
         if (offhandEmpty && inventoryOps.findItem(SHIELD) != null) inventoryOps.equipToOffhand(SHIELD)
         val shouldEat = onMainThread {
+            if (!navigation.canTrack(target)) return@onMainThread false
             val close = player.distanceToSqr(target) <= EAT_CLEARANCE_SQ
             FoodPolicy.shouldEat(player.foodData.foodLevel, player.health, player.maxHealth, close, inventoryOps.hasGoldenApple())
         }
@@ -181,7 +184,13 @@ class Combat(
         var target = entity
         if (chase?.inReachOnly == true && !onMainThread { withinMeleeReach(player, target) })
             return@withCombatCleanup "Target out of reach or out of sight"
-        if (!onMainThread { canContinue() && navigation.canTrack(target) }) return@withCombatCleanup "Combat interrupted"
+        onMainThread {
+            when {
+                !canContinue() -> "Combat interrupted"
+                !navigation.canTrack(target) -> LOST_SIGHT
+                else -> null
+            }
+        }?.let { return@withCombatCleanup it }
         prepareToFight(target)
         if (target is Creeper) return@withCombatCleanup fightCreeper(target, canContinue)
 
@@ -231,7 +240,7 @@ class Combat(
                 }
                 if (snap.health < 13f && snap.foodLevel < FoodPolicy.REGEN_MIN && snap.feetDist > 6.5 && inventoryOps.findFood() != null) {
                     onMainThread { client.options.releaseMovementKeys() }
-                    inventoryOps.eatOnce { target.distanceToSqr(player) <= 20.0 }
+                    inventoryOps.eatOnce { !navigation.canTrack(target) || target.distanceToSqr(player) <= 20.0 }
                     inventoryOps.equipBestWeapon()
                     continue
                 }
@@ -290,7 +299,7 @@ class Combat(
             )
 
             val attacked = onMainThread {
-                if (!canContinue()) return@onMainThread false
+                if (!canContinue() || !navigation.canTrack(target)) return@onMainThread false
                 val im = client.gameMode ?: return@onMainThread false
                 applyMeleeAction(player, target, action, im)
             }
@@ -329,7 +338,7 @@ class Combat(
                 state.fusing && state.dist < 3.5 && state.hasShield -> {
                     // blocking while facing a fusing creeper eats the blast if we can't get away
                     onMainThread {
-                        if (!canContinue()) return@onMainThread
+                        if (!canContinue() || !navigation.canTrack(creeper)) return@onMainThread
                         player.aimAt(aimPoint(creeper))
                         client.options.keyUp.isDown = false
                         client.options.keyDown.isDown = safeStep(player.x - creeper.x, player.z - creeper.z)
@@ -341,7 +350,7 @@ class Combat(
                 }
                 (state.fusing && state.dist < CombatTactics.CREEPER_SAFE) || now < backOffUntil -> {
                     onMainThread {
-                        if (!canContinue()) return@onMainThread
+                        if (!canContinue() || !navigation.canTrack(creeper)) return@onMainThread
                         client.options.keyUse.isDown = false
                         runFrom(creeper)
                     }
@@ -349,7 +358,7 @@ class Combat(
                 }
                 state.reachDist <= state.attackReach && state.hasLos && state.attackScale >= 1.0f -> {
                     onMainThread {
-                        if (!canContinue()) return@onMainThread
+                        if (!canContinue() || !navigation.canTrack(creeper)) return@onMainThread
                         client.options.keyUse.isDown = false
                         approachEntity(creeper)
                         client.gameMode?.attack(player, creeper)
@@ -360,7 +369,7 @@ class Combat(
                 }
                 state.dist <= 3.5 -> {
                     onMainThread {
-                        if (!canContinue()) return@onMainThread
+                        if (!canContinue() || !navigation.canTrack(creeper)) return@onMainThread
                         client.options.keyUse.isDown = false
                         client.options.keyUp.isDown = false
                         client.options.keyDown.isDown = state.dist < 2.5 && safeStep(player.x - creeper.x, player.z - creeper.z)
@@ -374,7 +383,7 @@ class Combat(
                 }
                 else -> {
                     onMainThread {
-                        if (!canContinue()) return@onMainThread
+                        if (!canContinue() || !navigation.canTrack(creeper)) return@onMainThread
                         client.options.keyUse.isDown = false
                         approachEntity(creeper)
                     }
@@ -603,28 +612,26 @@ class Combat(
         val isCrossbow = weaponPath.contains("crossbow")
         val useKey = client.options.keyUse
         val start = System.currentTimeMillis()
+        // A tick can pass between main-thread calls. Recheck sight in the same call as each aim.
+        suspend fun aim(press: Boolean): String? = onMainThread {
+            gone(entity)?.let { return@onMainThread it }
+            if (press && !isCrossbow && countAmmo() == 0) return@onMainThread "Out of arrows"
+            player.aimAt(aimPoint(entity))
+            if (press) useKey.isDown = true
+            null
+        }
         try {
             while (System.currentTimeMillis() - start < timeoutMs) {
-                onMainThread { gone(entity) }?.let { return it }
-                if (!isCrossbow && countAmmo() == 0) return "Out of arrows"
-                onMainThread {
-                    player.aimAt(aimPoint(entity))
-                    useKey.isDown = true
-                }
+                aim(press = true)?.let { return it }
                 if (isCrossbow) {
                     delay(1300)
                     onMainThread { useKey.isDown = false }
                     delay(150)
-                    onMainThread { gone(entity) }?.let { return it }
-                    onMainThread {
-                        player.aimAt(aimPoint(entity))
-                        useKey.isDown = true
-                    }
+                    aim(press = true)?.let { return it }
                     delay(150)
                 } else {
                     delay(1200)
-                    onMainThread { gone(entity) }?.let { return it }
-                    onMainThread { player.aimAt(aimPoint(entity)) }
+                    aim(press = false)?.let { return it }
                 }
                 onMainThread { useKey.isDown = false }
                 delay(400)
@@ -798,9 +805,9 @@ class Combat(
         player.getItemBySlot(EquipmentSlot.OFFHAND).let { !it.isEmpty && it.itemId == SHIELD }
 
     private fun gone(entity: Entity): String? = when {
+        !navigation.canTrack(entity) -> LOST_SIGHT
         entity is LivingEntity && entity.isDeadOrDying -> "Target killed"
         entity.isRemoved -> "Target gone"
-        !navigation.canTrack(entity) -> "Lost sight of target"
         else -> null
     }
 
@@ -836,7 +843,7 @@ class Combat(
 
     private suspend fun baritoneApproach(entity: Entity, range: Int, canContinue: () -> Boolean = { true }) {
         if (baritone == null) {
-            onMainThread { if (canContinue()) approachEntity(entity) }
+            onMainThread { if (canContinue() && navigation.canTrack(entity)) approachEntity(entity) }
             return
         }
         onMainThread {
