@@ -13,6 +13,7 @@ import net.minecraft.client.Minecraft
 import net.minecraft.core.component.DataComponents
 import net.minecraft.network.chat.Component
 import net.minecraft.network.chat.contents.TranslatableContents
+import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.resources.Identifier
 import net.minecraft.tags.ItemTags
 import net.minecraft.world.Difficulty
@@ -92,6 +93,7 @@ import org.mindcraftce.mindcraftUnleashed.core.agent.DriveSnapshot
 import org.mindcraftce.mindcraftUnleashed.core.agent.EndedDirective
 import org.mindcraftce.mindcraftUnleashed.core.agent.EpisodicMemory
 import org.mindcraftce.mindcraftUnleashed.core.agent.EnchantedGearGoal
+import org.mindcraftce.mindcraftUnleashed.core.agent.InventoryGoals
 import org.mindcraftce.mindcraftUnleashed.core.agent.GoalManager
 import org.mindcraftce.mindcraftUnleashed.core.agent.GoalStatus
 import org.mindcraftce.mindcraftUnleashed.core.agent.GoalTarget
@@ -210,7 +212,24 @@ class Agent(
     val prompter = Prompter(this)
     override val history = History({ config.behavior.historyWindowSize }, events) { summaryLlm }
     val actionManager = ActionManager(this)
-    override val goalManager = GoalManager(botState::enchantedGear)
+    override val goalManager = GoalManager(botState::enchantedGear, InventoryGoals(
+        known = { BuiltInRegistries.ITEM.containsKey(Identifier.parse(it)) },
+        count = { id -> client.player?.takeIf { it.isAlive }?.let { inventoryOps.countItem(Identifier.parse(id)) } },
+    ))
+
+    // Only the client tick reads stacks. HUD, planner and HTTP readers share one goal-scoped value.
+    @Volatile private var holdings: Pair<String, String>? = null
+    internal fun inventoryProgress(id: String) = holdings?.takeIf { it.first == id }?.second
+
+    private fun refreshHoldings() {
+        val goal = goalManager.getActiveGoal()
+        val player = client.player
+        holdings = if (goal == null || player == null || !player.isAlive) null else {
+            val owned = player.inventory.nonEmptyStacks().mapTo(mutableSetOf()) { it.value.itemId.toString() }
+            goalManager.inventoryProgress(goal, owned)?.let { goal.id to it }
+        }
+    }
+
     val selfPrompter = SelfPrompter(this)
     val episodicMemory = EpisodicMemory()
     val driveEngine = DriveEngine()
@@ -666,6 +685,7 @@ class Agent(
 
     fun tick() {
         deathWatcher.tick()
+        if (pulseTickCounter == 0 || client.player?.isAlive != true) refreshHoldings()
         SurvivalAssistTool.syncRegistration(privateAssists())
         modeRunner.tick()
         playerHabits.lightTrail(this)

@@ -105,6 +105,9 @@ class BrainPrompter(private val agent: Agent, private val knowledge: KnowledgeLi
         sb.appendLine("=== CURRENT GOALS ===")
         // Dormant projects stay in the dashboard and storage without replaying every old milestone.
         val goals = agent.goalManager.toText()
+        agent.goalManager.getActiveGoal()?.let { agent.inventoryProgress(it.id) }?.let {
+            sb.appendLine("Inventory now: $it. Earlier acquisitions do not prove current ownership.")
+        }
         val active = goals.substringBefore("\nPaused goals:")
         sb.appendLine(if (active.startsWith("Active goals:")) active else goals.take(1200).ifEmpty { "No goals set" })
         sb.appendLine()

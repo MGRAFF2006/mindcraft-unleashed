@@ -104,12 +104,13 @@ object ApiRoutes {
         ?.firstOrNull { it.startsWith("$name=") }?.substringAfter("=")
         ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
 
-    private fun goalsJson(goals: List<Goal>) = buildJsonArray {
+    private fun goalsJson(agent: Agent, goals: List<Goal>) = buildJsonArray {
         for (goal in goals) addJsonObject {
             put("id", goal.id)
             put("description", goal.description)
             put("priority", goal.priority)
             put("status", goal.status.name)
+            if (goal.status == GoalStatus.ACTIVE) agent.inventoryProgress(goal.id)?.let { put("inventoryProgress", it) }
             goal.waitingOn?.let { put("waitingOn", it) }
             putJsonArray("subGoals") {
                 for (sub in goal.subGoals) addJsonObject {
@@ -177,7 +178,8 @@ object ApiRoutes {
                     it.status == GoalStatus.ACTIVE || it.status == GoalStatus.PAUSED
                 }
                 put("goal", openGoals.firstOrNull { it.status == GoalStatus.ACTIVE }?.description ?: "")
-                put("openGoals", goalsJson(openGoals))
+                put("openGoals", goalsJson(agent, openGoals))
+                agent.goalManager.failedDelivery()?.let { put("failedDelivery", it.description) }
                 put("objective", agent.currentDirective?.objective ?: "")
                 put("taskModel", agent.taskModelLabelFor(agent.currentDirective))
                 put("brain_enabled", config.behavior.brainEnabled)
@@ -335,7 +337,7 @@ object ApiRoutes {
         }
 
         route("/api/goals", authKey, "GET") { ex ->
-            sendJson(ex, 200, goalsJson(agent.goalManager.getAllGoals()))
+            sendJson(ex, 200, goalsJson(agent, agent.goalManager.getAllGoals()))
         }
 
         route("/api/stop", authKey) { ex ->

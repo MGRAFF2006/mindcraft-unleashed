@@ -784,6 +784,17 @@ test('compatible server maps use the deck controls in an isolated frame with no 
   await expect(page.locator('iframe')).toHaveCount(0);
 });
 
+test('a lost final delivery is shown as failed without becoming an active goal', async ({ page, deck }) => {
+  deck.status.failedDelivery = 'Obtain 3 diamonds';
+  await page.reload();
+  const work = page.getByRole('region', { name:'Current work' });
+  await expect(work.getByText('Goal failed · Items lost on death')).toBeVisible();
+  await expect(work.getByRole('heading', { name:'Obtain 3 diamonds' })).toBeVisible();
+  await expect(work).not.toContainText('Current goal');
+  delete deck.status.failedDelivery;
+  await expect(work).toHaveCount(0, { timeout:8000 });
+});
+
 test('after death the current goal shows held gear and keeps old acquisitions in history', async ({ page, deck }) => {
   const goal = {
     id:'gear', status:'ACTIVE', description:'Enchant a full set of diamond gear',

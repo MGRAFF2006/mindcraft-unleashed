@@ -42,7 +42,8 @@ function progressNote(entry) {
 
 function Progress({ status, goal, compact }) {
   const [expanded, setExpanded] = useState(false)
-  const title = goal?.description || status.goal
+  const failed = !goal && !status.goal && status.failedDelivery
+  const title = goal?.description || status.goal || failed
   const inventory = goal?.inventoryProgress
   const milestones = goal?.subGoals || []
   const objective = status.objective || milestones.find(step => step.status === 'ACTIVE')?.description
@@ -54,7 +55,7 @@ function Progress({ status, goal, compact }) {
   const split = heading.length > 100 ? heading.search(/(?<=[^0-9][.!?])\s|\n/) : -1
   return <section className={'progress column' + (compact ? ' condensed' : '')} aria-label="Current work">
     <div className="progress-heading">
-      <span>{title ? 'Current goal' : 'Current task'}</span>
+      <span>{failed ? 'Goal failed · Items lost on death' : title ? 'Current goal' : 'Current task'}</span>
       {!inventory && milestones.length > 0 && <span>{completed} / {milestones.length} done</span>}
       {compact && <button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
         {expanded ? 'Less' : 'Details'}<ChevronDown size={14}/>
@@ -232,7 +233,7 @@ function App() {
           {intervention}
         </> : <>
           <PlanView key={JSON.stringify([status?.name, scope, plans.archived?.id])} plans={plans} onRun={runGoal}
-            progress={status?.connected && (goal || status.goal || status.objective) &&
+            progress={status?.connected && (goal || status.goal || status.objective || status.failedDelivery) &&
               <Progress key={goal?.id || status.goal} status={status} goal={goal}
                 compact={!!plans.conversation.messages.length || !!plans.pending || !!waiting}/>}
             unavailable={unavailable} currentGoal={goal?.description || status?.goal} intervention={intervention}/>

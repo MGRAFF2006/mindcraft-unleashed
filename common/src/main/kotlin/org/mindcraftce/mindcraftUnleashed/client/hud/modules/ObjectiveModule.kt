@@ -33,6 +33,7 @@ object ObjectiveModule : HudModule {
                         p.ordered(od, cx + 10, cy, HudTheme.FG0)
                     }
                 }
+                s.agent.inventoryProgress(active.id)?.let { wrap(it, HudTheme.FG1, 2) }
                 for (sub in active.subGoals.take(5)) {
                     val (mark, color) = subMark(sub.status)
                     val on = sub.status == GoalStatus.ACTIVE
