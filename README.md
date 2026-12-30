@@ -43,7 +43,7 @@ Traditional Minecraft AI bots (including classic [Mindcraft CE](https://github.c
 > **Want to try it right now with zero setup?** Join **`mc.mindcraft-ce.com`** and link your Mindcraft CE account to get your own survival world with an Unleashed bot running on your Andy account — nothing to install and nothing to pay. [How the server works &rarr;](https://mindcraft-ce.com/minecraft)
 
 <div align="center">
-  <img src="docs/control-deck/main.png" alt="Control Deck showing Main activity, planning threads, player status and inventory with sample data" width="100%" />
+  <img src="docs/control-deck/main.png" alt="Control Deck showing the current goal, recent progress and inventory with sample data" width="100%" />
 </div>
 
 ---
@@ -61,7 +61,7 @@ Traditional Minecraft AI bots (including classic [Mindcraft CE](https://github.c
 - **Mod support & sandboxed scripting** — Per-mod packs in `mindcraft/mods/<modid>/` teach modded machines, recipes, and knowledge, and the recipe index covers every loaded mod. Add the optional `mindcraft-unleashed-scripting` jar (GraalJS) so bots can run one-off JavaScript (`runScript`) or save reusable tools (`saveSkill`) inside a capability sandbox.
 - **First-person vision (GPU or CPU)** — Grabs the real framebuffer in a normal client, or falls back to a purpose-built **CPU voxel raycaster** (`eco`, `standard`, `heavy`) when running headless on GPU-less servers. Feeds vision-capable models on demand (`captureView`) or every turn.
 - **Voice chat** — Talk to your bot out loud through **Simple Voice Chat** or **Plasmo Voice** (separate audio stream per speaker, four-stage noise/hallucination filtering, virtual microphone for headless bots) using any OpenAI-compatible STT and TTS endpoints.
-- **Live dashboard & in-game HUD** — Browser dashboard (`http://localhost:8081/`) and in-game HUD (**F6**) show live events and reasoning blocks. The dashboard includes BlueMap and JourneyMap views, pause and intervention controls, and live settings editing.
+- **Live dashboard & in-game HUD** — The in-game HUD shows the current action and goal. **F6** toggles visibility and **F7** opens goal controls and the detailed HUD option. Open the browser dashboard (`http://localhost:8081/`) for conversation and activity history. The dashboard includes BlueMap and JourneyMap views, pause and intervention controls, and live settings editing.
 - **Bring any model — or coding agent** — Works with the free [**Andy API**](https://andy.mindcraft-ce.com) (including one-click OAuth sign-in in the dashboard), local runners (**Ollama**, **LM Studio**, **llama.cpp**, **vLLM**), hosted APIs (**OpenAI**, **OpenRouter**, **Anthropic Claude**, **Google Gemini**, **Groq**, **DeepSeek**, **Mistral**, **xAI**, and any OpenAI-compatible endpoint), or local **ACP agent CLIs** (**Claude Code**, **OpenAI Codex CLI**, **Google Antigravity**).
 
 ---

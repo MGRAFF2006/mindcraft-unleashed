@@ -127,6 +127,7 @@ test('a resolution during a disconnect clears the prompt and replay overlaps liv
 });
 
 test('settings edits can be applied and reopened without contacting a model', async ({ page, deck }) => {
+  await button(page, 'Toggle navigation').click();
   await button(page, 'Settings').click();
   const dialog = page.getByRole('dialog', { name: 'Settings' });
   const model = dialog.getByPlaceholder('model id').first();
@@ -137,6 +138,7 @@ test('settings edits can be applied and reopened without contacting a model', as
   await expect(save).toBeDisabled();
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
+  await button(page, 'Toggle navigation').click();
   await button(page, 'Settings').click();
   await expect(model).toHaveValue('alternate-model');
   expect(deck.posts.map(p => p.path)).toEqual(['/api/settings']);
@@ -254,6 +256,7 @@ test('progress and worker refresh leave the saved conversation alone', async ({ 
   await textbox(page, 'Message').fill('How do we get there?');
   await button(page, 'Discuss').click();
   await expect(page.getByText(deck.reply, { exact: true })).toBeVisible();
+  await button(page, 'Toggle navigation').click();
   await button(page, 'Session').click();
   await button(page, 'Refresh worker').click();
   await expect(page.getByText('Refresh scheduled.')).toBeVisible();
@@ -273,6 +276,7 @@ test('old browser plans stay accessible but are excluded from discussion', async
     messages: [{ role: 'user', content: 'A new bridge' }, { role: 'assistant', content: 'Use granite' }],
   })));
   await page.reload();
+  await button(page, 'Toggle navigation').click();
   await page.getByText('Earlier plans').click();
   await button(page, 'Bridge').click();
   await expect(page.getByText('Use granite')).toBeVisible();
@@ -503,7 +507,9 @@ test('typing before a storage event preserves latest messages and respects delet
 test('a new build reloads the connected deck once after review and restores the map and draft', async ({ page, deck }) => {
   deck.status.commit = '123abcd111';
   await mapTiles(page, deck);
+  await button(page, 'Toggle navigation').click();
   await expect(page.getByText('Build 123abcd')).toBeVisible();
+  await page.keyboard.press('Escape');
   await textbox(page, 'Message').fill('Finish the dock');
   await button(page, 'Review goal').click();
   await textbox(page, 'Goal').fill('Unsaved edit');
@@ -514,7 +520,10 @@ test('a new build reloads the connected deck once after review and restores the 
   await refresh;
   await expect(textbox(page, 'Goal')).toHaveValue('Unsaved edit');
   await button(page, 'Cancel').click();
-  await expect(page.getByText('Build 765fedc')).toBeVisible({ timeout: 10000 });
+  await expect.poll(() => deck.connections, { timeout: 10000 }).toBe(before + 1);
+  await button(page, 'Toggle navigation').click();
+  await expect(page.getByText('Build 765fedc')).toBeVisible();
+  await page.keyboard.press('Escape');
   await expect(textbox(page, 'Message')).toHaveValue('Finish the dock');
   await expect(page.getByRole('region', { name:/World map/ })).toBeVisible();
   expect(deck.connections).toBe(before + 1);
@@ -773,4 +782,57 @@ test('compatible server maps use the deck controls in an isolated frame with no 
   for (const command of commands) expect(Object.keys(command).sort()).toEqual(['action','toolbar','type']);
   await button(page, 'JourneyMap').click();
   await expect(page.locator('iframe')).toHaveCount(0);
+});
+
+test('the goal journal collapses during discussion without losing the latest result or a draft', async ({ page, deck }) => {
+  await page.setViewportSize({ width: 360, height: 640 });
+  const constraints = 'Keep the spare diamonds for repairs. '.repeat(5);
+  deck.goals = [{ id:'armor', status:'ACTIVE', description:'Craft diamond armor. ' + constraints,
+    recentProgress:[
+      'goToYLevel: Reached Y=-58 (was at Y=19)',
+      'mine: Mined from deepslate_diamond_ore: 3 cobbled_deepslate, 3 diamond',
+      'Returned to the river_bank camp',
+      'obtain: obtain diamond_chestplate x1: SUCCESS. Inventory gains: 1 diamond_chestplate',
+    ] }];
+  await page.reload();
+  const work = page.getByRole('region', { name:'Current work' });
+  await expect(work.getByRole('listitem')).toHaveText([
+    'Obtained 1 diamond chestplate', 'Returned to the river_bank camp',
+    'Mined 3 cobbled deepslate, 3 diamond', 'Reached Y=-58 (was at Y=19)',
+  ]);
+  const input = textbox(page, 'Message');
+  await expect(input).toBeInViewport();
+  await input.fill('Which piece next?');
+  await input.press('Enter');
+  await expect(page.getByText(deck.reply)).toBeVisible();
+  await expect(work.getByText('Obtained 1 diamond chestplate')).toBeInViewport();
+  await expect(work.getByRole('list')).toHaveCount(0);
+  await input.fill('Another question');
+  await button(page, 'Details').click();
+  await expect(work).toContainText(constraints.trim());
+  await expect(work.getByRole('listitem')).toHaveCount(4);
+  await expect(button(page, 'Stop')).toBeInViewport();
+  await expect(input).toHaveValue('Another question');
+  await expect(input).toBeInViewport();
+  expect(deck.posts.map(p => p.path)).toEqual(['/api/plan']);
+});
+
+test('phone menu leaves the current map and draft intact on Escape', async ({ page, deck }) => {
+  await page.setViewportSize({ width: 390, height: 740 });
+  await mapTiles(page, deck);
+  const map = page.getByRole('region', { name:/World map/ });
+  await expect(map).toBeInViewport();
+  const menu = button(page, 'Toggle navigation');
+  await menu.click();
+  await expect(button(page, 'Behavior')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeFocused();
+  await expect(map).toBeInViewport();
+  await button(page, 'Close panel').click();
+  await textbox(page, 'Message').fill('Return to base');
+  await menu.click();
+  await button(page, 'Activity').click();
+  await button(page, 'Conversation').click();
+  await expect(textbox(page, 'Message')).toHaveValue('Return to base');
+  expect(deck.posts).toHaveLength(0);
 });

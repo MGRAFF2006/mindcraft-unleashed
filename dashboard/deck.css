@@ -1,14 +1,14 @@
 :root {
   color-scheme: dark;
-  --bg: #141615;
-  --panel: #1d201f;
-  --rail: #191b1a;
-  --hover: #292d2a;
-  --border: #303430;
+  --bg: #121313;
+  --panel: #202221;
+  --rail: #191a1a;
+  --hover: #2c2e2e;
+  --border: #333535;
   --fg: #f0f1ed;
   --muted: #bec4bf;
   --subtle: #979f99;
-  --accent: #a2deb3;
+  --accent: #a7d7a1;
   --danger: #ffa199;
   --mono: ui-monospace, 'Cascadia Code', monospace;
   --disp: system-ui, sans-serif;
@@ -33,7 +33,7 @@
   --violet: #c9b5ed;
   --r: 8px;
   --task-dim: #ecc78020;
-  --rp-dim: #a2deb320;
+  --rp-dim: #a7d7a120;
   --red-dim: #ffa19920;
   --violet-dim: #c9b5ed20;
   --sys-dim: #a5c9f320;
@@ -58,47 +58,56 @@ button:enabled:hover { background: var(--hover); color: var(--fg) }
 a, .positive { color: var(--accent) }
 svg { flex-shrink: 0 }
 ::selection { color: white; background: #99dcaa46 }
-.deck { height: 100dvh; display: flex; isolation: isolate }
+.deck { height: 100dvh; display: flex; flex-direction: column; isolation: isolate }
 nav, main, .inspector, .feed-wrap, .column { display: flex; flex-direction: column; min-width: 0; min-height: 0 }
-nav, .inspector { flex: none; background: var(--rail) }
-nav { width: clamp(184px, 15vw, 223px); overflow: auto; border-right: 1px solid var(--border); padding: 0 12px 12px }
+.workspace { display: flex; min-height: 0; flex: 1; position: relative }
+.inspector { flex: none; background: var(--rail) }
+.navigation { position: fixed; inset: 56px 12px auto auto; margin: 0; padding: 0; width: min(280px, 92vw); max-height: calc(100dvh - 68px); background: var(--panel); color: var(--fg); border: 1px solid var(--line-2); border-radius: 9px; box-shadow: 0 12px 40px #0006 }
+.navigation::backdrop { background: #0004 }
+nav { padding: 8px }
 header, .nav-head, .brand, .controls, .controls button, .icon, .nav-row, .inspector-head,
 .state, .feed-head, .byline, .working, .jump, .choices, .place, .vitals,
-.player-name, .task, .item, .section > summary, .tool summary, .behavior label {
+.task, .item, .section > summary, .tool summary, .behavior label {
   display: flex; align-items: center; gap: 9px;
 }
-header, .nav-head, .inspector-head { min-height: 58px; flex: none }
-.nav-head, .inspector-head, .player-name, .behavior label { justify-content: space-between }
-.nav-head { padding: 0 10px; margin-bottom: 12px }
+header, .nav-head, .inspector-head { min-height: 48px; flex: none }
+.nav-head, .inspector-head, .behavior label { justify-content: space-between }
+.nav-head { padding: 0 6px 0 10px; font-weight: 600 }
 .brand { font-size: 17px; font-weight: 650; letter-spacing: -.5px; gap: 10px }
 .nav-row { flex: none; padding: 9px 10px; width: 100%; color: var(--muted); font-size: 13px }
 .nav-row[aria-current] { color: var(--fg); background: var(--hover); font-weight: 550 }
 .nav-row[aria-pressed=true] { color: var(--fg) }
 .nav-row[aria-current] svg, .nav-row[aria-pressed=true] svg { color: var(--accent) }
 .build { padding: 8px 11px 0; color: var(--subtle); font: 11px var(--mono) }
-.tools { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border) }
+header .nav-row { width: auto; gap: 7px }
+header .nav-row[aria-pressed=true] { background: var(--hover) }
 .plans-nav { margin-block: 4px 12px; overflow-y: auto }
 .plans-nav summary svg:last-child { margin-left: auto }
 .plans-nav:not([open]) summary svg:last-child { transform: rotate(-90deg) }
 main { flex: 1; position: relative }
-header { padding: 0 16px; border-bottom: 1px solid var(--border) }
+header { padding: 0 20px; min-height: 62px; border-bottom: 1px solid var(--border); gap: 4px }
+header .icon, .nav-head button { padding: 11px }
+.back { flex-direction: row; align-items: center; padding-top: 16px; gap: 14px; flex: none }
+.back button { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; padding: 8px; flex: none }
+.back h1 { border-left: 1px solid var(--border); padding-left: 14px }
+
 h1 { font-size: 15px; font-weight: 600; letter-spacing: -.25px }
-h1, .model, .tool summary span, .player-name strong, .state { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.back h1, .truncate, .model, .tool summary span, .inspector-head strong, .state { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
 .icon, .inspector-head button, .nav-head button { color: var(--subtle); padding: 7px; display: flex }
-.state, time, .model, .working, .ratings, .feed-head, .place, .vitals, .section p, .player-name span, .sub { font-size: 12px; color: var(--subtle) }
-.state { gap: 6px; flex: none }
+.state, time, .model, .working, .ratings, .feed-head, .place, .vitals, .section p, .inspector-head span, .sub { font-size: 12px; color: var(--subtle) }
+.state { gap: 6px; flex: none; margin-left: 12px }
 .live { color: var(--accent) }
-.state:before, .notice { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--task) }
+.state:before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--task) }
 .live:before { background: currentColor }
-.notice { margin-left: auto }
-.controls { margin-left: auto; gap: 6px; flex: none }
+
+.controls { margin-left: auto; gap: 6px; flex: none; margin-right: 10px; padding-right: 14px; border-right: 1px solid var(--border) }
 .controls button:not(.icon), .choices button, .intervention details button, .jump {
   padding: 6px 10px; font-size: 12px; border: 1px solid var(--line-2); gap: 6px; font-weight: 500;
 }
 .controls button.stop, .negative, .error, [role=alert] { color: var(--danger) }
 .controls .stop:enabled:hover { background: #4b2824 }
 .banner { text-align: center; padding: 6px; color: var(--task); font-size: 13px; background: #ffbf5512 }
-.column { width: min(720px, 100% - 48px); margin-inline: auto }
+.column { width: min(760px, 100% - 48px); margin-inline: auto }
 .feed-head { flex-direction: row; justify-content: space-between; padding: 14px 0 8px; flex: none }
 .feed-head strong { font-weight: 500 }
 .feed-head button, .ratings button { padding: 4px 7px; margin-right: -6px }
@@ -124,14 +133,27 @@ details[open] > summary .chevron { transform: rotate(90deg) }
 pre { margin: 5px 0; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: var(--panel); border-radius: 6px; color: var(--muted); font: 12px/1.6 var(--mono) }
 .working { margin: 12px 0 }
 .jump { background: var(--panel); position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%) }
-.progress { flex: none; padding: 18px 0; border-bottom: 1px solid var(--border) }
-.progress > div { display: flex; align-items: center; gap: 9px }
-.progress svg { color: var(--accent) }
-.progress strong { font-size: 15px; font-weight: 580 }
-.progress span { flex: none; margin-left: auto; color: var(--accent); font-size: 12px }
-.progress p, .progress strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
-.progress p { margin: 5px 0 0 25px; color: var(--muted); font-size: 13px }
-.progress b { display: inline-block; font-weight: 500; width: 48px; color: var(--subtle) }
+.progress { flex: 0 auto; overflow: auto; padding: clamp(24px, 7vh, 68px) 0 12px; overflow-wrap: anywhere }
+.progress-heading, .progress-heading button { display: flex; align-items: center; gap: 8px; color: var(--subtle); font-size: 13px }
+.progress-heading span + span { margin-left: auto; color: var(--accent) }
+.progress-heading button { margin-left: auto }
+.progress-heading span + span + button { margin-left: 6px }
+.progress-heading [aria-expanded=true] svg { transform: rotate(180deg) }
+.progress h1 { flex: none; font-size: clamp(21px, 2vw, 29px); line-height: 1.32; font-weight: 580; letter-spacing: -.035em; margin: 10px 0; white-space: pre-line }
+.progress p { flex: none; margin: 2px 0; color: var(--muted); white-space: pre-line }
+.progress .objective { color: var(--accent) }
+.progress .truncate { white-space: nowrap }
+.progress p.truncate { font-size: 13px }
+.progress.condensed { padding: 12px 0; max-height: 32dvh; border-bottom: 1px solid var(--border) }
+.condensed h1 { font-size: 17px; margin: 2px 0; letter-spacing: -.02em }
+
+.journal { margin-top: 34px }
+.journal h2 { font-size: 13px; font-weight: 500; color: var(--subtle); margin-bottom: 12px }
+.journal ol { list-style: none; padding: 0; margin: 0 }
+.journal li { position: relative; font-size: 14px; padding: 12px 0 12px 21px; border-top: 1px solid var(--border); color: var(--muted); white-space: pre-line }
+.journal li::before { content: ''; position: absolute; top: 21px; left: 2px; width: 6px; height: 6px; background: var(--line-hi) }
+.journal li:first-child { color: var(--fg) }
+.journal li:first-child::before { background: var(--accent) }
 .intervention { border-radius: 16px; background: var(--panel); border: 1px solid #3b413c; padding: 14px }
 .intervention { gap: 10px; margin-bottom: 20px; border-color: #8e7547; max-height: 48dvh; overflow-y: auto; flex: none }
 .intervention strong { color: var(--task); overflow-wrap: anywhere }
@@ -146,10 +168,9 @@ pre { margin: 5px 0; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12
 .inspect-body { overflow: auto; padding: 18px; font-size: 13px; overflow-wrap: anywhere }
 .inspect-body .pnl { margin: 14px 0 }
 .inspect-body .pnl:first-child { min-height: 340px !important; margin-top: 0 }
-.scene { width: 100%; display: block; border-radius: 8px }
-.player-name { margin: 14px 0 7px; font-size: 16px }
-.player-name strong { font-weight: 600 }
-.player-name span { text-transform: capitalize; text-align: right }
+.scene { width: 100%; display: block; border-radius: 4px; margin-bottom: 14px }
+.inspector-head span { margin-right: auto; text-transform: capitalize; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.inspector-head button { flex: none; padding: 10px }
 .vitals { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 11px }
 .vitals > div { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: 12px; --meter: #ec918b }
 .vitals > div + div { --meter: #e8ba81 }
@@ -159,6 +180,7 @@ pre { margin: 5px 0; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12
 .inspector progress::-webkit-progress-bar { background: var(--line-2) }
 .inspector progress::-webkit-progress-value { background: currentColor }
 .inspector progress::-moz-progress-bar { background: currentColor }
+.vitals progress { height: 7px; border-radius: 0; mask-image: repeating-linear-gradient(to right, #000 0 calc(10% - 2px), transparent calc(10% - 2px) 10%) }
 .vitals, .place { text-transform: capitalize; padding: 4px 0; color: var(--muted) }
 .place svg { color: var(--subtle) }
 .section, .behavior section { margin-top: 17px; border-top: 1px solid var(--border); padding-top: 15px }
@@ -171,8 +193,8 @@ pre { margin: 5px 0; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12
 .task svg { color: var(--accent) }
 .sub { margin-left: 18px }
 .inventory { margin: 0; padding: 0 }
-.item { gap: 11px; padding-block: 5px }
-.item-icon { width: 36px; height: 36px; display: grid; place-items: center; background: var(--hover); border-radius: 8px; flex: none }
+.item { gap: 11px; padding-block: 4px }
+.item-icon { width: 30px; height: 30px; display: grid; place-items: center; flex: none }
 .item-info { min-width: 0; flex: 1; color: var(--fg) }
 .item-info small { display: flex; white-space: nowrap; align-items: center; gap: 7px; font-size: 11px }
 .item-info progress { max-width: 60px }
@@ -193,8 +215,8 @@ pre { margin: 5px 0; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12
 .pnl .mbody { padding: 14px }
 .pnl .scard { padding: 14px; border-radius: 8px }
 @media (max-width: 1000px) {
-  nav, .inspector { position: absolute; inset-block: 0; z-index: 3; box-shadow: 0 10px 40px #0005; overflow: auto }
-  nav { left: 0; width: min(290px, 91vw) }
+  .inspector { position: absolute; inset-block: 0; z-index: 3; box-shadow: 0 10px 40px #0005; overflow: auto }
+  .controls { margin-right: 0; border: 0; padding: 0 }
   .inspector { right: 0; width: min(370px, 96vw) }
   .shade { position: absolute; inset: 0; z-index: 2; background: #0008 !important }
   .nav-row { min-height: 40px }
@@ -203,11 +225,13 @@ pre { margin: 5px 0; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12
 @media (max-width: 600px) {
   .column { width: calc(100% - 28px) }
   .controls, header { gap: 4px }
-  .state { font-size: 0; gap: 0 }
-  header { padding: 0 7px }
+  .brand span { display: none }
+  .state { margin-left: 4px; flex-shrink: 1 }
+  header { padding: 0 7px; min-height: 54px }
   h1 { margin-right: 3px; font-size: 14px }
   .controls button:not(.icon) { padding: 8px; gap: 4px }
-  .progress { padding: 11px 0 }
+  .progress { padding: 20px 0 8px }
+  .journal { margin-top: 18px }
   .feed-head { padding-top: 8px }
   .welcome h2 { font-size: 19px }
 }

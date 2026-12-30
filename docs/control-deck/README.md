@@ -1,16 +1,18 @@
 # Control Deck
 
-Join a world with the Mindcraft client enabled. Press **F7** to see the goal and current action, type a private instruction, choose **Review goal**, then **Run goal**. Editing it requires another review. The screen also offers **Stop** and **Refresh worker**. F6 toggles the HUD. E opens inventory. You can rebind keys in Minecraft's controls. The game continues while the panel is open.
+Join a world with the Mindcraft client enabled. The compact HUD shows the action, its elapsed time and the current goal in the top left. Press **F7** and use the HUD selector for **Detailed** diagnostics or **Hidden**. **F6** hides and restores the last visible style. The display starts in **Compact** each time you launch Minecraft.
 
-For discussion, open the configured dashboard URL in a modern browser. All dashboard scripts, icons and styles ship with the mod. Keep the API bound to loopback. The server starts on world join and closes on disconnect. The dashboard reconnects automatically. When the running build changes, the tab reloads after you finish any open review or settings dialog. The navigation shows the loaded build.
+Press **F7** to see the goal and current action, type a private instruction, choose **Review goal**, then **Run goal**. Editing it requires another review. The screen also offers **Stop** and **Refresh worker**. E opens inventory. You can rebind keys in Minecraft's controls. The game continues while the panel is open.
 
-![Conversation and the player inspector with sample data](main.png)
+For discussion, open the configured dashboard URL in a modern browser. All dashboard scripts, icons and styles ship with the mod. Keep the API bound to loopback. The server starts on world join and closes on disconnect. The dashboard reconnects automatically. When the running build changes, the tab reloads after you finish any open review or settings dialog. The top-right menu shows the loaded build, earlier plans, behavior, session tools and settings.
+
+![Current goal, recent progress and inventory with sample data](main.png)
 
 ## From a question to a goal
 
 1. **Discuss** (Enter) asks the configured Brain model a question. Shift+Enter adds a line. The model receives recent complete turns, your question and a short snapshot of the goal, current task, health, inventory and equipment. Discussion has no tools and cannot start work. Hosted providers receive this content.
 2. **Review goal** opens an editable draft from your input or a reply. Include any constraints that matter. **Run goal** sends just that reviewed text to the coordinator. It pauses other active goals. Running the same goal again resumes its saved progress. The player's own speech follows its configuration.
-3. Watch the current milestone above the conversation. In helper mode a complex milestone can get a fresh advisory plan before the worker starts. The coordinator can also ask about a blocker with `planStep` or look up recipe chains with `planObtain`. In private survival with fast macros, the helper can consult `planStep` once per idle or end-of-task decision. Player requests can still explore multiple steps. Advice cannot call tools or change the assignment. The worker chooses its actions and checks results.
+3. The dashboard shows the goal, current milestone and up to four recent progress notes, newest first. During a conversation, choose **Details** to expand the latest update. In helper mode a complex milestone can get a fresh advisory plan before the worker starts. The coordinator can also ask about a blocker with `planStep` or look up recipe chains with `planObtain`. In private survival with fast macros, the helper can consult `planStep` once per idle or end-of-task decision. Player requests can still explore multiple steps. Advice cannot call tools or change the assignment. The worker chooses its actions and checks results.
 
 ### Faster survival tasks
 
@@ -26,9 +28,9 @@ Planning shares the gameplay model budget. A discussion request can include up t
 
 ## Player controls
 
-**Pause** requests review before the next tool call. **Run once** approves only the displayed call. **Resume** permits the current action and subsequent calls. **Stop** interrupts the task and self-prompting, including pending approval, and pauses the goal. Survival behaviors have separate switches. **Session → Refresh worker** trims working context at the next safe model request. Automatic refresh also limits long runs. The worker keeps the assignment, steering and recent outcomes. Refresh leaves goals, the world and the conversation intact.
+**Pause** requests review before the next tool call. **Run once** approves only the displayed call. **Resume** permits the current action and subsequent calls. **Stop** interrupts the task and self-prompting, including pending approval, and pauses the goal. Survival behaviors have separate switches. **Menu → Session → Refresh worker** trims working context at the next safe model request. Automatic refresh also limits long runs. The worker keeps the assignment, steering and recent outcomes. Refresh leaves goals, the world and the conversation intact.
 
-**Player** shows inventory, location and tasks. **Activity** shows tool calls and diagnostics. On narrow screens the top-left button opens navigation and the top-right button opens the player panel. [Phone example](phoneplan.png)
+**Player** shows inventory, location and tasks. **Activity** shows tool calls and diagnostics. On narrow screens, open Player, World or Activity from the top-right menu. Pause and Stop stay in the top bar. [Phone example](phoneplan.png)
 
 ## World map
 
