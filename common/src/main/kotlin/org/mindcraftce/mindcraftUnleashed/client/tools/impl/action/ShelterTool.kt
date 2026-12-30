@@ -6,6 +6,8 @@ import net.minecraft.world.Difficulty
 import net.minecraft.world.entity.EntityType
 import net.minecraft.world.entity.monster.Monster
 import net.minecraft.world.level.block.FallingBlock
+import net.minecraft.world.level.block.Blocks
+import org.mindcraftce.mindcraftUnleashed.client.skills.Hazards
 import net.minecraft.world.phys.Vec3
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.agent.MemoryBank
@@ -41,10 +43,12 @@ object ShelterTool : Tool {
     // a whole night plus building
     override val timeoutMs = 660_000L
 
-    override suspend fun execute(agent: Agent, args: Map<String, Any?>): String {
+    override suspend fun execute(agent: Agent, args: Map<String, Any?>) =
+        shelter(agent, args.boolArg("stay", default = true), null)
+
+    internal suspend fun shelter(agent: Agent, stay: Boolean, quick: Plan?): String {
         val player = agent.client.player ?: return "Not connected"
         val world = agent.client.level ?: return "Not connected"
-        val stay = args.boolArg("stay", default = true)
         if (player.isPassenger) return "Can't build a shelter while riding something"
         if (stay) {
             val skip = onMainThread {
@@ -63,7 +67,7 @@ object ShelterTool : Tool {
         }
 
         val built = try {
-            build(agent)
+            build(agent, quick)
         } finally {
             cleanup {
                 onMainThread {
@@ -76,10 +80,12 @@ object ShelterTool : Tool {
         val feet = onMainThread {
             if (agent.client.level !== world || agent.client.player !== player) return@onMainThread null
             val pos = player.blockPosition()
+            if (quick != null && !ShelterPlanner.enclosed(pos) { classify(agent, it, true) })
+                return@onMainThread null
             val dimension = if (agent.inventoryOps.privateSurvivalHelper()) agent.currentDimension() else WorldPos.OVERWORLD
             rememberShelter(agent.memoryBank, pos, dimension)
             pos
-        } ?: return "Shelter failed: player or world changed."
+        } ?: return "Shelter failed: enclosure or player changed."
         val where = "(${feet.x}, ${feet.y}, ${feet.z})"
         if (!stay) return "$built Shelter at $where."
         val safeDay = onMainThread { RecoveryPolicy.isDay(agent.worldReader.getTimeOfDay()) && !world.isThundering }
@@ -146,21 +152,51 @@ object ShelterTool : Tool {
             .minByOrNull { it.second }
     }
 
-    private suspend fun build(agent: Agent): String {
+    private val filler = setOf("dirt", "coarse_dirt", "grass_block", "cobblestone", "cobbled_deepslate",
+        "stone", "deepslate", "tuff", "granite", "diorite", "andesite", "netherrack")
+
+    internal fun expendable(path: String) = path in filler || path.endsWith("_planks")
+
+    private fun blocks(agent: Agent, quick: Boolean) = agent.building.shelterBlocks().filter { (id, _) ->
+        !quick || (id.namespace == "minecraft" && expendable(id.path))
+    }
+
+    private fun classify(agent: Agent, pos: BlockPos, quick: Boolean): Cell {
+        val world = agent.client.level ?: return Cell.OTHER
+        val st = world.getBlockState(pos)
+        if (!st.fluidState.isEmpty) return Cell.FLUID
+        if (quick && (Hazards.isBurnHazard(world, pos) || st.block == Blocks.MAGMA_BLOCK ||
+                st.block == Blocks.POWDER_SNOW || st.block == Blocks.CACTUS || st.hasBlockEntity())) return Cell.OTHER
+        if (st.isAir || st.canBeReplaced()) return Cell.AIR
+        if (!st.isCollisionShapeFullBlock(world, pos)) return Cell.OTHER
+        if (st.block is FallingBlock) return if (quick) Cell.OTHER else Cell.FALLING
+        if (quick) {
+            // A short automatic dig should only cut natural soil. A house wall can provide cover.
+            return if ((st.block == Blocks.DIRT || st.block == Blocks.GRASS_BLOCK || st.block == Blocks.COARSE_DIRT) &&
+                !agent.blockInteraction.isOwnBlock(pos)) Cell.SOLID else Cell.HARD
+        }
+        val hardness = st.getDestroySpeed(world, pos)
+        return if (hardness < 0f || hardness > MAX_DIG_HARDNESS) Cell.HARD else Cell.SOLID
+    }
+
+    // Main thread. Don't interrupt the worker just to discover there is nowhere to shelter.
+    internal fun quickPlan(agent: Agent): Plan? {
+        val player = agent.client.player ?: return null
+        val world = agent.client.level ?: return null
+        val cfg = agent.config.behavior
+        if (!cfg.baritoneAllowPlace) return null
+        val stock = blocks(agent, true).sumOf { it.second }
+        val dig = cfg.baritoneAllowBreak && !agent.fairPlay
+        return ShelterPlanner.plan(player.blockPosition(), { classify(agent, it, true) }, stock,
+            drops = { player.inventory.freeSlot >= 0 }, minY = world.minY, allowDig = dig)
+            ?.takeUnless { it is Plan.Enclosed }
+    }
+
+    private suspend fun build(agent: Agent, quick: Plan?): String {
         val player = agent.client.player ?: return "Shelter failed: not connected"
         val world = agent.client.level ?: return "Shelter failed: not connected"
-        val blocks = agent.building.shelterBlocks()
-        val carried = blocks.sumOf { it.second }
-
-        fun classify(pos: BlockPos): Cell {
-            val st = world.getBlockState(pos)
-            if (!st.fluidState.isEmpty) return Cell.FLUID
-            if (st.isAir || st.canBeReplaced()) return Cell.AIR
-            if (!st.isCollisionShapeFullBlock(world, pos)) return Cell.OTHER
-            if (st.block is FallingBlock) return Cell.FALLING
-            val hardness = st.getDestroySpeed(world, pos)
-            return if (hardness < 0f || hardness > MAX_DIG_HARDNESS) Cell.HARD else Cell.SOLID
-        }
+        val carried = blocks(agent, quick != null).sumOf { it.second }
+        fun classify(pos: BlockPos) = classify(agent, pos, false)
         fun drops(pos: BlockPos): Boolean {
             val st = world.getBlockState(pos)
             return !st.requiresCorrectToolForDrops() || player.inventory.nonEmptyStacks().any { it.value.isCorrectToolForDrops(st) }
@@ -168,7 +204,10 @@ object ShelterTool : Tool {
 
         val feet = onMainThread { player.blockPosition() }
         val minY = world.minY
-        val plan = onMainThread { ShelterPlanner.plan(feet, ::classify, carried, ::drops, minY) }
+        val plan = if (quick != null) {
+            if (!onMainThread { quickPlan(agent) == quick }) return "Shelter failed: site changed."
+            quick
+        } else onMainThread { ShelterPlanner.plan(feet, ::classify, carried, ::drops, minY) }
             ?: return onMainThread {
                 val need = ShelterPlanner.wallsNeeded(feet, ::classify)
                 if (need == null) "No shelter possible here: no dry, diggable ground and no flat floor to wall in. Move to open ground or a hillside and retry."
@@ -177,10 +216,11 @@ object ShelterTool : Tool {
 
         return when (plan) {
             Plan.Enclosed -> "Already enclosed here."
-            is Plan.Walls -> buildWalls(agent, plan, feet)
+            is Plan.Walls -> buildWalls(agent, plan, feet, quick != null)
             is Plan.Pocket -> {
-                val pocket = buildPocket(agent, plan, feet)
+                val pocket = buildPocket(agent, plan, feet, quick != null)
                 if (pocket.done) return pocket.text
+                if (quick != null) return "Shelter failed: ${pocket.text}"
                 val here = onMainThread { player.blockPosition() }
                 val stock = agent.building.shelterBlocks().sumOf { it.second }
                 when (val walls = onMainThread { ShelterPlanner.plan(here, ::classify, stock, minY = minY, allowDig = false) }) {
@@ -198,35 +238,37 @@ object ShelterTool : Tool {
 
     private data class Pocket(val done: Boolean, val text: String)
 
-    private suspend fun buildPocket(agent: Agent, plan: Plan.Pocket, feet: BlockPos): Pocket {
+    private suspend fun buildPocket(agent: Agent, plan: Plan.Pocket, feet: BlockPos, quick: Boolean): Pocket {
         val player = agent.client.player ?: return Pocket(true, "Shelter failed: not connected")
         val world = agent.client.level ?: return Pocket(true, "Shelter failed: not connected")
         centerOn(agent, feet)
         for (cell in plan.dig) {
-            agent.inventoryOps.equipBestTool(world.getBlockState(cell).block)
-            if (!agent.blockInteraction.dig(cell)) return Pocket(false, "could not dig (${cell.x}, ${cell.y}, ${cell.z})")
+            if (!quick) agent.inventoryOps.equipBestTool(world.getBlockState(cell).block)
+            fun abort() = quick && (agent.client.player !== player || agent.client.level !== world ||
+                classify(agent, cell, true) != Cell.SOLID || nearestHostile(agent) != null)
+            if (!agent.blockInteraction.dig(cell, abortIf = ::abort)) return Pocket(false, "could not dig (${cell.x}, ${cell.y}, ${cell.z})")
             if (cell.y < feet.y && !awaitUntil(1_500, 50) { player.blockPosition().y <= cell.y })
                 return Pocket(false, "did not drop into the dug cell (${cell.x}, ${cell.y}, ${cell.z})")
         }
         if (plan.stand != feet) stepInto(agent, plan.stand, plan.seal)
         if (player.blockPosition() != plan.stand) return Pocket(false, "could not get into the pocket")
-        val placed = placeAll(agent, plan.seal)
+        val placed = placeAll(agent, plan.seal, quick)
             ?: return Pocket(true, "Shelter failed: could not seal the ${plan.kind} pocket (no block placed)")
         return Pocket(true, "Dug a ${plan.kind} pocket and sealed it with $placed.")
     }
 
-    private suspend fun buildWalls(agent: Agent, plan: Plan.Walls, feet: BlockPos): String {
+    private suspend fun buildWalls(agent: Agent, plan: Plan.Walls, feet: BlockPos, quick: Boolean = false): String {
         centerOn(agent, feet)
-        val placed = placeAll(agent, plan.place) ?: return "Shelter failed: could not place the walls"
+        val placed = placeAll(agent, plan.place, quick) ?: return "Shelter failed: could not place the walls"
         return "Walled in on open ground with $placed."
     }
 
-    private suspend fun placeAll(agent: Agent, cells: List<BlockPos>): String? {
+    private suspend fun placeAll(agent: Agent, cells: List<BlockPos>, quick: Boolean): String? {
         val world = agent.client.level ?: return null
         val used = mutableMapOf<String, Int>()
         for (cell in cells) {
             if (!world.getBlockState(cell).let { it.isAir || it.canBeReplaced() }) continue
-            val block = agent.building.shelterBlocks().firstOrNull()?.first ?: return null
+            val block = blocks(agent, quick).firstOrNull()?.first ?: return null
             if (!agent.inventoryOps.equip(block)) return null
             val deadline = System.currentTimeMillis() + 3_000
             while (System.currentTimeMillis() < deadline &&

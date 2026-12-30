@@ -15,6 +15,14 @@ import net.minecraft.world.level.Level
 import net.minecraft.world.level.LightLayer
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
+import org.mindcraftce.mindcraftUnleashed.client.agent.assistsActive
+import org.mindcraftce.mindcraftUnleashed.client.agent.RecoveryEquip
+import org.mindcraftce.mindcraftUnleashed.client.agent.RecoveryScroll
+import org.mindcraftce.mindcraftUnleashed.client.agent.SurvivalAssists
+import org.mindcraftce.mindcraftUnleashed.client.compat.currentScreen
+import org.mindcraftce.mindcraftUnleashed.client.skills.ShelterPlanner
+import org.mindcraftce.mindcraftUnleashed.client.tools.Tool
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
 import org.mindcraftce.mindcraftUnleashed.client.skills.nonEmptyStacks
@@ -149,11 +157,15 @@ class NightSafetyMode : Mode {
     @Volatile private var reflexPending = false
     @Volatile private var failedShelter: FailedShelter? = null
     private var level: Level? = null
+    private var lastCover: CoverAttempt? = null
+    private data class CoverAttempt(val player: LocalPlayer, val at: BlockPos, val stock: Int, val day: Long)
+    private data class Cover(val site: CoverAttempt, val plan: ShelterPlanner.Plan)
 
     @Volatile private var deferredSince = 0L
 
     override fun reset() {
         raisedDay = null
+        lastCover = null
         failedShelter = null
         reflexPending = false
         deferredSince = 0L
@@ -179,6 +191,7 @@ class NightSafetyMode : Mode {
             reflexPending = false
             return false
         }
+        if (quickCover(agent, ctx) != null) return true
         if (!NightSchedule.needsNightSafety(ctx)) return false
 
         if (NightSchedule.duskDue(ctx.timeOfDay, raisedDay, ctx.isThundering) != null) {
@@ -197,8 +210,76 @@ class NightSafetyMode : Mode {
         return NightSchedule.exposedFallbackDue(now, duskAt, ctx)
     }
 
+    // Only spend a planning gap on a site we can actually enclose. No navigation or
+    // request for resources. A threatened, wet or occupied player keeps existing control.
+    private fun quickCover(agent: Agent, ctx: NightContext): Cover? {
+        val player = agent.client.player ?: return null
+        val world = agent.client.level ?: return null
+        if (!agent.config.behavior.fastMacros || !agent.activeSurvivalHelper(requireDirective = false) ||
+            !isEnabled(agent.config.behavior) || agent.assists.paused(SurvivalAssists.Feature.BUILD) ||
+            agent.client.currentScreen() != null || player.containerMenu !== player.inventoryMenu ||
+            !player.inventoryMenu.carried.isEmpty || player.isUsingItem || player.isPassenger ||
+            !player.onGround() || player.isInWater || player.isInLava || player.isOnFire || player.hurtTime > 0 ||
+            agent.navigation.isPathing || agent.inventoryOps.autoEquipLock.isLocked ||
+            RecoveryEquip.manualInput(agent.client.options)) return null
+        val here = player.blockPosition()
+        if (!NightCover.vulnerable(ctx, world.getBrightness(LightLayer.SKY, here.above()),
+                idle = !agent.actionManager.isBusy && agent.actionManager.currentAction == null)) return null
+        val day = Math.floorDiv(ctx.timeOfDay, 24_000L)
+        val previous = lastCover?.takeIf { it.player === player && it.day == day }
+        val stock = agent.building.shelterBlocks().sumOf { it.second }
+        if (!NightCover.canRetry(previous?.at, here, previous?.stock ?: 0, stock)) return null
+        val plan = ShelterTool.quickPlan(agent) ?: return null
+        // Leave readily usable beds to the ordinary sleep path.
+        if (player.inventory.nonEmptyStacks().any { it.value.`is`(ItemTags.BEDS) } ||
+            agent.worldReader.findNearestBlockWhere(4) { it.`is`(BlockTags.BEDS) } != null) return null
+        return Cover(CoverAttempt(player, here, stock, day), plan)
+    }
+
+    private suspend fun takeCover(agent: Agent, cover: Cover) {
+        val context = currentCoroutineContext()
+        val generation = agent.brain.currentGeneration()
+        val goal = agent.goalManager.getActiveGoal() ?: return
+        val scroll = RecoveryScroll.token
+        val world = agent.client.level
+        fun current() = context.isActive && agent.client.level === world && agent.client.player === cover.site.player &&
+            agent.brain.currentGeneration() == generation && agent.goalManager.getActiveGoal() === goal &&
+            scroll === RecoveryScroll.token && agent.activeSurvivalHelper(requireDirective = false) &&
+            agent.config.behavior.fastMacros && isEnabled(agent.config.behavior) &&
+            !agent.assists.paused(SurvivalAssists.Feature.BUILD) && agent.client.currentScreen() == null
+        val ticket = onMainThread {
+            if (!current() || readContext(agent)?.let { quickCover(agent, it) } != cover) return@onMainThread null
+            val reserved = agent.actionManager.reserveIdle() ?: return@onMainThread null
+            agent.brain.invalidateAutomaticDecision()
+            if (agent.isProcessing) agent.stopWorker()
+            lastCover = cover.site
+            reserved
+        } ?: return
+        val guarded = object : Tool by ShelterTool {
+            override suspend fun perform(agent: Agent, args: Map<String, Any?>): ToolResult {
+                val ready = onMainThread {
+                    current() && cover.site.player.blockPosition() == cover.site.at &&
+                        !RecoveryEquip.manualInput(agent.client.options) &&
+                        NightSchedule.isDangerousTime(agent.worldReader.getTimeOfDay(), world?.isThundering == true) &&
+                        ShelterTool.nearestHostile(agent, HOSTILES_RADIUS) == null
+                }
+                if (!ready) return ToolResult.cancelled("Night cover interrupted before construction.")
+                val method = (cover.plan as? ShelterPlanner.Plan.Pocket)?.kind ?: "walls"
+                BrainEventBus.emit("night_cover", mapOf("state" to "starting $method"))
+                return ToolResult.fromText(ShelterTool.shelter(agent, true, cover.plan))
+            }
+        }
+        val result = agent.actionManager.executeReserved(guarded, ticket)
+        BrainEventBus.emit("night_cover", mapOf("state" to result.text.take(160)))
+    }
+
     override suspend fun execute(agent: Agent) {
         val ctx = onMainThread { readContext(agent) } ?: return
+        val cover = onMainThread { quickCover(agent, ctx) }
+        if (cover != null) {
+            takeCover(agent, cover)
+            return
+        }
         if (!NightSchedule.needsNightSafety(ctx)) {
             reflexPending = false
             return
@@ -251,7 +332,7 @@ class NightSafetyMode : Mode {
                 agent.client.level?.entitiesForRendering()?.filterIsInstance<Monster>()
                     ?.filter { it.isAlive && !it.isDeadOrDying && it.distanceTo(player) <= 12f }.orEmpty()
             }
-            if (threats.isNotEmpty()) agent.combat.fleeFrom(threats, 14)
+            if (threats.isNotEmpty()) agent.combat.fleeFrom(threats, 14) { agent.assistsActive() }
             if (ShelterTool.nearestHostile(agent) != null) {
                 reflexPending = true
                 return
