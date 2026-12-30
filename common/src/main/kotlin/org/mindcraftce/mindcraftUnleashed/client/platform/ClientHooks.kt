@@ -100,6 +100,7 @@ object ClientHooks {
     // Apply server-side item completion before vanilla processes held use this tick.
     fun onClientTickStart() {
         agent?.inventoryOps?.tickMeal()
+        agent?.shieldRoutine?.tick()
     }
 
     fun onClientTickEnd(client: Minecraft) {
@@ -166,6 +167,7 @@ object ClientHooks {
         // Reconnecting creates a fresh agent and restores only the joined world's memory.
         val previous = agent
         previous?.inventoryOps?.releaseMeal()
+        previous?.shieldRoutine?.release()
         agent = null
         apiServer?.stop()
         apiServer = null

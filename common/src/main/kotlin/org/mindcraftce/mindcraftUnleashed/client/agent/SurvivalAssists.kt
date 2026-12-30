@@ -5,7 +5,7 @@ import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
 
 /** Per-session exceptions. Never enable a behavior disabled by the operator. */
 internal class SurvivalAssists(private val clock: () -> Long = { System.nanoTime() / 1_000_000 }) {
-    enum class Feature { COMBAT, REFILL, QUIET }
+    enum class Feature { COMBAT, REFILL, QUIET, BUILD, SHIELD, BANK, TRIP, DETOUR }
 
     private val pausedUntil = mutableMapOf<Feature, Long>()
     private var lastRetreat: Long? = null

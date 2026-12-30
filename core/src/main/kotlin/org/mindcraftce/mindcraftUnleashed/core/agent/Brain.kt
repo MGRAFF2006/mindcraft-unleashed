@@ -403,10 +403,26 @@ class Brain<T : ToolSpec>(
         (reason == "task_turn_end" || reason == "idle") &&
             agent.behavior.agentMode == AgentMode.HELPER && agent.goalManager.getActiveGoal() != null
 
+    // The client registers this capability only for an unpublished survival helper.
+    // Recovery work belongs under the current goal. Player requests can still redirect it.
+    private fun isDescendant(goal: Goal, id: String): Boolean = synchronized(agent.goalManager) {
+        goal.subGoals.any { it.id == id || isDescendant(it, id) }
+    }
+
+    private fun survivalFocus(reason: String): Goal? {
+        if (reason == "player" || agent.behavior.agentMode != AgentMode.HELPER ||
+            agent.findBrainTool("survivalAssist") == null) return null
+        return agent.goalManager.getActiveGoal()
+    }
+
     // Keep creation available for player requests. A routine handoff already owns a goal.
     private fun decisionTools(reason: String, adviceSpent: Boolean) = agent.brainToolSchemas().let { tools ->
-        val continuing = continuingGoal(reason)
-        tools.filterNot { (continuing && it.function.name == "setGoal") || (adviceSpent && it.function.name == PLAN_STEP) }
+        val focused = survivalFocus(reason) != null
+        val continuing = continuingGoal(reason) || focused
+        tools.filterNot {
+            (continuing && it.function.name == "setGoal") ||
+                (adviceSpent && it.function.name == PLAN_STEP)
+        }
     }
 
     private suspend fun runDecisionTurn(reason: String) {
@@ -547,6 +563,14 @@ class Brain<T : ToolSpec>(
                     return null
                 }
                 if (name == PLAN_STEP && adviceSpent) return "Already consulted this turn. Use the earlier result."
+                if (name == "setGoal" || name == "resumeGoal" || name == "pauseGoal") {
+                    val root = survivalFocus(reason)
+                    val id = args.stringArg("id")?.trim().orEmpty()
+                    if (root != null && (name == "setGoal" || id.isEmpty() || !isDescendant(root, id))) {
+                        return "Keep [${root.id}] active. Handle the blocker with directTask or addSubGoal, then " +
+                            "continue the original goal. If unsafe, report the blocker and wait."
+                    }
+                }
                 val result = execBrainTool(name, args, reason, turnStartedAt)
                 if (name == PLAN_STEP && (reason == "task_turn_end" || reason == "idle")) {
                     adviceSpent = agent.limitStepAdvice()

@@ -292,6 +292,8 @@ object ContainerTool : TypedTool {
                         .groupingBy { it.itemId }.fold(0) { sum, stack -> sum + stack.count }
                     val free = stacks.count { it.isEmpty }
                     val bType = agent.client.level?.getBlockState(pos)?.block?.let { BuiltInRegistries.BLOCK.getKey(it).path } ?: "chest"
+                    if (ownership != null && menu is ChestMenu && agent.client.player?.containerMenu === menu)
+                        agent.expeditionBank.noteOwnership(agent, pos, ownership)
                     Quad(counts, free, bType, agent.currentDimension())
                 }
                 agent.containerMemory.record(

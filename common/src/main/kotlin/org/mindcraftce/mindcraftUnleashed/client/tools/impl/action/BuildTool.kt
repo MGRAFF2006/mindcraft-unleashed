@@ -9,6 +9,8 @@ import net.minecraft.world.level.block.Block
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.core.BlockPos
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.agent.privateAssists
+import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.PathResult
 import org.mindcraftce.mindcraftUnleashed.client.skills.Schematics
 import org.mindcraftce.mindcraftUnleashed.client.tools.Tool
@@ -61,7 +63,7 @@ object BuildTool : Tool {
 
         val materialName = args.stringArg("material")?.takeIf { it.isNotBlank() }
             ?: return "shape=$shape needs a 'material' block to build with"
-        val state = Schematics.blockState(materialName)
+        val state = runCatching { Schematics.blockState(materialName) }.getOrNull()
             ?: return "'$materialName' is not a placeable block. Use a solid block like cobblestone or oak_planks."
 
         val width = dim("width", 3)
@@ -80,6 +82,10 @@ object BuildTool : Tool {
 
         val volume = schematic.widthX() * schematic.heightY() * schematic.lengthZ()
         if (volume > MAX_VOLUME) return "That build is too large ($volume cells; max $MAX_VOLUME). Make it smaller."
+
+        if (onMainThread { agent.privateAssists() }) {
+            return SurvivalBuild.run(agent, shape, origin, schematic, state)
+        }
 
         val placeable = agent.navigation.approxPlaceable()
         val required = Schematics.requiredMaterials(schematic, placeable)

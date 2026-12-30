@@ -9,6 +9,7 @@ import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.Hazards
 import org.mindcraftce.mindcraftUnleashed.core.tools.intArg
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.agent.ExpeditionPrep
 import org.mindcraftce.mindcraftUnleashed.client.skills.HazardAbortGuard
 import org.mindcraftce.mindcraftUnleashed.client.skills.PathResult
 import org.mindcraftce.mindcraftUnleashed.client.skills.StopCause
@@ -78,7 +79,10 @@ object GoToYLevelTool : TypedTool {
             )
         }
 
-        if (y < startY - ARRIVAL_SLACK) MiningRequirements.preparePickaxe(agent)
+        if (y < startY - ARRIVAL_SLACK) {
+            onMainThread { ExpeditionPrep.checkDescent(agent, y) }?.let { return it }
+            MiningRequirements.preparePickaxe(agent)
+        }
         val climb = onMainThread {
             if (!agent.activeSurvivalHelper() || !agent.config.behavior.fastMacros ||
                 player !== agent.client.player || player.blockPosition() != startPos) return@onMainThread null

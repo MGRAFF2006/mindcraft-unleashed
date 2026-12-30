@@ -26,7 +26,7 @@ object FindToolsTool : Tool, ToolSpec by TaskToolContracts.FIND_TOOLS {
 
     override suspend fun execute(agent: Agent, args: Map<String, Any?>): String {
         val directive = agent.taskLoop.turnDirective ?: agent.currentDirective
-        val coreNames = agent.coreSchemaTools(directive)
+        val coreNames = agent.coreSchemaTools(directive) - "build" // File import is outside the compact shape schema.
         val hiddenNames = buildSet {
             if (directive != null) addAll(ToolGrants.BRAIN_OWNED - directive.allowedTools.orEmpty())
             if (!agent.taskCanCaptureView(directive)) add("captureView")

@@ -1,5 +1,9 @@
 package org.mindcraftce.mindcraftUnleashed.client.agent
 
+import org.mindcraftce.mindcraftUnleashed.client.tools.Tool
+import org.mindcraftce.mindcraftUnleashed.client.tools.ToolRegistry
+import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.BuildTool
+import org.mindcraftce.mindcraftUnleashed.core.agent.TaskDirective
 import org.mindcraftce.mindcraftUnleashed.core.config.LlmConfig
 
 object CoreTools {
@@ -34,6 +38,30 @@ object CoreTools {
         val core = frozenCoreTools(scriptAvailable, includeCaptureView)
         return if (config != null && useCompactSchema(config)) core - ON_DEMAND_TOOLS else core
     }
+
+    private val construction = Regex("""\b(build|building|construct|construction|shelter|hut|house|walls?|floor|roof|platform|staircase)\b""", RegexOption.IGNORE_CASE)
+
+    internal fun survivalTools(tools: Set<String>, directive: TaskDirective?, paused: Boolean): Set<String> {
+        if (paused || directive == null) return tools
+        return if (construction.containsMatchIn(directive.objective + " " + directive.briefing)) tools + "build" else tools
+    }
+
+    // Only advertise generated shapes here. File imports still require deliberate discovery.
+    private object ShapeTool : Tool by BuildTool {
+        override val description = "Build or finish a whole floor, walls or shell in one call. Give the same origin when resuming."
+        override val parameters = BuildTool.parameters.filterNot { it.name == "file" }.map {
+            when (it.name) {
+                "shape" -> it.copy(enum = it.enum?.minus("file"))
+                "material" -> it.copy(required = true, description = "Block from inventory, e.g. cobblestone")
+                else -> it
+            }
+        }
+    }
+
+    internal fun schemas(names: Set<String>) = if ("build" !in names) ToolRegistry.toSchemas(names)
+        else ToolRegistry.schemasFor(ToolRegistry.all().filter { it.name in names }.map {
+            if (it === BuildTool) ShapeTool else it
+        })
 
     // core tools in brain directive mode, fixed so the prefix caches
     fun frozenCoreTools(scriptAvailable: Boolean, includeCaptureView: Boolean): Set<String> = buildSet {

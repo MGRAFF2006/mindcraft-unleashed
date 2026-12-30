@@ -342,6 +342,18 @@ class Navigation(private val client: Minecraft) {
     suspend fun goToOutcome(pos: BlockPos, timeoutMs: Long = 60_000): PathOutcome =
         approachBlock(pos, deferSuccess = false, timeoutMs = timeoutMs)
 
+    internal suspend fun finishApproach(pos: BlockPos, ready: () -> Boolean): PathOutcome {
+        val b = baritone ?: return PathOutcome(PathResult.NO_BARITONE)
+        val started = onMainThread {
+            if (!ready()) return@onMainThread false
+            unreachableHits = 0
+            b.customGoalProcess.setGoalAndPath(GoalBlock(pos))
+            true
+        }
+        if (!started) return PathOutcome(PathResult.CANCELLED)
+        return awaitProcessCompletionOutcome(b, 3_000, { it.customGoalProcess.isActive })
+    }
+
     // The coordinate tool must verify the final position before recording a success.
     internal suspend fun approachBlock(pos: BlockPos, deferSuccess: Boolean, timeoutMs: Long = 60_000): PathOutcome {
         if (client.player?.blockPosition() == pos) return PathOutcome(PathResult.SUCCESS)

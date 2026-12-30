@@ -4,10 +4,9 @@ import org.mindcraftce.mindcraftUnleashed.core.tools.ToolSpec
 import org.mindcraftce.mindcraftUnleashed.core.tools.GoalTools
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
-import org.mindcraftce.mindcraftUnleashed.client.tools.Tool
 
-object GoalCompleteTool : Tool, ToolSpec by GoalTools.GOAL_COMPLETE {
-    override suspend fun execute(agent: Agent, args: Map<String, Any?>): String {
+object GoalCompleteTool : PlannerGoalTool, ToolSpec by GoalTools.GOAL_COMPLETE {
+    override suspend fun runAsPlanner(agent: Agent, args: Map<String, Any?>): String {
         val generation = agent.brain.currentGeneration()
         val goals = agent.goalManager
         val activeId = goals.getActiveGoal()?.id

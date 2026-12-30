@@ -16,7 +16,7 @@ import org.mindcraftce.mindcraftUnleashed.core.tools.stringArg
 
 object SurvivalAssistTool : TypedTool {
     override val name = "survivalAssist"
-    override val description = "Private survival handles close fights, hotbar refill and routine retreat alerts locally. " +
+    override val description = "Private survival automates combat, refill, quiet alerts, construction, shields, banking, trip preparation and detours. " +
         "Only if interfering, pause one for 120s. Pausing combat keeps escape enabled."
     override val isAction = false
     override val parameters = listOf(
@@ -33,7 +33,7 @@ object SurvivalAssistTool : TypedTool {
 
     override suspend fun perform(agent: Agent, args: Map<String, Any?>): ToolResult {
         val feature = Feature.entries.firstOrNull { it.name.lowercase() == args.stringArg("feature") }
-            ?: return ToolResult.failed("Choose combat, refill or quiet.", ToolCodes.BAD_ARGS)
+            ?: return ToolResult.failed("Choose one of ${Feature.entries.joinToString { it.name.lowercase() }}.", ToolCodes.BAD_ARGS)
         val action = args.stringArg("action").orEmpty()
         val context = currentCoroutineContext()
         val generation = agent.brain.currentGeneration()
