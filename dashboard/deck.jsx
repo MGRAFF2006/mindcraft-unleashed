@@ -193,9 +193,9 @@ function App() {
         {!online || statusError ? 'Reconnecting' : !status?.connected ? 'Out of world' : pause ? (status.action && status.action !== 'idle' ? 'Pausing' : 'Paused') : 'Live'}
       </span>
       <div className="controls">
-        {covered && waiting ? <button onClick={() => setView(null)}>Review</button> :
-          <button disabled={pending || disabled} onClick={() => control(pause ? 'brain/unpause?id=' + encodeURIComponent(waiting?.id || '') : 'brain/pause')}
-            title={pause ? 'Continue all actions, including the pending action' : 'Pause before the next tool call'}>
+        {waiting ? <button disabled={!covered} onClick={() => setView(null)}>Review</button> :
+          <button disabled={pending || disabled} onClick={() => control(pause ? 'brain/unpause?id=' : 'brain/pause')}
+            title={pause ? 'Continue actions' : 'Pause before the next tool call'}>
             {pause ? <Play size={14}/> : <Pause size={14}/>}{pause ? 'Resume' : 'Pause'}
           </button>}
         <button className="stop" disabled={stopping} onClick={() => control('stop')}><Square size={13}/>Stop</button>

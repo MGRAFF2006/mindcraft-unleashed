@@ -849,7 +849,9 @@ test('phone map cannot conceal a failed stop or approve an unseen tool call', as
   deck.pause('check-map');
   await expect(button(page, 'Review')).toBeVisible();
   await expect(button(page, 'Resume')).toHaveCount(0);
-  await button(page, 'Review').click();
+  await button(page, 'Review').dblclick();
+  await page.keyboard.press('Enter');
+  await expect(button(page, 'Review')).toBeDisabled();
   await expect(page.getByText('Review action · craftRecipe')).toBeInViewport();
   await expect(button(page, 'Resume')).toBeVisible();
   expect(deck.posts).toHaveLength(0);
@@ -863,4 +865,16 @@ test('a pause before the next call still shows the action in progress', async ({
   await page.reload();
   await expect(button(page, 'Resume')).toBeVisible();
   await expect(page.getByRole('complementary', { name:'Player' })).toContainText('Mining');
+});
+
+test('resuming a pending action uses only the reviewed request ID', async ({ page, deck }) => {
+  deck.pause('pending-call');
+  const args = textbox(page, 'Tool arguments');
+  await args.fill('{}');
+  await expect(button(page, 'Resume')).toBeDisabled();
+  await args.fill(deck.status.intervention.args);
+  const resumed = page.waitForRequest(request => request.url().includes('/api/brain/unpause'));
+  await button(page, 'Resume').click();
+  expect(new URL((await resumed).url()).searchParams.get('id')).toEqual('pending-call');
+  expect(deck.posts.map(p => p.path)).toEqual(['/api/brain/unpause']);
 });

@@ -156,6 +156,7 @@ pre { margin: 5px 0; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12
 .journal li:first-child::before { background: var(--accent) }
 .intervention { border-radius: 16px; background: var(--panel); border: 1px solid #3b413c; padding: 14px }
 .intervention { gap: 10px; margin-bottom: 20px; border-color: #8e7547; max-height: 48dvh; overflow-y: auto; flex: none }
+.intervention .choices { flex-wrap: wrap }
 .intervention strong { color: var(--task); overflow-wrap: anywhere }
 .intervention input, .intervention textarea, select {
   border-radius: 6px; padding: 7px; background: var(--bg); color: var(--fg); border: 1px solid var(--line-2);

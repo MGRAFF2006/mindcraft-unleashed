@@ -156,6 +156,8 @@ export function Intervention({ current, refresh, disabled }) {
     <textarea aria-label="Tool arguments" value={args} onChange={e => setArgs(e.target.value)}/>
     <div className="choices">
       <button onClick={() => resolve(args === current.args ? 'resume' : 'execute')}>{args === current.args ? 'Run once' : 'Run edited'}</button>
+      <button disabled={args !== current.args} title="Approve this action and continue without pausing"
+        onClick={() => resolve('unpause')}>Resume</button>
       <button onClick={() => resolve('skip')}>Skip</button>
       <button onClick={() => resolve('abort')}>Abort</button>
     </div>
