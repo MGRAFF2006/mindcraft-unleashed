@@ -4,11 +4,13 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.Button
 import net.minecraft.client.gui.components.CycleButton
+import net.minecraft.client.gui.components.Tooltip
 import net.minecraft.client.gui.components.MultiLineEditBox
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.network.chat.Component
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.agent.OperatorSession
+import org.mindcraftce.mindcraftUnleashed.client.agent.privateAssists
 import org.mindcraftce.mindcraftUnleashed.client.compat.currentScreen
 import org.mindcraftce.mindcraftUnleashed.client.compat.showScreen
 import org.mindcraftce.mindcraftUnleashed.client.hud.HudManager
@@ -54,6 +56,7 @@ internal class OperatorScreen private constructor(
     private val innerWidth get() = panelWidth - 20
     private val bottom get() = top + panelHeight
 
+    private var showHabits = false
     private lateinit var editor: MultiLineEditBox
     private lateinit var review: Button
     private lateinit var run: Button
@@ -105,6 +108,32 @@ internal class OperatorScreen private constructor(
                 HudManager.display.mode = mode
             })
 
+        showHabits = agent.privateAssists()
+        if (showHabits) {
+            val habits = agent.playerHabits
+            val toggle = CycleButton.builder<Boolean>({ Component.literal(if (it) "On" else "Off") }, habits.enabled)
+                .withValues(listOf(true, false))
+                .create(left + innerWidth - 238, top + 8, 130, 20, Component.literal("Player habits")) { control, enabled ->
+                    if (agent === ClientHooks.agent && agent.operator.scope == scope && agent.privateAssists()) {
+                        habits.enabled = enabled
+                    } else {
+                        control.setValue(habits.enabled)
+                        control.active = false
+                        feedback = "Session changed. Reopen Mindcraft."
+                    }
+                }
+            val behavior = agent.config.behavior
+            val lighting = when {
+                !behavior.torchPlace -> "Torch placing is off in Behavior."
+                !behavior.baritoneAllowPlace -> "Block placement is disabled."
+                else -> "Light dark paths with carried torches."
+            }
+            toggle.setTooltip(Tooltip.create(Component.literal(
+                "$lighting Toggle travel setup and refills for this session. Eating and defense stay independent."
+            )))
+            addRenderableWidget(toggle)
+        }
+
         val side = innerWidth / 4
         button("Refresh worker", left, bottom - 30, innerWidth - 2 * side - 8) {
             feedback = if (agent.taskLoop.requestContextRefresh()) "Worker refresh queued." else "No active worker."
@@ -137,7 +166,7 @@ internal class OperatorScreen private constructor(
         val p = Painter(ctx, font, System.currentTimeMillis())
         val right = left + innerWidth
         p.fill(left - 10, top, right + 10, bottom, 0xFA151917.toInt())
-        p.text("Mindcraft", left, top + 14, HudTheme.FG0)
+        if (!showHabits || innerWidth >= 304) p.text("Mindcraft", left, top + 14, HudTheme.FG0)
 
         fun row(label: String, value: String, y: Int) {
             p.text(label, left, y, HudTheme.FG1)

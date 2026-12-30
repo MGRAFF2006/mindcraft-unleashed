@@ -17,7 +17,6 @@ class AutoEatMode : Mode {
     override val cooldownMs = 2_500L
 
     private companion object {
-        const val HOSTILE_CLEARANCE_SQ = 25.0
         const val MAX_BITES = 3
     }
 
@@ -39,17 +38,17 @@ class AutoEatMode : Mode {
             !criticalGapple && hasCloseHostile(agent)
         }
     }
+}
 
-    private fun hasCloseHostile(agent: Agent): Boolean {
-        val player = agent.client.player ?: return false
-        val world = agent.client.level ?: return false
-        val local = agent.localDefense()
-        return world.entitiesForRendering().any { entity ->
-            if (entity !is Mob || entity.distanceToSqr(player) > HOSTILE_CLEARANCE_SQ ||
-                !defenseCandidate(entity, player, local)) return@any false
-            val id = EntityType.getKey(entity.type)
-            val type = if (local && id.namespace != "minecraft") id.toString() else id.path
-            Threats.threatens(Threats.Seen(type, entity.distanceTo(player).toDouble(), aggressive = entity.isAggressive || player.lastHurtByMob === entity))
-        }
+internal fun hasCloseHostile(agent: Agent, radius: Double = 5.0): Boolean {
+    val player = agent.client.player ?: return false
+    val world = agent.client.level ?: return false
+    val local = agent.localDefense()
+    return world.entitiesForRendering().any { entity ->
+        if (entity !is Mob || entity.distanceToSqr(player) > radius * radius ||
+            !defenseCandidate(entity, player, local)) return@any false
+        val id = EntityType.getKey(entity.type)
+        val type = if (local && id.namespace != "minecraft") id.toString() else id.path
+        Threats.threatens(Threats.Seen(type, entity.distanceTo(player).toDouble(), aggressive = entity.isAggressive || player.lastHurtByMob === entity))
     }
 }

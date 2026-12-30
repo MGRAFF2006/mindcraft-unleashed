@@ -118,7 +118,8 @@ internal class SurvivalRoutine private constructor(
                 Identifier.parse("enchanting_table"), StationPlacementGuard.RANGE
             )?.toShortString() else null
             val offhand = player.offhandItem.itemId.takeIf { it.namespace == "minecraft" }?.path
-            val prepareLight = route.fullSet && agent.config.behavior.torchPlace && agent.activeSurvivalHelper() &&
+            val prepareLight = route.fullSet && agent.playerHabits.lightingEnabled(agent.config.behavior) &&
+                agent.activeSurvivalHelper() &&
                 player.inventory.freeSlot >= 0 && !player.isUsingItem && !player.isInWater &&
                 player.onGround() && agent.client.currentScreen() == null && !agent.modeRunner.isRunning &&
                 ShelterTool.nearestHostile(agent) == null

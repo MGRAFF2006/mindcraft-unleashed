@@ -4,6 +4,14 @@ Join a world with the Mindcraft client enabled. The compact HUD shows the action
 
 Press **F7** to see the goal and current action, type a private instruction, choose **Review goal**, then **Run goal**. Editing it requires another review. The screen also offers **Stop** and **Refresh worker**. E opens inventory. You can rebind keys in Minecraft's controls. The game continues while the panel is open.
 
+### Player habits
+
+In private singleplayer survival with Helper mode, the coordinator and fast macros enabled, press **F7 → Player habits**. The switch starts on for each connection. Turn it off to suspend automatic trail lighting, torch preparation for equipment runs, travel hotbar setup and hotbar refills together. It leaves eating, combat, emergency responses and your individual behavior settings alone.
+
+With **Behavior → Torch placing** and block placement enabled, the client can use a plain torch in light below 7 during dedicated travel, exploration and mining actions or in quiet gaps on an active task. Nested work in obtain and build actions is excluded. It saves torches for goals that mention them and skips a backpack transfer when the hotbar is full. It checks for a safe floor, waits at least six blocks between attempts and restores the selected slot. It yields to open menus, combat and item use. Bring torches. The diamond routine can also craft a batch from spare fuel and sticks. The switch itself never asks a model for a decision.
+
+### Dashboard
+
 For discussion, open the configured dashboard URL in a modern browser. All dashboard scripts, icons and styles ship with the mod. Keep the API bound to loopback. The server starts on world join and closes on disconnect. The dashboard reconnects automatically. When the running build changes, the tab reloads after you finish any open review or settings dialog. The top-right menu shows the loaded build, earlier plans, behavior, session tools and settings.
 
 ![Current goal, recent progress and inventory with sample data](main.png)

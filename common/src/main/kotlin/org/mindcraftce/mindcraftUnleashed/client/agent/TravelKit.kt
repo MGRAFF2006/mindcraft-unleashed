@@ -64,7 +64,7 @@ internal object TravelKit {
         val context = currentCoroutineContext()
         // Do not wait on enchanting, interrupt another mode or take ownership of an open menu.
         onMainThread {
-            if (!agent.activeSurvivalHelper() || !agent.config.behavior.fastMacros ||
+            if (!agent.playerHabits.enabled || !agent.activeSurvivalHelper() || !agent.config.behavior.fastMacros ||
                 agent.assists.paused(SurvivalAssists.Feature.TRIP) || !agent.config.behavior.equipGear || agent.currentDirective !== directive ||
                 agent.client.currentScreen() != null || agent.modeRunner.isRunning || !context.isActive) return@onMainThread
             val player = agent.client.player ?: return@onMainThread
