@@ -10,6 +10,7 @@ import net.minecraft.client.multiplayer.ClientLevel
 import net.minecraft.client.player.LocalPlayer
 import net.minecraft.core.BlockPos
 import net.minecraft.resources.Identifier
+import net.minecraft.world.phys.Vec3
 import net.minecraft.world.Difficulty
 import net.minecraft.world.InteractionHand
 import net.minecraft.world.item.CrossbowItem
@@ -219,10 +220,14 @@ class SelfDefenseMode : Mode {
         }
     }
 
-    private fun safeCounter(player: LocalPlayer, world: ClientLevel, target: Mob, unarmed: Boolean): Boolean {
-        if (target.hasCustomName() || target.isOnFire || abs(target.y - player.y) > 1.5 || !player.onGround() ||
+    private fun safeCounter(
+        player: LocalPlayer, world: ClientLevel, target: Mob, unarmed: Boolean, launch: Vec3?,
+    ): Boolean {
+        if (!player.onGround() && (launch == null || !player.canJumpAttack() || !world.clearCounterSpace(launch)))
+            return false
+        if (target.hasCustomName() || target.isOnFire || abs(target.y - player.y) > 1.5 ||
             player.isInWater || player.isOnFire || player.isInLava || Hazards.unsafeAhead(
-                world, player.x, player.blockPosition().y, player.z, player.x - target.x, player.z - target.z
+                world, player.x, launch?.let { BlockPos.containing(it).y } ?: player.blockPosition().y, player.z, player.x - target.x, player.z - target.z
             )) return false
         // Unarmed defense also has to account for backup beyond the melee assessment radius.
         if (unarmed && world.getEntitiesOfClass(LivingEntity::class.java, player.boundingBox.inflate(Threats.RANGED_RADIUS)) {
@@ -246,10 +251,12 @@ class SelfDefenseMode : Mode {
             if (current()) agent.navigation.stop(StopCause(StopKind.HAZARD, "defending in place"))
         }
         // Never path to a target. Rescan before every swing and give the mode runner back control.
+        val jump = CounterJump()
         repeat(100) { tick ->
             val refreshed = onMainThread {
                 if (!current()) return@onMainThread null
-                val scan = scanThreats(agent, player, world)
+                val launch = jump.airborneOrigin(player.tickCount, player.position(), player.onGround())
+                val scan = scanThreats(agent, player, world, target, launch)
                 if (scan.response is Threats.Response.Flee) return@onMainThread scan
                 if (scan.response !is Threats.Response.Fight || scan.mobs[scan.response.target] !== target)
                     return@onMainThread null
@@ -267,9 +274,28 @@ class SelfDefenseMode : Mode {
                         val best = agent.inventoryOps.findBestWeaponSlot()
                         if (best != null && best != player.inventory.selectedSlot) {
                             agent.inventoryOps.selectIfReady(player.inventory.getItem(best).itemId, ::ready)
-                        } else if (ready() && player.getAttackStrengthScale(0.5f) >= 1f &&
-                            agent.combat.withinMeleeReach(player, target) && agent.combat.strike(target)) {
-                            BrainEventBus.emit("counterattack", mapOf("target" to scan.seen[scan.response.target].type))
+                        } else if (ready() && agent.combat.withinMeleeReach(player, target)) {
+                            val mob = scan.seen[scan.response.target]
+                            val strength = player.getAttackStrengthScale(0.5f)
+                            if (strength >= 1f) {
+                                val falling = launch != null && player.fallDistance > 0 && player.deltaMovement.y < 0
+                                if (agent.combat.strike(target)) {
+                                    jump.struck(player.onGround())
+                                    BrainEventBus.emit("counterattack", mapOf(
+                                        "target" to mob.type, "critical_attempt" to falling.toString(),
+                                    ))
+                                }
+                            } else if (jump.canLaunch(
+                                    player.tickCount, strength, player.currentItemAttackStrengthDelay, mob.type,
+                                    mob.distance, target.y - player.y, player.health >= 16f && player.foodData.foodLevel > FoodPolicy.HUNGRY,
+                                    scan.isolatedAndUnarmed, agent.playerHabits.enabled,
+                                ) && tick < 85 && agent.navigation.canTrack(target) &&
+                                player.onGround() && player.canJumpAttack() && !keys.keySprint.isDown &&
+                                !keys.keyShift.isDown && player.deltaMovement.horizontalDistanceSqr() < 0.001 &&
+                                world.clearCounterSpace(player.position()) && ready()) {
+                                jump.launched(player.tickCount, player.position())
+                                player.jumpFromGround()
+                            }
                         }
                     } finally {
                         lock.unlock()
@@ -436,6 +462,8 @@ class SelfDefenseMode : Mode {
         agent: Agent,
         player: LocalPlayer,
         world: ClientLevel,
+        jumpingAt: Mob? = null,
+        launch: Vec3? = null,
     ): ThreatScan {
         val local = agent.localDefense()
         val near = world.entitiesForRendering().filterIsInstance<Mob>()
@@ -466,7 +494,8 @@ class SelfDefenseMode : Mode {
                 EquipGearMode.ARMOR_SUFFIX.keys.any { !target.getItemBySlot(it).isEmpty })
             val response = CloseDefense.decide(
                 relevant.map { active[it] }, player.health, player.foodData.foodLevel, weaponScore, world.difficulty == Difficulty.HARD,
-                safe = target != null && safeCounter(player, world, target, weaponScore < 200),
+                safe = target != null && safeCounter(player, world, target, weaponScore < 200,
+                    launch.takeIf { target === jumpingAt }),
                 armoredOrArmed = equipped,
                 inReach = target != null && agent.combat.withinMeleeReach(player, target),
                 paused = agent.assists.paused(Feature.COMBAT),

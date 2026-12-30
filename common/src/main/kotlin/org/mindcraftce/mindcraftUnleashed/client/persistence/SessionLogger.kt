@@ -229,6 +229,7 @@ class SessionLogger(private val agent: Agent) {
             "brain_cooldown" -> "  brain cooldown ${d["seconds"] ?: "?"}s (re-task loop guard)"
             "self_prompt" -> "  self-prompt: ${flat(d["goal"] ?: "", 120)}"
             "mode_triggered" -> "  mode: ${d["mode_name"] ?: "?"}"
+            "counterattack" -> if (d["critical_attempt"] == "true") "  critical attempt: ${d["target"] ?: "?"}" else return
             "death" -> "  death: ${flat(d.values.joinToString(" "), 140)}"
             "paused" -> "  paused before ${d["pending_tool"] ?: "?"}(${flat(d["pending_args"] ?: "", 120)})"
             "resumed" -> "  resumed: ${d["action"] ?: "?"}"
