@@ -1,12 +1,36 @@
 package org.mindcraftce.mindcraftUnleashed.client.agent.modes
 
 import net.minecraft.core.BlockPos
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
 
 /** Planning isn't protection. Take an idle gap to get under cover before the next attack. */
 internal object NightCover {
     // Even a walls-only shelter needs a way out in the morning.
     fun canEnclose(allowPlace: Boolean, allowBreak: Boolean, canBreakOut: Boolean) =
         allowPlace && allowBreak && canBreakOut
+
+    // Check and interrupt together on the client thread. A bed or saved shelter
+    // remains useful even when block breaking is disabled.
+    class Options(val bed: Boolean, knownShelter: Boolean, canBuild: Boolean) {
+        val available = bed || knownShelter || canBuild
+
+        fun start(interrupt: () -> Unit): Boolean {
+            if (!available) return false
+            interrupt()
+            return true
+        }
+    }
+
+    // A null result means the bed or saved shelter failed and building was unavailable.
+    fun fallbackFailure(result: ToolResult?): String? = when {
+        result == null -> "No usable bed or safe shelter here."
+        result.status == ToolStatus.CANCELLED -> null
+        !result.succeeded || NightSchedule.shelterFailed(result.text) ||
+            result.text.startsWith("Shelter not started:") || result.text.startsWith("Can't build a shelter") ->
+            result.text.take(180)
+        else -> null
+    }
 
     // A whole action can start and finish between two night-mode polls.
     fun idleGap(now: Long, since: Long?, lastActionEnd: Long) =

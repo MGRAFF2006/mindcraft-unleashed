@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test
 import org.mindcraftce.mindcraftUnleashed.client.skills.ShelterPlanner
 import org.mindcraftce.mindcraftUnleashed.client.skills.ShelterPlanner.Cell
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.ShelterTool
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
 
 class NightCoverTest {
     private val exposed = NightContext(false, false, timeOfDay = 15_000, busy = true)
@@ -77,6 +78,39 @@ class NightCoverTest {
         assertFalse(NightCover.canEnclose(allowPlace = true, allowBreak = true, canBreakOut = false))
         assertFalse(NightCover.canEnclose(allowPlace = false, allowBreak = true, canBreakOut = true))
         assertTrue(NightCover.canEnclose(allowPlace = true, allowBreak = true, canBreakOut = true))
+    }
+
+    @Test fun noDuskOptionLeavesTheWorkerAndItsPendingDecisionAlone() {
+        val noExit = NightCover.canEnclose(allowPlace = true, allowBreak = false, canBreakOut = true)
+        val options = NightCover.Options(bed = false, knownShelter = false, canBuild = noExit)
+        assertFalse(options.available)
+        val started = options.start {
+            error("Must not invalidate the decision or stop the worker")
+        }
+        assertFalse(started)
+    }
+
+    @Test fun lostBedOrUnreachableShelterAfterInterruptionRequiresAPlannerWake() {
+        for (bed in listOf(true, false)) {
+            val events = mutableListOf<String>()
+            val started = NightCover.Options(bed, knownShelter = !bed, canBuild = false).start {
+                events += "interrupt"
+            }
+            assertTrue(started)
+            // Navigation or sleep failed. There is still no safe way to build.
+            if (NightCover.fallbackFailure(null) != null) events += "wake"
+            assertEquals(listOf("interrupt", "wake"), events)
+        }
+    }
+
+    @Test fun changedSiteAlertsThePlannerButAStopOrSuccessfulShelterDoesNot() {
+        assertTrue(NightCover.Options(bed = false, knownShelter = false, canBuild = true).start {})
+        for (reason in listOf("Shelter failed: site changed.", "Shelter not started: hostile nearby",
+                "No shelter possible here: wet ground")) {
+            assertEquals(reason, NightCover.fallbackFailure(ToolResult.fromText(reason)))
+        }
+        assertNull(NightCover.fallbackFailure(ToolResult.cancelled("Action was interrupted")))
+        assertNull(NightCover.fallbackFailure(ToolResult.ok("Stayed in the shelter until morning.")))
     }
 
     @Test fun roofNeedsAnAnchorAndEveryStepHasSupport() {

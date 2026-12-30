@@ -206,22 +206,34 @@ object ShelterTool : Tool {
             minY = world.minY, dig = dig)
     }
 
-    private suspend fun build(agent: Agent, quick: QuickBuild?): String {
-        val player = agent.client.player ?: return "Shelter failed: not connected"
-        val world = agent.client.level ?: return "Shelter failed: not connected"
-        val carried = if (quick == null) agent.building.shelterBlocks().sumOf { it.second } else 0
-        fun classify(pos: BlockPos) = classify(agent, pos, false)
+    // Use the ordinary shelter planner for both the dusk preflight and the build.
+    private fun planHere(agent: Agent, feet: BlockPos, carried: Int): Plan? {
+        val player = agent.client.player ?: return null
+        val world = agent.client.level ?: return null
         fun drops(pos: BlockPos): Boolean {
             val st = world.getBlockState(pos)
             return !st.requiresCorrectToolForDrops() || player.inventory.nonEmptyStacks().any { it.value.isCorrectToolForDrops(st) }
         }
 
+        return ShelterPlanner.plan(feet, { classify(agent, it, false) }, carried, ::drops, world.minY)
+    }
+
+    internal fun canBuildHere(agent: Agent): Boolean {
+        val player = agent.client.player ?: return false
+        if (player.isPassenger || nearestHostile(agent) != null) return false
+        return planHere(agent, player.blockPosition(), agent.building.shelterBlocks().sumOf { it.second }) != null
+    }
+
+    private suspend fun build(agent: Agent, quick: QuickBuild?): String {
+        val player = agent.client.player ?: return "Shelter failed: not connected"
+        val world = agent.client.level ?: return "Shelter failed: not connected"
+        val carried = if (quick == null) agent.building.shelterBlocks().sumOf { it.second } else 0
+        fun classify(pos: BlockPos) = classify(agent, pos, false)
         val feet = onMainThread { player.blockPosition() }
-        val minY = world.minY
         val plan = if (quick != null) {
             if (!onMainThread { quick.ready() && quickPlan(agent) == quick.plan }) return "Shelter failed: site changed."
             quick.plan
-        } else onMainThread { ShelterPlanner.plan(feet, ::classify, carried, ::drops, minY) }
+        } else onMainThread { planHere(agent, feet, carried) }
             ?: return onMainThread {
                 val need = ShelterPlanner.wallsNeeded(feet, ::classify)
                 if (need == null) "No shelter possible here: no dry, diggable ground and no flat floor to wall in. Move to open ground or a hillside and retry."
@@ -237,7 +249,7 @@ object ShelterTool : Tool {
                 if (quick != null) return "Shelter failed: ${pocket.text}"
                 val here = onMainThread { player.blockPosition() }
                 val stock = agent.building.shelterBlocks().sumOf { it.second }
-                when (val walls = onMainThread { ShelterPlanner.plan(here, ::classify, stock, minY = minY, allowDig = false) }) {
+                when (val walls = onMainThread { ShelterPlanner.plan(here, ::classify, stock, minY = world.minY, allowDig = false) }) {
                     Plan.Enclosed -> "Couldn't finish the ${plan.kind} pocket (${pocket.text}), but it is enclosed already."
                     is Plan.Walls -> {
                         val walled = buildWalls(agent, walls, here)
