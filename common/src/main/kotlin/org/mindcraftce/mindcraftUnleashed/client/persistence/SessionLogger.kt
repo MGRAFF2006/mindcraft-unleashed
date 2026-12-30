@@ -228,6 +228,8 @@ class SessionLogger(private val agent: Agent) {
             "brain_error" -> "  BRAIN ERROR: ${flat(d["message"] ?: "", 300)}"
             "brain_cooldown" -> "  brain cooldown ${d["seconds"] ?: "?"}s (re-task loop guard)"
             "self_prompt" -> "  self-prompt: ${flat(d["goal"] ?: "", 120)}"
+            "night_cover" -> "  night cover: ${flat(d["state"] ?: "?", 160)}"
+            "flee" -> "  retreat: ${flat(d["from"] ?: "?", 48)} (${flat(d["reason"] ?: "?", 120)})"
             "mode_triggered" -> "  mode: ${d["mode_name"] ?: "?"}"
             "counterattack" -> if (d["critical_attempt"] == "true") "  critical attempt: ${d["target"] ?: "?"}" else return
             "death" -> "  death: ${flat(d.values.joinToString(" "), 140)}"

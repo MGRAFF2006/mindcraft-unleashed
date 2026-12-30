@@ -373,7 +373,7 @@ class SelfDefenseMode : Mode {
                 followRetreat(agent, player, spot, mobs, seen)
             },
         )
-        if (interrupted) agent.combat.evadeCreeper(player, ::current)
+        if (interrupted) agent.combat.evadeCreeper(player, ::current) { agent.assistsActive() }
     }
 
     private suspend fun blockShot(
@@ -430,7 +430,7 @@ class SelfDefenseMode : Mode {
         if (spot != null) {
             agent.navigation.goTo(spot, 12_000)
         } else {
-            val fleeResult = agent.combat.fleeFrom(mobs, 16)
+            val fleeResult = agent.combat.fleeFrom(mobs, 16) { agent.assistsActive() }
             val stillInDanger = onMainThread {
                 !player.isDeadOrDying && mobs.any { it.isAlive && !it.isDeadOrDying && it.distanceTo(player) <= 6.0f }
             }

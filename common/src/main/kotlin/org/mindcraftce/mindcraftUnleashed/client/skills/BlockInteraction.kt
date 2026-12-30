@@ -100,7 +100,9 @@ class BlockInteraction(private val client: Minecraft) {
         }
     }
 
-    suspend fun placeBlock(pos: BlockPos, sneak: Boolean = true): Boolean {
+    suspend fun placeBlock(pos: BlockPos, sneak: Boolean = true): Boolean = placeIfReady(pos, sneak) { true }
+
+    internal suspend fun placeIfReady(pos: BlockPos, sneak: Boolean = true, ready: () -> Boolean): Boolean {
         val player = client.player ?: return false
         val interactionManager = client.gameMode ?: return false
         val world = client.level ?: return false
@@ -131,19 +133,29 @@ class BlockInteraction(private val client: Minecraft) {
             .add(face.step().x * 0.5, face.step().y * 0.5, face.step().z * 0.5)
 
         repeat(3) {
-            onMainThread { player.aimAt(hitPos) }
+            if (!onMainThread {
+                    if (!ready()) return@onMainThread false
+                    player.aimAt(hitPos)
+                    true
+                }) return false
             delay(100) // let the rotation reach the server first
 
-            if (sneak) {
-                onMainThread { client.options.keyShift.isDown = true }
-                delay(50)
-            }
             try {
-                onMainThread {
+                if (sneak) {
+                    if (!onMainThread {
+                            if (!ready()) return@onMainThread false
+                            client.options.keyShift.isDown = true
+                            true
+                        }) return false
+                    delay(50)
+                }
+                if (!onMainThread {
+                    if (!ready()) return@onMainThread false
                     val hitResult = BlockHitResult(hitPos, face, adjacentPos, false)
                     interactionManager.useItemOn(player, InteractionHand.MAIN_HAND, hitResult)
                     player.swingMainHand()
-                }
+                    true
+                }) return false
             } finally {
                 if (sneak) cleanup { onMainThread { client.options.keyShift.isDown = false } }
             }

@@ -28,6 +28,9 @@ object SleepTool : Tool {
     // A quick action cancels the worker before execute runs. Check availability without moving.
     internal fun hasBed(agent: Agent): Boolean = carriedBed(agent) != null || nearbyBed(agent) != null
 
+    internal fun canTryBed(agent: Agent): Boolean =
+        (carriedBed(agent) != null && placementSites(agent).any()) || nearbyBed(agent) != null
+
     override suspend fun execute(agent: Agent, args: Map<String, Any?>): String {
         val player = agent.client.player ?: return "Not connected"
 
@@ -67,18 +70,24 @@ object SleepTool : Tool {
     }
 
     private suspend fun placeCarriedBed(agent: Agent): BlockPos? {
-        val player = agent.client.player ?: return null
         val world = agent.client.level ?: return null
         val bed = carriedBed(agent) ?: return null
-        fun free(p: BlockPos) = world.getBlockState(p).isAir && world.getBlockState(p.below()).isFaceSturdy(world, p.below(), Direction.UP)
-        val base = player.blockPosition()
-        for (dir in Direction.Plane.HORIZONTAL) {
-            val foot = base.relative(dir)
-            if (!free(foot) || !free(foot.relative(dir))) continue
+        for (foot in placementSites(agent)) {
             if (!agent.inventoryOps.equip(bed.itemId)) return null
             // placeBlock aims at the foot so facing puts the head on the 2nd block
             if (agent.blockInteraction.placeBlock(foot) && world.getBlockState(foot).`is`(BlockTags.BEDS)) return foot
         }
         return null
+    }
+
+    private fun placementSites(agent: Agent): Sequence<BlockPos> {
+        val base = agent.client.player?.blockPosition() ?: return emptySequence()
+        val world = agent.client.level ?: return emptySequence()
+        fun free(p: BlockPos) = world.getBlockState(p).isAir &&
+            world.getBlockState(p.below()).isFaceSturdy(world, p.below(), Direction.UP)
+        return Direction.Plane.HORIZONTAL.asSequence().mapNotNull { dir ->
+            val foot = base.relative(dir)
+            foot.takeIf { free(it) && free(it.relative(dir)) }
+        }
     }
 }

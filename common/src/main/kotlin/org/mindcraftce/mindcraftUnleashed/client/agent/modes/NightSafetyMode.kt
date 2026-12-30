@@ -15,6 +15,17 @@ import net.minecraft.world.level.Level
 import net.minecraft.world.level.LightLayer
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
+import org.mindcraftce.mindcraftUnleashed.client.agent.assistsActive
+import org.mindcraftce.mindcraftUnleashed.client.agent.physicalInput
+import org.mindcraftce.mindcraftUnleashed.client.agent.RecoveryEquip
+import org.mindcraftce.mindcraftUnleashed.client.agent.RecoveryScroll
+import org.mindcraftce.mindcraftUnleashed.client.agent.SurvivalAssists
+import org.mindcraftce.mindcraftUnleashed.client.compat.currentScreen
+import org.mindcraftce.mindcraftUnleashed.client.skills.PathResult
+import org.mindcraftce.mindcraftUnleashed.client.skills.ShelterPlanner
+import org.mindcraftce.mindcraftUnleashed.client.tools.Tool
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
 import org.mindcraftce.mindcraftUnleashed.client.skills.nonEmptyStacks
@@ -34,6 +45,7 @@ internal data class NightContext(
     val timeOfDay: Long,
     val biome: String = "plains",
     val openSky: Boolean = true,
+    val skyLight: Int = 0,
     val blockLight: Int = 0,
     val hostileNear: Boolean = false,
     val playerCompanionNear: Boolean = false,
@@ -73,7 +85,8 @@ internal object NightSchedule {
         if (!ctx.isOverworld || ctx.isCreativeOrSpectator || ctx.isPeaceful) return false
         if (ctx.biome == "mushroom_fields") return false
         if (!isDangerousTime(ctx.timeOfDay, ctx.isThundering)) return false
-        if (!ctx.openSky) return false
+        // Quick cover and the bed/home fallback must agree about exposure under leaves.
+        if (!ctx.openSky && ctx.skyLight < 12) return false
         if (ctx.blockLight >= SAFE_BLOCK_LIGHT && !ctx.hostileNear) return false
         return true
     }
@@ -146,16 +159,28 @@ class NightSafetyMode : Mode {
 
     @Volatile private var raisedDay: Long? = null
     @Volatile private var duskAt = 0L
-    @Volatile private var reflexPending = false
+    private val fallback = NightCover.Fallback()
     @Volatile private var failedShelter: FailedShelter? = null
     private var level: Level? = null
+    @Volatile private var lastCover: CoverAttempt? = null
+    @Volatile private var pendingCover: Cover? = null
+    private var idleSince: Long? = null
+    private var nextFallbackScan = 0L
+    private data class CoverAttempt(val player: LocalPlayer, val at: BlockPos, val stock: Int, val day: Long)
+    private data class Cover(
+        val site: CoverAttempt, val plan: ShelterPlanner.Plan, val generation: Int, val scroll: Any, val goalId: String,
+    )
 
     @Volatile private var deferredSince = 0L
 
     override fun reset() {
         raisedDay = null
+        nextFallbackScan = 0L
+        lastCover = null
+        pendingCover = null
+        idleSince = null
         failedShelter = null
-        reflexPending = false
+        fallback.clear()
         deferredSince = 0L
     }
 
@@ -170,15 +195,31 @@ class NightSafetyMode : Mode {
         if (!NightSchedule.isDangerousTime(ctx.timeOfDay, ctx.isThundering) ||
             ctx.isCreativeOrSpectator || ctx.isPeaceful || !ctx.isOverworld || ctx.biome == "mushroom_fields") {
             failedShelter = null
-            reflexPending = false
+            idleSince = null
+            fallback.clear()
             deferredSince = 0L
             return false
         }
         if (agent.sheltered || player.isSleeping) {
+            idleSince = null
             failedShelter = null
-            reflexPending = false
+            fallback.clear()
             return false
         }
+        if (deferToPlayer(agent)) {
+            idleSince = null
+            return false
+        }
+        val nowMs = System.currentTimeMillis()
+        if (agent.actionManager.isBusy || agent.actionManager.currentAction != null || agent.navigation.isPathing ||
+            ctx.hostileNear || agent.client.currentScreen() != null) idleSince = null
+        else if (idleSince == null) idleSince = nowMs
+        pendingCover = if (NightCover.idleGap(nowMs, idleSince, agent.actionManager.lastActionFinishedAt)) {
+            // Bound the cost of the nearby bed scan even if a bed keeps taking priority.
+            idleSince = null
+            quickCover(agent, ctx)
+        } else null
+        if (pendingCover != null) return true
         if (!NightSchedule.needsNightSafety(ctx)) return false
 
         if (NightSchedule.duskDue(ctx.timeOfDay, raisedDay, ctx.isThundering) != null) {
@@ -189,27 +230,125 @@ class NightSafetyMode : Mode {
             if (deferredSince == 0L) deferredSince = now
             return NightSchedule.raiseNow(ctx.hostileNear, now - deferredSince)
         }
-        if (!reflexPending) return retryDue(agent, ctx)
+        if (!fallback.pending) return retryDue(agent, ctx)
         if (NightSchedule.canStayOut(ctx)) return false
 
-        val now = System.currentTimeMillis()
-        if (NightSchedule.reflexDue(now, duskAt, agent.config.behavior.brainEnabled, agent.brain.lastDecidedAt)) return true
-        return NightSchedule.exposedFallbackDue(now, duskAt, ctx)
+        if (!NightSchedule.reflexDue(nowMs, duskAt, agent.config.behavior.brainEnabled, agent.brain.lastDecidedAt) &&
+            !NightSchedule.exposedFallbackDue(nowMs, duskAt, ctx)) return false
+        // Let the reflex escape an immediate threat even if there is no cover.
+        if (!agent.inventoryOps.privateSurvivalHelper() || ShelterTool.nearestHostile(agent) != null) return true
+        // Avoid preempting other modes just to discover there is still nowhere to go.
+        if (nowMs < nextFallbackScan) return false
+        nextFallbackScan = nowMs + cooldownMs
+        return fallbackOptions(agent, player).available
+    }
+
+    // A held key or pause can begin between polling and taking control.
+    private fun deferToPlayer(agent: Agent) = agent.inventoryOps.privateSurvivalHelper() &&
+        (agent.selfPrompterDormant || agent.llmPaused || agent.client.isPaused ||
+            BrainEventBus.isPaused.get() || agent.physicalInput())
+
+    private fun canBuildHere(agent: Agent) = canEnclose(agent) && ShelterTool.canBuildHere(agent)
+
+    private fun fallbackOptions(agent: Agent, player: LocalPlayer): NightCover.Options {
+        val bed = SleepTool.canTryBed(agent)
+        val known = !bed && nearestKnownShelter(agent, player.blockPosition()) != null
+        return NightCover.Options(bed, known, !bed && !known && canBuildHere(agent))
+    }
+
+    // Only spend a planning gap on a site we can actually enclose. No navigation or
+    // request for resources. A threatened, wet or occupied player keeps existing control.
+    private fun canEnclose(agent: Agent) = NightCover.canEnclose(
+        agent.config.behavior.baritoneAllowPlace, agent.config.behavior.baritoneAllowBreak,
+        agent.navigation.canBreakOut(),
+    ) && !agent.assists.paused(SurvivalAssists.Feature.BUILD)
+
+    // Restored goals have not yet been accepted for this connection. Leave their
+    // pending coordinator decision and inventory alone.
+    private fun ownsActiveGoal(agent: Agent) = !agent.selfPrompterDormant &&
+        agent.activeSurvivalHelper(requireDirective = false) && agent.config.behavior.fastMacros &&
+        isEnabled(agent.config.behavior) && !agent.assists.paused(SurvivalAssists.Feature.BUILD)
+
+    private fun quickCover(agent: Agent, ctx: NightContext): Cover? {
+        val player = agent.client.player ?: return null
+        if (!ownsActiveGoal(agent) || agent.client.currentScreen() != null || player.containerMenu !== player.inventoryMenu ||
+            !player.inventoryMenu.carried.isEmpty || player.isUsingItem || player.isPassenger ||
+            !player.onGround() || player.isInWater || player.isInLava || player.isOnFire || player.hurtTime > 0 ||
+            agent.navigation.isPathing || agent.inventoryOps.autoEquipLock.isLocked ||
+            RecoveryEquip.manualInput(agent.client.options)) return null
+        val here = player.blockPosition()
+        if (!NightCover.vulnerable(ctx, idle = !agent.actionManager.isBusy && agent.actionManager.currentAction == null)) return null
+        val day = Math.floorDiv(ctx.timeOfDay, 24_000L)
+        val previous = lastCover?.takeIf { it.player === player && it.day == day }
+        val stock = ShelterTool.quickStock(agent)
+        if (!NightCover.canRetry(previous?.at, here, previous?.stock ?: 0, stock)) return null
+        if (!canEnclose(agent)) return null
+        val plan = ShelterTool.quickPlan(agent) ?: return null
+        val goal = agent.goalManager.getActiveGoal()?.id ?: return null
+        val generation = agent.brain.currentGeneration()
+        val owner = NightCover.Owner(player.id, goal, generation, day)
+        if (fallback.deferLocalCover(owner) &&
+            (nearestKnownShelter(agent, here) != null || SleepTool.canTryBed(agent))) return null
+        return Cover(CoverAttempt(player, here, stock, day), plan, generation, RecoveryScroll.token, goal)
+    }
+
+    private suspend fun takeCover(agent: Agent, cover: Cover) {
+        val context = currentCoroutineContext()
+        val player = cover.site.player
+        val world = agent.client.level
+        fun current() = context.isActive && agent.client.level === world && agent.client.player === cover.site.player &&
+            agent.brain.currentGeneration() == cover.generation && agent.goalManager.getActiveGoal()?.id == cover.goalId &&
+            cover.scroll === RecoveryScroll.token && ownsActiveGoal(agent) && agent.client.currentScreen() == null &&
+            player.containerMenu === player.inventoryMenu && player.inventoryMenu.carried.isEmpty &&
+            !player.isUsingItem && !agent.physicalInput() && canEnclose(agent) &&
+            (cover.plan !is ShelterPlanner.Plan.Pocket || !agent.fairPlay)
+        val ticket = onMainThread {
+            if (!current() || readContext(agent)?.let { quickCover(agent, it) } != cover) return@onMainThread null
+            val reserved = agent.actionManager.reserveIdle() ?: return@onMainThread null
+            if (!NightCover.idleGap(System.currentTimeMillis(), 0L, agent.actionManager.lastActionFinishedAt))
+                return@onMainThread null
+            agent.brain.invalidateAutomaticDecision()
+            if (agent.isProcessing) agent.stopWorker()
+            reserved
+        } ?: return
+        val guarded = object : Tool by ShelterTool {
+            override suspend fun perform(agent: Agent, args: Map<String, Any?>): ToolResult {
+                val action = currentCoroutineContext()
+                fun owned() = action.isActive && current()
+                val ready = onMainThread {
+                    owned() && cover.site.player.blockPosition() == cover.site.at &&
+                        !RecoveryEquip.manualInput(agent.client.options) &&
+                        NightSchedule.isDangerousTime(agent.worldReader.getTimeOfDay(), world?.isThundering == true) &&
+                        ShelterTool.nearestHostile(agent, HOSTILES_RADIUS) == null
+                }
+                if (!ready) return ToolResult.cancelled("Night cover interrupted before construction.")
+                lastCover = cover.site
+                val method = (cover.plan as? ShelterPlanner.Plan.Pocket)?.kind ?: "walls"
+                BrainEventBus.emit("night_cover", mapOf("state" to "starting $method"))
+                return ToolResult.fromText(ShelterTool.shelter(agent, true, ShelterTool.QuickBuild(cover.plan, ::owned)))
+            }
+        }
+        val result = agent.actionManager.executeReserved(guarded, ticket)
+        BrainEventBus.emit("night_cover", mapOf("state" to result.text.take(160)))
+        if (NightSchedule.shelterFailed(result.text) && onMainThread { current() }) {
+            agent.onSystemEvent("SYSTEM", "Night cover failed. ${result.text.take(180)} Check your position and seek safe cover now.")
+        }
     }
 
     override suspend fun execute(agent: Agent) {
-        val ctx = onMainThread { readContext(agent) } ?: return
-        if (!NightSchedule.needsNightSafety(ctx)) {
-            reflexPending = false
-            return
-        }
+        // A lost idle reservation must never turn into an unrestricted dusk fallback.
+        val cover = pendingCover
+        pendingCover = null
+        if (cover != null) return takeCover(agent, cover)
+        val ctx = onMainThread { if (deferToPlayer(agent)) null else readContext(agent) } ?: return
+        if (!NightSchedule.needsNightSafety(ctx)) return
         val day = NightSchedule.duskDue(ctx.timeOfDay, raisedDay, ctx.isThundering)
         if (day != null) {
             failedShelter = null
             raisedDay = day
             deferredSince = 0L
             duskAt = System.currentTimeMillis()
-            reflexPending = true
+            fallback.arm()
             if (agent.config.behavior.brainEnabled) {
                 val facts = onMainThread { duskFacts(agent, ctx) }
                 BrainEventBus.emit("dusk", mapOf("facts" to facts))
@@ -219,29 +358,42 @@ class NightSafetyMode : Mode {
                 return
             }
         }
-        if (!reflexPending) {
+        if (!fallback.pending) {
             // Try only the new site once. Discard a pending worker reply before it can cancel shelter.
             val context = currentCoroutineContext()
+            val generation = agent.brain.currentGeneration()
+            val goal = agent.goalManager.getActiveGoal()?.id
             val ticket = onMainThread {
                 val current = readContext(agent) ?: return@onMainThread null
                 val processing = agent.isProcessing
-                if (!context.isActive || !retryDue(agent, current, processing)) return@onMainThread null
+                if (!context.isActive || agent.brain.currentGeneration() != generation ||
+                    agent.goalManager.getActiveGoal()?.id != goal || !retryDue(agent, current, processing)) return@onMainThread null
                 val reserved = agent.actionManager.reserveIdle() ?: return@onMainThread null
                 if (agent.config.behavior.fastMacros) agent.brain.invalidateAutomaticDecision()
                 if (processing) agent.stopWorker()
                 failedShelter = null
                 reserved
             }
-            if (ticket != null) agent.actionManager.executeReserved(ShelterTool, ticket)
+            if (ticket != null) {
+                val result = agent.actionManager.executeReserved(ShelterTool, ticket)
+                val failure = NightCover.fallbackFailure(result) ?: return
+                onMainThread {
+                    if (context.isActive && agent.client.level === level && agent.brain.currentGeneration() == generation &&
+                        agent.goalManager.getActiveGoal()?.id == goal && agent.activeSurvivalHelper(requireDirective = false) &&
+                        !agent.selfPrompterDormant) agent.onSystemEvent("SYSTEM", "Night shelter retry failed. $failure Seek another safe location.")
+                }
+            }
             return
         }
         if (NightSchedule.canStayOut(ctx)) return
-        reflexPending = false
         reflex(agent)
     }
 
     private suspend fun reflex(agent: Agent) {
         val player = agent.client.player ?: return
+        val generation = agent.brain.currentGeneration()
+        val goal = agent.goalManager.getActiveGoal()?.id
+        val helper = onMainThread { agent.inventoryOps.privateSurvivalHelper() }
         val ctx = onMainThread { readContext(agent) } ?: return
         if (!NightSchedule.needsNightSafety(ctx) || NightSchedule.canStayOut(ctx)) return
 
@@ -251,46 +403,65 @@ class NightSafetyMode : Mode {
                 agent.client.level?.entitiesForRendering()?.filterIsInstance<Monster>()
                     ?.filter { it.isAlive && !it.isDeadOrDying && it.distanceTo(player) <= 12f }.orEmpty()
             }
-            if (threats.isNotEmpty()) agent.combat.fleeFrom(threats, 14)
-            if (ShelterTool.nearestHostile(agent) != null) {
-                reflexPending = true
-                return
-            }
+            if (threats.isNotEmpty()) agent.combat.fleeFrom(threats, 14) { agent.assistsActive() }
+            if (ShelterTool.nearestHostile(agent) != null) return
         }
 
         val reason = if (!agent.config.behavior.brainEnabled) "Brain disabled"
             else if (agent.brain.lastDecidedAt < duskAt) "no Brain decision in 30 s"
             else "still vulnerable outdoors at night"
-        // The dusk response can arrive after this fallback has already sealed a shelter.
-        onMainThread {
-            if (agent.config.behavior.fastMacros && agent.inventoryOps.privateSurvivalHelper()) {
-                agent.brain.invalidateAutomaticDecision()
+        val context = currentCoroutineContext()
+        fun current() = context.isActive && agent.client.player === player && agent.client.level === level &&
+            player.isAlive && agent.brain.currentGeneration() == generation && agent.goalManager.getActiveGoal()?.id == goal &&
+            helper == agent.inventoryOps.privateSurvivalHelper() && isEnabled(agent.config.behavior) &&
+            !deferToPlayer(agent)
+
+        val tryBed = onMainThread {
+            if (!context.isActive || player !== agent.client.player || agent.client.level !== level) return@onMainThread null
+            val latest = readContext(agent) ?: return@onMainThread null
+            if (!NightSchedule.needsNightSafety(latest) || NightSchedule.canStayOut(latest)) return@onMainThread null
+            val options = if (helper) fallbackOptions(agent, player)
+                else NightCover.Options(bed = true, knownShelter = false, canBuild = false)
+            val owner = if (helper && goal != null)
+                NightCover.Owner(player.id, goal, generation, Math.floorDiv(latest.timeOfDay, 24_000L)) else null
+            val started = fallback.start(options, canAct = current(), owner = owner) {
+                // A late dusk response could otherwise cancel an ongoing shelter build.
+                if (helper && agent.config.behavior.fastMacros) agent.brain.invalidateAutomaticDecision()
+                if (agent.isProcessing) agent.stopTask()
             }
-        }
+            if (!started) return@onMainThread null
+            options.bed
+        } ?: return
         BrainEventBus.emit("night_reflex", mapOf("reason" to reason))
-        if (agent.isProcessing) agent.stopTask()
+        if (tryBed) {
+            val slept = agent.actionManager.execute(SleepTool, emptyMap())
+            if (slept.status == ToolStatus.CANCELLED || slept.text.startsWith("Sleeping") ||
+                agent.client.player?.isSleeping == true) return
+        }
 
-        val slept = agent.actionManager.execute(SleepTool, emptyMap())
-        if (slept.text.startsWith("Sleeping") || agent.client.player?.isSleeping == true) return
-
-        val knownSpot = onMainThread { nearestKnownShelter(agent, player.blockPosition()) }
+        val knownSpot = onMainThread { if (current()) nearestKnownShelter(agent, player.blockPosition()) else null }
         if (knownSpot != null) {
-            agent.navigation.goNear(knownSpot, 2, 15_000)
+            if (agent.navigation.goNear(knownSpot, 2, 15_000) == PathResult.CANCELLED) return
             val safeNow = onMainThread { readContext(agent)?.let { !NightSchedule.needsNightSafety(it) } ?: false }
             if (safeNow) return
         }
 
-        val result = agent.actionManager.execute(ShelterTool, emptyMap())
-        if (NightSchedule.shelterFailed(result.text)) onMainThread {
-            // The reflex may have stopped the directive while leaving the helper goal active.
-            if (agent.client.player !== player || agent.client.level !== level || raisedDay == null) return@onMainThread
-            if (!agent.activeSurvivalHelper(requireDirective = false) || !NightSchedule.isNight(agent.worldReader.getTimeOfDay())) return@onMainThread
+        val build = onMainThread { current() && (!helper || canBuildHere(agent)) }
+        val result = if (build) agent.actionManager.execute(ShelterTool, emptyMap()) else null
+        val failure = NightCover.fallbackFailure(result) ?: return
+        onMainThread {
+            if (!current() || raisedDay == null || agent.selfPrompterDormant ||
+                !agent.activeSurvivalHelper(requireDirective = false)) return@onMainThread
+            if (!NightSchedule.isDangerousTime(agent.worldReader.getTimeOfDay(), level?.isThundering == true))
+                return@onMainThread
             failedShelter = FailedShelter(player, player.blockPosition())
+            agent.onSystemEvent("SYSTEM", "Night fallback failed. $failure Seek safe cover from a different position.")
         }
     }
 
     private fun retryDue(agent: Agent, ctx: NightContext, processing: Boolean = agent.isProcessing): Boolean {
         val failed = failedShelter ?: return false
+        if (deferToPlayer(agent) || !canEnclose(agent)) return false
         val player = agent.client.player ?: return false
         val world = agent.client.level ?: return false
         if (player !== failed.player || player.isDeadOrDying) {
@@ -307,7 +478,7 @@ class NightSafetyMode : Mode {
             ctx, raisedDay, failed.at, here, agent.activeSurvivalHelper(requireDirective = false), dryGround,
             processing = processing,
             actionActive = agent.actionManager.isBusy || agent.actionManager.currentAction != null,
-        )
+        ) && ShelterTool.canBuildHere(agent)
     }
 
     private fun readContext(agent: Agent): NightContext? {
@@ -319,6 +490,7 @@ class NightSafetyMode : Mode {
             it !== player && it.isAlive && !it.isSpectator && it.distanceToSqr(player) <= COMPANION_RADIUS_SQ
         }
         val hasShield = player.getItemBySlot(EquipmentSlot.OFFHAND).let { !it.isEmpty && it.itemId == SHIELD }
+        val openSky = world.canSeeSky(feet.above())
         return NightContext(
             isCreativeOrSpectator = player.isCreative || player.isSpectator,
             isPeaceful = world.difficulty == Difficulty.PEACEFUL,
@@ -327,7 +499,8 @@ class NightSafetyMode : Mode {
             isThundering = world.isThundering,
             timeOfDay = agent.worldReader.getTimeOfDay(),
             biome = agent.worldReader.getBiome(),
-            openSky = world.canSeeSky(feet.above()),
+            openSky = openSky,
+            skyLight = if (!openSky && ownsActiveGoal(agent)) world.getBrightness(LightLayer.SKY, feet.above()) else 0,
             blockLight = world.getBrightness(LightLayer.BLOCK, feet),
             hostileNear = ShelterTool.nearestHostile(agent, HOSTILES_RADIUS) != null,
             playerCompanionNear = companionNear,

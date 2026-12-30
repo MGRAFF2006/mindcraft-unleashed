@@ -12,6 +12,12 @@ During close defense the helper swings as soon as its weapon is charged. Against
 
 With **Behavior → Torch placing** and block placement enabled, the client can use a plain torch in light below 7 during dedicated travel, exploration and mining actions or in quiet gaps on an active task. Nested work in obtain and build actions is excluded. It saves torches for goals that mention them and skips a backpack transfer when the hotbar is full. It checks for a safe floor, waits at least six blocks between attempts and restores the selected slot. It yields to open menus, combat and item use. Bring torches. The diamond routine can also craft a batch from spare fuel and sticks. The switch itself never asks a model for a decision.
 
+### Night safety
+
+An exposed, poorly equipped Helper can take cover while the model is planning. This requires an active private survival goal, fast macros, night safety and permission to place and break blocks. The pathfinder must be able to break out in the morning. It waits for idle hands and clear ground away from nearby hostiles. A bed or known shelter gets priority. Before interrupting the worker, the Helper checks that it already has enough common blocks in the hotbar or backpack to finish the enclosure. On dry soil it can dig a short shelter and seal the roof. Fair play disables this automatic dig. Emergency responses take priority over construction.
+
+During automatic retreats, short sprints check for room to pass, landing height and nearby enemies. A safe level route is preferred. The pathfinder still handles longer routes. The session log records retreats and night cover attempts.
+
 ### Fair play
 
 In private singleplayer survival Helper mode, use **F7 → Fair play** between jobs. The switch is independent of Player habits and starts off on each connection. Turn it on before giving the goal so the worker starts with fresh observations. If you switch out of Helper or open the world to LAN, finish or stop the task and switch Fair play off to resume ordinary mining.
