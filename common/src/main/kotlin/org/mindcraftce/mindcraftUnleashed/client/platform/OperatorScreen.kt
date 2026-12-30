@@ -113,13 +113,23 @@ internal class OperatorScreen private constructor(
             val habits = agent.playerHabits
             val toggle = CycleButton.builder<Boolean>({ Component.literal(if (it) "On" else "Off") }, habits.enabled)
                 .withValues(listOf(true, false))
-                .create(left + innerWidth - 238, top + 8, 130, 20, Component.literal("Player habits")) { _, enabled ->
+                .create(left + innerWidth - 238, top + 8, 130, 20, Component.literal("Player habits")) { control, enabled ->
                     if (agent === ClientHooks.agent && agent.operator.scope == scope && agent.privateAssists()) {
                         habits.enabled = enabled
+                    } else {
+                        control.setValue(habits.enabled)
+                        control.active = false
+                        feedback = "Session changed. Reopen Mindcraft."
                     }
                 }
+            val behavior = agent.config.behavior
+            val lighting = when {
+                !behavior.torchPlace -> "Torch placing is off in Behavior."
+                !behavior.baritoneAllowPlace -> "Block placement is disabled."
+                else -> "Light dark paths with carried torches."
+            }
             toggle.setTooltip(Tooltip.create(Component.literal(
-                "Use enabled torch and hotbar routines for this session. Eating and defense stay independent."
+                "$lighting Toggle travel setup and refills for this session. Eating and defense stay independent."
             )))
             addRenderableWidget(toggle)
         }

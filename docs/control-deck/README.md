@@ -8,7 +8,7 @@ Press **F7** to see the goal and current action, type a private instruction, cho
 
 In private singleplayer survival with Helper mode, the coordinator and fast macros enabled, press **F7 → Player habits**. The switch starts on for each connection. Turn it off to suspend automatic trail lighting, torch preparation for equipment runs, travel hotbar setup and hotbar refills together. It leaves eating, combat, emergency responses and your individual behavior settings alone.
 
-With **Behavior → Torch placing** and block placement enabled, the client can use a plain torch in light below 7 during travel, between mining swings and in quiet gaps on an active task. It checks for a safe floor, waits at least six blocks between attempts and restores the selected slot. It yields to open menus, combat and item use. Bring torches. The diamond routine can also craft a batch from spare fuel and sticks. The switch itself never asks a model for a decision.
+With **Behavior → Torch placing** and block placement enabled, the client can use a plain torch in light below 7 during dedicated travel, exploration and mining actions or in quiet gaps on an active task. Nested work in obtain and build actions is excluded. It saves torches for goals that mention them and skips a backpack transfer when the hotbar is full. It checks for a safe floor, waits at least six blocks between attempts and restores the selected slot. It yields to open menus, combat and item use. Bring torches. The diamond routine can also craft a batch from spare fuel and sticks. The switch itself never asks a model for a decision.
 
 ### Dashboard
 

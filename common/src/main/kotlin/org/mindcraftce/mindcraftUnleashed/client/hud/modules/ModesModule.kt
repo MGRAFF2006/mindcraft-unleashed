@@ -1,6 +1,6 @@
 package org.mindcraftce.mindcraftUnleashed.client.hud.modules
 
-import org.mindcraftce.mindcraftUnleashed.client.agent.privateAssists
+import org.mindcraftce.mindcraftUnleashed.client.agent.privateHelperWorld
 import org.mindcraftce.mindcraftUnleashed.client.hud.Dock
 import org.mindcraftce.mindcraftUnleashed.client.hud.HudModule
 import org.mindcraftce.mindcraftUnleashed.client.hud.HudState
@@ -15,7 +15,7 @@ object ModesModule : HudModule {
     override fun build(p: Painter, s: HudState): Panel = p.build(W, HudTheme.SYS) {
         section("Systems", HudTheme.SYS)
         val b = s.behavior
-        val lighting = if (s.agent.privateAssists()) s.agent.playerHabits.lightingEnabled(b) else b.torchPlace
+        val lighting = if (s.agent.privateHelperWorld()) s.agent.playerHabits.lightingEnabled(b) else b.torchPlace
         val modes = listOf(
             "brain" to b.brainEnabled, "autoEat" to b.autoEat, "defense" to b.selfDefense,
             "danger" to b.dangerAvoidance, "water" to b.waterSafety, "torch" to lighting,
