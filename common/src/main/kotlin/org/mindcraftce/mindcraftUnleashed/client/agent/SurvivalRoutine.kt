@@ -124,7 +124,7 @@ internal class SurvivalRoutine private constructor(
                 player.onGround() && agent.client.currentScreen() == null && !agent.modeRunner.isRunning &&
                 ShelterTool.nearestHostile(agent) == null
             val state = SurvivalRoute.State(counts, player.blockPosition().y, log, worn, enchanted, table,
-                player.experienceLevel, offhand, prepareLight)
+                player.experienceLevel, offhand, prepareLight, (0..35).count { player.inventory.getItem(it).isEmpty })
             val step = route.next(state) { names -> LavaBridge.plan(agent, names)?.call() }
             val food = player.foodData.foodLevel
             val canEat = step is RoutineStep.ContinueWithWorker && foodBlocker(food) != null && agent.inventoryOps.findFood() != null

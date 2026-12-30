@@ -16,10 +16,10 @@ import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
 import org.mindcraftce.mindcraftUnleashed.core.config.AgentMode
 
 /** Main thread. Only the private integrated server can opt into these extra survival behaviors. */
-internal fun Agent.activeSurvivalHelper(requireDirective: Boolean = true): Boolean =
+internal fun Agent.activeSurvivalHelper(requireDirective: Boolean = true, approvedAction: Boolean = false): Boolean =
     config.behavior.agentMode == AgentMode.HELPER && config.behavior.brainEnabled &&
         client.singleplayerServer?.isPublished == false && client.gameMode?.playerMode == GameType.SURVIVAL &&
-        !disconnected && !recoveryInFlight && !llmPaused && !client.isPaused && !BrainEventBus.isPaused.get() &&
+        !disconnected && !recoveryInFlight && !llmPaused && !client.isPaused && (approvedAction || !BrainEventBus.isPaused.get()) &&
         client.level != null && client.player?.isAlive == true && (!requireDirective || currentDirective != null) &&
         goalManager.getActiveGoal() != null
 

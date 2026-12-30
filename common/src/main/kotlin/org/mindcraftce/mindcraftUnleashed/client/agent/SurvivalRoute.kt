@@ -13,6 +13,40 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
             "diamond_helmet" to 5, "diamond_boots" to 4)
         private val recipes = armor + mapOf("diamond_sword" to 2, "diamond_axe" to 3,
             "diamond_shovel" to 1, "diamond_hoe" to 2)
+        // A batch always names every output. Never infer extra work for an ordinary single-item request.
+        fun equipmentList(raw: String, count: Int): List<String>? {
+            val items = raw.split(',').map { it.trim().removePrefix("minecraft:") }
+            return items.takeIf { it.size in 2..recipes.size && count == it.size &&
+                it.distinct().size == it.size && it.all(recipes::containsKey) }
+        }
+
+        fun diamondsFor(items: List<String>) = items.sumOf(recipes::getValue)
+        private fun sticksForPiece(id: String) = when (id) {
+            in armor -> 0
+            "diamond_sword" -> 1
+            else -> 2
+        }
+
+        fun sticksFor(items: List<String>) = items.sumOf(::sticksForPiece)
+
+        private fun batch(s: State, missing: List<String>): List<String> {
+            if (!s.has("crafting_table") || s.freeSlots < 3) return emptyList()
+            val planks = s.inventory.entries.sumOf { (id, count) ->
+                when {
+                    id.endsWith("_planks") -> count
+                    id.endsWith("_log") -> count * 4
+                    else -> 0
+                }
+            }
+            var sticks = s.count("stick") + planks / 2 * 4
+            var diamonds = s.count("diamond")
+            return missing.take(s.freeSlots - 1).takeWhile { id ->
+                diamonds -= recipes.getValue(id)
+                sticks -= sticksForPiece(id)
+                diamonds >= 0 && sticks >= 0
+            }
+        }
+
         private val ironPicks = setOf("iron_pickaxe", "diamond_pickaxe", "netherite_pickaxe")
         private val stonePicks = ironPicks + "stone_pickaxe"
         private val materials = setOf("cobblestone", "raw_iron", "iron_ingot", "diamond")
@@ -55,7 +89,7 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
         val inventory: Map<String, Int>, val y: Int, val log: String? = null,
         val worn: Set<String> = emptySet(), val enchanted: Set<String> = emptySet(),
         val nearbyTable: String? = null, val level: Int = 0, val offhand: String? = null,
-        val prepareLight: Boolean = false
+        val prepareLight: Boolean = false, val freeSlots: Int = 0
     ) {
         fun count(id: String) = inventory[id] ?: 0
         fun has(id: String) = count(id) > 0
@@ -122,6 +156,7 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
                 }
                 now.count(id) > before.count(id)
             }
+            "obtain" -> item != null && item.split(',').all { now.count(it) > before.count(it) }
             "equip" -> item in now.worn
             "enchant" -> item in now.enchanted
             else -> item != null && now.count(item) > before.count(item)
@@ -152,8 +187,18 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
             piece in recipes -> recipes.getValue(requireNotNull(piece))
             else -> 0
         }
-        if (needDiamonds > 0 && s.count("diamond") >= needDiamonds)
+        if (needDiamonds > 0 && s.count("diamond") >= needDiamonds) {
+            if (fullSet && !pickNeeded) {
+                val ready = batch(s, missing)
+                if (ready.size > 1) {
+                    // Prepare sticks as an ordinary, separately reviewed action, then replan from live stock.
+                    val deficit = sticksFor(ready) - s.count("stick")
+                    if (deficit > 0) return Call("craft", mapOf("item" to "stick", "count" to deficit))
+                    return obtain(ready.joinToString(","), ready.size)
+                }
+            }
             return obtain(if (pickNeeded) "diamond_pickaxe" else requireNotNull(piece))
+        }
 
         val needsIron = target in setOf("iron_pickaxe", "iron_ingot", "raw_iron") || needDiamonds > 0 && !iron
         val ingots = if (target == "iron_ingot") quantity else 3
@@ -173,9 +218,11 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
         }
         if (needDiamonds > 0) {
             // Let the miner follow nearby veins from deep caves instead of forcing a second descent.
-            if (s.y > -40) return depth(-58)
-            // Short batches let the miner stop at a small vein and reassess from there.
-            return mine("deepslate_diamond_ore", minOf(3, needDiamonds - s.count("diamond")))
+            val assembling = fullSet && !pickNeeded && s.has("crafting_table") && s.freeSlots >= 3
+            if (s.y > (if (assembling) -32 else -40)) return depth(-58)
+            // With a table and room, gather toward the next few pieces before setting up.
+            val deficit = if (assembling) diamondsFor(missing.take(minOf(4, s.freeSlots - 1))) else needDiamonds
+            return mine("deepslate_diamond_ore", minOf(if (assembling) 8 else 3, deficit - s.count("diamond")))
         }
         for (id in armor.keys) if (id !in s.worn) return Call("equip", mapOf("item" to id))
         return enchantGear(s)

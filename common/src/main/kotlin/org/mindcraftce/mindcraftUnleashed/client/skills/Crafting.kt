@@ -18,8 +18,14 @@ import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.level.block.state.properties.BlockStateProperties
 import net.minecraft.resources.Identifier
 import net.minecraft.core.BlockPos
+import net.minecraft.core.Direction
+import net.minecraft.world.InteractionHand
+import net.minecraft.world.level.ClipContext
+import net.minecraft.world.phys.Vec3
 import kotlin.math.sqrt
 import org.mindcraftce.mindcraftUnleashed.core.fixed
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.world.WorldReader
 import org.mindcraftce.mindcraftUnleashed.client.world.idString
@@ -395,9 +401,52 @@ class Crafting(
         return true
     }
 
-    private suspend fun cleanupTable(player: LocalPlayer, pos: BlockPos) {
+    internal suspend fun withEquipmentTable(idle: () -> Boolean, work: suspend (BlockPos) -> ToolResult): ToolResult {
+        val player = client.player ?: return ToolResult.failed("No player", ToolCodes.NOT_CONNECTED)
+        // A batch never clears a pocket, pillars up or takes over a screen to set up a station.
+        val station = onMainThread {
+            if (!idle()) return@onMainThread null
+            val level = client.level ?: return@onMainThread null
+            val game = client.gameMode ?: return@onMainThread null
+            worldReader.findNearestBlock(CRAFTING_TABLE, 4)?.let {
+                if (navigation.isWithinReach(it) && blockInteraction.clipBucket(Vec3.atCenterOf(it), ClipContext.Fluid.NONE)?.blockPos == it)
+                    return@onMainThread Station(it, false)
+            }
+            val cell = blockInteraction.placementCandidates().firstOrNull {
+                val floor = level.getBlockState(it.below())
+                level.getBlockState(it).isAir && !floor.hasBlockEntity() &&
+                    (floor.block == Blocks.STONE || floor.block == Blocks.DEEPSLATE ||
+                        floor.block == Blocks.COBBLESTONE || floor.block == Blocks.COBBLED_DEEPSLATE ||
+                        floor.block == Blocks.TUFF || floor.block == Blocks.GRANITE || floor.block == Blocks.DIRT ||
+                        floor.block == Blocks.GRASS_BLOCK || floor.block == Blocks.ANDESITE || floor.block == Blocks.DIORITE)
+            } ?: return@onMainThread null
+            val hit = blockInteraction.clipBucket(Vec3.atCenterOf(cell.below()), ClipContext.Fluid.NONE)
+            if (hit?.blockPos != cell.below() || hit.direction != Direction.UP) return@onMainThread null
+            val selected = player.inventory.selectedSlot
+            try {
+                if (!inventoryOps.selectIfReady(CRAFTING_TABLE, idle) || !idle() ||
+                    !player.mainHandItem.componentsPatch.isEmpty || !level.getBlockState(cell).isAir) return@onMainThread null
+                if (!game.useItemOn(player, InteractionHand.MAIN_HAND, hit).consumesAction() ||
+                    level.getBlockState(cell).block != Blocks.CRAFTING_TABLE) return@onMainThread null
+                blockInteraction.notePlaced(cell)
+                Station(cell, true)
+            } finally {
+                player.inventory.selectedSlot = selected
+            }
+        } ?: return ToolResult.failed("No safe spot for the batch table. Try a clear floor.", ToolCodes.CRAFT_FAILED)
+        try {
+            if (!onMainThread { idle() && navigation.isWithinReach(station.pos) &&
+                    client.level?.getBlockState(station.pos)?.block == Blocks.CRAFTING_TABLE })
+                return ToolResult.failed("Cannot safely use the equipment table.", ToolCodes.CRAFT_FAILED)
+            return work(station.pos)
+        } finally {
+            if (station.placed && onMainThread { idle() }) cleanupTable(player, station.pos, idle)
+        }
+    }
+
+    private suspend fun cleanupTable(player: LocalPlayer, pos: BlockPos, allowed: () -> Boolean = { true }) {
         val world = client.level ?: return
-        fun canCollect() = client.player === player && client.level === world && player.isAlive &&
+        fun canCollect() = allowed() && client.player === player && client.level === world && player.isAlive &&
             world.getBlockState(pos).block == Blocks.CRAFTING_TABLE &&
             (!inventoryOps.privateSurvivalHelper() ||
                 PickupRoutes.hasRoom(player, Blocks.CRAFTING_TABLE.asItem().defaultInstance))
