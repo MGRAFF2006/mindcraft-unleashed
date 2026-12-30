@@ -114,19 +114,26 @@ class ActionCancelGraceTest {
 
     @Test
     fun cleanupTimesOutBlockedBlock() = runBlocking {
+        // Initialize the client cleanup helper and its logger before timing cancellation.
+        // Start undispatched so cancellation cannot pass the test by skipping the body.
+        cleanup { Unit }
+        val entered = CompletableDeferred<Unit>()
         val never = CompletableDeferred<Unit>()
-        val job = scope.async {
+        val job = scope.async(start = CoroutineStart.UNDISPATCHED) {
             try {
                 awaitCancellation()
             } finally {
-                cleanup(timeoutMs = 100) { never.await() }
+                cleanup(timeoutMs = 100) {
+                    entered.complete(Unit)
+                    never.await()
+                }
             }
         }
-        delay(20)
         job.cancel()
         assertEquals(true, withTimeoutOrNull(2_000) {
             job.join()
             true
         })
+        assertTrue(entered.isCompleted)
     }
 }
