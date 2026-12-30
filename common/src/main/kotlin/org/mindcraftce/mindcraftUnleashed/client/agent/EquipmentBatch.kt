@@ -19,7 +19,6 @@ import org.mindcraftce.mindcraftUnleashed.client.cleanup
 import org.mindcraftce.mindcraftUnleashed.client.compat.currentScreen
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
-import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
 import org.mindcraftce.mindcraftUnleashed.mixin.CraftingMenuAccess
@@ -44,8 +43,8 @@ internal object EquipmentBatch {
         if (SurvivalRoute.parse(goal.description)?.fullSet != true) return blocked("Obtain a single item for this goal.")
         val directive = agent.currentDirective ?: return blocked("No equipment task")
         val context = currentCoroutineContext()
-        // Run once authorizes this dispatched action and leaves the next-call pause set.
-        val approved = agent.currentAction == "obtain" && BrainEventBus.isPaused.get()
+        // The dispatcher checked approval. Pause applies to the next call, while Stop cancels this job.
+        val approved = agent.currentAction == "obtain"
         fun safe() = context.isActive && agent.activeSurvivalHelper(approvedAction = approved) && agent.config.behavior.fastMacros &&
             client.singleplayerServer === server && client.player === player && client.level === world &&
             agent.currentDirective === directive &&
