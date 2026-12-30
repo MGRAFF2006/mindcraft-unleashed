@@ -15,20 +15,23 @@ internal class CounterJump {
     private var launchTick: Int? = null
     private var origin: Vec3? = null
 
-    fun struck(grounded: Boolean) {
-        afterHit = grounded
+    fun struck(grounded: Boolean, targetGrounded: Boolean, levelDifference: Double) {
+        afterHit = grounded && targetGrounded && abs(levelDifference) <= 0.25
     }
 
     fun canLaunch(
         tick: Int, strength: Float, period: Float, type: String, distance: Double, levelDifference: Double,
-        healthy: Boolean, isolated: Boolean, enabled: Boolean,
+        healthy: Boolean, isolated: Boolean, enabled: Boolean, targetGrounded: Boolean,
     ): Boolean {
         // A normal jump starts descending around tick 7 and lands near tick 12.
+        // A normal hit lifts a level target for most of the sword window. Allow that
+        // brief rise, but reject a target that actually stepped onto higher ground.
+        val level = abs(levelDifference) <= 0.25 || (!targetGrounded && levelDifference in 0.0..1.05)
         return enabled && afterHit && origin == null && healthy && isolated &&
             (launchTick?.let { tick - it >= 16 } ?: true) &&
             (1f - strength) * period in 7f..9.5f &&
             (type == "zombie" || type == "husk" || type == "zombie_villager") &&
-            distance in 1.7..2.9 && abs(levelDifference) <= 0.25
+            distance in 1.7..2.9 && level
     }
 
     fun launched(tick: Int, pos: Vec3) {
@@ -51,7 +54,7 @@ internal class CounterJump {
 }
 
 internal fun LocalPlayer.canJumpAttack(): Boolean =
-    !isSprinting && !isShiftKeyDown && !isPassenger && !isMobilityRestricted && !onClimbable() &&
+    !isPassenger && !isMobilityRestricted && !onClimbable() &&
         !isInWater && !isInLava && !isOnFire && !isFallFlying && !abilities.flying &&
         !hasEffect(MobEffects.JUMP_BOOST) && !hasEffect(MobEffects.LEVITATION) &&
         !hasEffect(MobEffects.SLOW_FALLING) && hurtTime == 0 &&

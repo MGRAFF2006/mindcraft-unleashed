@@ -267,7 +267,9 @@ class SelfDefenseMode : Mode {
                     agent.client.currentScreen() == null && player.containerMenu === player.inventoryMenu &&
                     player.inventoryMenu.carried.isEmpty && !player.isUsingItem && !player.isSleeping &&
                     !keys.keyUse.isDown && !keys.keyAttack.isDown && !keys.keyUp.isDown && !keys.keyDown.isDown &&
-                    !keys.keyLeft.isDown && !keys.keyRight.isDown && !keys.keyJump.isDown
+                    !keys.keyLeft.isDown && !keys.keyRight.isDown && !keys.keyJump.isDown &&
+                    !keys.keyShift.isDown && !keys.keySprint.isDown && !player.isShiftKeyDown &&
+                    (launch == null || (agent.playerHabits.enabled && !player.isSprinting))
                 val lock = agent.inventoryOps.autoEquipLock
                 if (ready() && lock.tryLock()) {
                     try {
@@ -279,8 +281,10 @@ class SelfDefenseMode : Mode {
                             val strength = player.getAttackStrengthScale(0.5f)
                             if (strength >= 1f) {
                                 val falling = launch != null && player.fallDistance > 0 && player.deltaMovement.y < 0
+                                val grounded = target.onGround()
+                                val level = target.y - player.y
                                 if (agent.combat.strike(target)) {
-                                    jump.struck(player.onGround())
+                                    jump.struck(player.onGround(), grounded, level)
                                     BrainEventBus.emit("counterattack", mapOf(
                                         "target" to mob.type, "critical_attempt" to falling.toString(),
                                     ))
@@ -288,10 +292,10 @@ class SelfDefenseMode : Mode {
                             } else if (jump.canLaunch(
                                     player.tickCount, strength, player.currentItemAttackStrengthDelay, mob.type,
                                     mob.distance, target.y - player.y, player.health >= 16f && player.foodData.foodLevel > FoodPolicy.HUNGRY,
-                                    scan.isolatedAndUnarmed, agent.playerHabits.enabled,
+                                    scan.isolatedAndUnarmed, agent.playerHabits.enabled, target.onGround(),
                                 ) && tick < 85 && agent.navigation.canTrack(target) &&
-                                player.onGround() && player.canJumpAttack() && !keys.keySprint.isDown &&
-                                !keys.keyShift.isDown && player.deltaMovement.horizontalDistanceSqr() < 0.001 &&
+                                player.onGround() && player.canJumpAttack() && !player.isSprinting &&
+                                player.deltaMovement.horizontalDistanceSqr() < 0.001 &&
                                 world.clearCounterSpace(player.position()) && ready()) {
                                 jump.launched(player.tickCount, player.position())
                                 player.jumpFromGround()

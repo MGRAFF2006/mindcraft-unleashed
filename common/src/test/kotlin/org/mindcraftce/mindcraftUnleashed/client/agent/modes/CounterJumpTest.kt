@@ -13,13 +13,13 @@ class CounterJumpTest {
 
     private fun allowed(
         elapsed: Int = 4, period: Float = 12.5f, type: String = "zombie", distance: Double = 2.4,
-        level: Double = 0.0, healthy: Boolean = true, isolated: Boolean = true, enabled: Boolean = true,
+        level: Double = 0.0, healthy: Boolean = true, isolated: Boolean = true, enabled: Boolean = true, targetGrounded: Boolean = true,
     ) = jump.canLaunch(elapsed, ((elapsed + 0.5f) / period).coerceAtMost(1f), period, type, distance,
-        level, healthy, isolated, enabled)
+        level, healthy, isolated, enabled, targetGrounded)
 
     @Test fun neverDelaysFirstHitOrAnAlreadyChargedSwing() {
         assertFalse(allowed())
-        jump.struck(grounded = true)
+        jump.struck(true, true, 0.0)
         assertFalse(allowed(12))
         assertFalse(allowed(6))
         assertFalse(allowed(1))
@@ -27,7 +27,7 @@ class CounterJumpTest {
     }
 
     @Test fun swordAndAxeComeReadyDuringDescent() {
-        jump.struck(grounded = true)
+        jump.struck(true, true, 0.0)
         for (period in listOf(12.5f, 20f, 22.222f, 25f)) {
             val charged = (0..30).first { it + 0.5f >= period }
             val launches = (0..charged).filter { allowed(it, period) }
@@ -36,8 +36,19 @@ class CounterJumpTest {
         }
     }
 
+    @Test fun swordWindowToleratesOrdinaryKnockbackFromLevelGround() {
+        jump.struck(true, true, 0.0)
+        for ((i, rise) in listOf(0.83, 0.94, 0.97).withIndex()) {
+            assertTrue(allowed(elapsed = 3 + i, level = rise, targetGrounded = false))
+            assertFalse(allowed(elapsed = 3 + i, level = rise, targetGrounded = true))
+        }
+        assertFalse(allowed(level = 1.4, targetGrounded = false))
+        jump.struck(true, true, 1.0)
+        assertFalse(allowed(level = 0.9, targetGrounded = false))
+    }
+
     @Test fun skipsDangerousOrDisabledCounters() {
-        jump.struck(grounded = true)
+        jump.struck(true, true, 0.0)
         assertFalse(allowed(enabled = false))
         assertFalse(allowed(isolated = false))
         assertFalse(allowed(healthy = false))
@@ -62,7 +73,7 @@ class CounterJumpTest {
         assertNull(jump.airborneOrigin(4, start, true))
         assertEquals(start, jump.airborneOrigin(10, high, false))
         assertEquals(start, jump.airborneOrigin(13, high.add(0.0, -0.3, 0.0), false))
-        jump.struck(grounded = false)
+        jump.struck(false, true, 0.0)
         assertNull(jump.airborneOrigin(16, start, true))
         assertNull(jump.airborneOrigin(17, high, false))
         assertFalse(allowed(16, 25f))
