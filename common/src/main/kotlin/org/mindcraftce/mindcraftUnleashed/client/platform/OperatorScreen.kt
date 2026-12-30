@@ -150,7 +150,7 @@ internal class OperatorScreen private constructor(
                 else -> "Light dark paths with carried torches."
             }
             toggle.setTooltip(Tooltip.create(Component.literal(
-                "$lighting Toggle travel setup and refills for this session. Eating and defense stay independent."
+                "$lighting Toggle travel setup, refills and critical jumps. Eating and ground defense stay on."
             )))
             addRenderableWidget(toggle)
         }
