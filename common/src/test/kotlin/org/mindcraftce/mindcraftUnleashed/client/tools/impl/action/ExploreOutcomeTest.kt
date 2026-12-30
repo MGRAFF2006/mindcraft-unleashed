@@ -15,6 +15,19 @@ class ExploreOutcomeTest {
         ExploreTool.outcome("north", "oak_log", result, 0 to -51, end, 0 to -251, 3, 256, "(${end.first}, -60, ${end.second})")
 
     @Test
+    fun airOverheadCannotCountAsAPassageOrAdvanceTheGoal() {
+        for (name in listOf("air", "minecraft:air", "cave_air", "minecraft:void_air")) {
+            val result = requireNotNull(ExploreTool.airSearch(name, -18))
+            assertEquals(ToolStatus.BLOCKED, result.status)
+            assertEquals(ToolCodes.NO_PROGRESS, result.code)
+            assertTrue("goToYLevel(y=-10)" in result.text)
+        }
+        assertTrue("without findBlock" in requireNotNull(ExploreTool.airSearch("air", 70)).text)
+        assertNull(ExploreTool.airSearch("mymod:air", -18))
+        assertNull(ExploreTool.airSearch("minecraft:diamond_ore", -18))
+    }
+
+    @Test
     fun livestockListsDoNotStartHorizontalSearchesDeepBelowGround() {
         val names = mapOf("findEntity" to "cow,pig, sheep,minecraft:chicken").listArg("findEntity")!!
         val stop = requireNotNull(HuntEntityTool.undergroundStop(names, -27, 65, null))

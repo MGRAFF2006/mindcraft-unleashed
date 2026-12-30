@@ -48,6 +48,9 @@ object ExploreTool : TypedTool {
 
         findBlock?.let { invalidBlock(it) }?.let { return ToolResult.failed(it, ToolCodes.BAD_ARGS) }
         val pos = player.blockPosition()
+        if (findBlock != null && agent.inventoryOps.privateSurvivalHelper()) {
+            airSearch(findBlock, pos.y)?.let { return it }
+        }
         if (targets.isNotEmpty()) {
             onMainThread { sightingAt(SCAN_ENTITY_RADIUS) }?.let { return ToolResult.ok(sighting(it, pos, pos)) }
             if (findBlock == null) HuntEntityTool.surfaceHint(agent, targets)?.let { return it }
@@ -90,6 +93,16 @@ object ExploreTool : TypedTool {
         return outcome(direction, (listOfNotNull(findBlock) + targets).joinToString("/").ifEmpty { null }, result,
             pos.x to pos.z, end.x to end.z, targetX to targetZ, (System.currentTimeMillis() - startMs) / 1000,
             agent.navigation.maxTravelBlocks, "(${end.x}, ${end.y}, ${end.z})")
+    }
+
+    // Air beside the player immediately satisfies the block scan without moving.
+    internal fun airSearch(name: String, y: Int): ToolResult? {
+        if (name.removePrefix("minecraft:") !in setOf("air", "cave_air", "void_air")) return null
+        val hint = if (y < 54) "To climb, try goToYLevel(y=${y + 8}) if safe and verify the new Y. " +
+            "If blocked, report the obstruction with taskBlocked." else
+            "To look for an exit, follow a visible passage or explore without findBlock."
+        return ToolResult.blocked("Nearby air does not show a route out. $hint",
+            "Air is not an exploration destination. $hint", ToolCodes.NO_PROGRESS)
     }
 
     internal fun entitySighting(names: List<String>, locate: (String) -> BlockPos?): String? =
