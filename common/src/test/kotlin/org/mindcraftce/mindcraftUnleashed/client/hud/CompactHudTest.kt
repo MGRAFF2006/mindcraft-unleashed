@@ -30,6 +30,12 @@ class CompactHudTest {
     }
 
     @Test
+    fun awaitingApprovalKeepsTheMilestoneReadable() {
+        assertEquals("Paused · Mine lapis", taskLabel("Mine lapis", paused = true))
+        assertEquals("Mine lapis", taskLabel("Mine lapis", paused = false))
+    }
+
+    @Test
     fun compactKeepsImportantAlertsWhileDetailsCanStillShowRoutineEvents() {
         val feed = HudFeed()
         feed.subscribe()

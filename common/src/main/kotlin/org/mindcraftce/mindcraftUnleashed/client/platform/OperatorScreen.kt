@@ -20,6 +20,7 @@ import org.mindcraftce.mindcraftUnleashed.client.hud.Painter
 import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
 import org.mindcraftce.mindcraftUnleashed.client.hud.displayGoal
 import org.mindcraftce.mindcraftUnleashed.client.hud.singleLine
+import org.mindcraftce.mindcraftUnleashed.client.hud.taskLabel
 
 /** A private editor. No chat messages, commands or HTTP requests. */
 internal class OperatorScreen private constructor(
@@ -169,11 +170,9 @@ internal class OperatorScreen private constructor(
         val goal = displayGoal(agent)
         row("Goal", goal ?: "No active goal", top + 36)
         val objective = agent.currentObjective
-        val action = HudManager.actionText(agent)
-        if (!objective.isNullOrBlank() && objective != goal && agent.currentAction == null &&
-            !BrainEventBus.isPaused.get()) {
-            row("Task", objective, top + 49)
-        } else row("Action", action, top + 49)
+        if (!objective.isNullOrBlank() && objective != goal && agent.currentAction == null) {
+            row("Task", taskLabel(objective, BrainEventBus.isPaused.get()), top + 49)
+        } else row("Action", HudManager.actionText(agent), top + 49)
 
         p.text(if (reviewed == null) "New goal (private)" else "Review before running", left, top + 70, 0xFFB9E6BF.toInt())
         if (draft.isNotEmpty()) p.textRight("${draft.length} / ${OperatorSession.MAX_GOAL_LENGTH}", right, top + 70, HudTheme.FG1)

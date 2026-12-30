@@ -49,6 +49,9 @@ internal fun Painter.singleLine(value: String, width: Int): String {
     return if (prefix == text) text else tr.plainSubstrByWidth(prefix, width - tr.width("…")) + "…"
 }
 
+internal fun taskLabel(objective: String, paused: Boolean) =
+    if (paused) "Paused · $objective" else objective
+
 internal fun displayGoal(agent: Agent): String? =
     agent.goalManager.getActiveGoal()?.description ?: agent.currentObjective ?: agent.selfPrompter.currentGoal
 
