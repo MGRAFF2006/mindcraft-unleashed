@@ -5,6 +5,7 @@ import org.mindcraftce.mindcraftUnleashed.core.agent.GoalManager
 import org.mindcraftce.mindcraftUnleashed.core.agent.GoalTarget
 import org.mindcraftce.mindcraftUnleashed.core.agent.RoutineStep
 import org.mindcraftce.mindcraftUnleashed.core.agent.RoutineStep.Call
+import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.SightMining
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
@@ -110,7 +111,7 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
     fun canContinue(result: ToolResult): Boolean {
         if (previous?.name != "mine" || previousState?.fairPlay != true) return false
         if (result.status == ToolStatus.PARTIAL && result.code == ToolCodes.INCOMPLETE) return true
-        if (result.status != ToolStatus.FAILED || result.code != ToolCodes.EMPTY_BRANCH || emptyBranches >= 2)
+        if (result.status != ToolStatus.FAILED || result.code != SightMining.EMPTY_BRANCH || emptyBranches >= 2)
             return false
         emptyBranches++
         previous = null

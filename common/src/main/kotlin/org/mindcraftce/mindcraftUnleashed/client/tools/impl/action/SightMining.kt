@@ -45,6 +45,7 @@ import kotlin.math.abs
 
 /** Search by looking, then revealing a horizontal strip of rock one face at a time. */
 internal object SightMining {
+    internal const val EMPTY_BRANCH = "empty_branch"
     private const val BRANCH_LENGTH = 16
     private const val MAX_MISSES = 3
     private val rock = setOf("stone", "deepslate", "tuff", "granite", "andesite", "diorite", "calcite", "netherrack")
@@ -148,7 +149,7 @@ internal object SightMining {
         return when {
             gained >= count -> ToolResult.ok(progress)
             gained > 0 -> ToolResult.partial("$progress $reason", ToolCodes.INCOMPLETE)
-            explored == BRANCH_LENGTH -> ToolResult.failed("$progress $reason", ToolCodes.EMPTY_BRANCH)
+            explored == BRANCH_LENGTH -> ToolResult.failed("$progress $reason", EMPTY_BRANCH)
             else -> ToolResult.failed("$progress $reason", ToolCodes.NOT_FOUND)
         }
     }

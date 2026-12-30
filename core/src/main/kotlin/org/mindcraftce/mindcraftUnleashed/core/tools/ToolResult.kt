@@ -53,7 +53,6 @@ object ToolCodes {
     const val INTERRUPTED = "interrupted"
     const val ACTION_TIMEOUT = "action_timeout"
 
-    const val EMPTY_BRANCH = "empty_branch"
     const val NOT_FOUND = "not_found"
     const val UNREACHABLE = "unreachable"
     const val TIMEOUT = "timeout"
