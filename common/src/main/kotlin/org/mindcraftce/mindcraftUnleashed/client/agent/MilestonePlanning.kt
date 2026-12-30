@@ -25,7 +25,7 @@ internal object MilestonePlanning {
     }
 
     /** The worker never waits for a new plan in the middle of an action. */
-    suspend fun dispatch(agent: Agent, task: TaskDirective): String {
+    suspend fun dispatch(agent: Agent, task: TaskDirective, then: String? = null): String {
         val generation = agent.brain.currentGeneration()
         val previous = agent.currentDirective
         val last = agent.lastDirective
@@ -50,7 +50,10 @@ internal object MilestonePlanning {
                 (plan && (agent.recoveryInFlight || agent.actionBusy || agent.isProcessing))) {
                 return@onMainThread "Assignment skipped because the task or world changed. Check current status."
             }
-            val warning = agent.submitDirective(withAdvice(task, advice))
+            val warning = agent.submitRoutine(withAdvice(task, advice)) { assigned ->
+                if (then != null) PreparedRecipe.stage(agent, assigned, then)
+                null
+            }
             if (plan) BrainEventBus.emit("milestone_ready", mapOf("advised" to (advice != null).toString()))
             (warning?.let { "WARNING: $it\n" } ?: "") +
                 "Task assigned: ${task.objective} (model: ${agent.taskModelLabelFor(agent.currentDirective)})" +

@@ -57,7 +57,7 @@ class TaskLoopTest {
         override val decisions: DecisionService = DecisionService(DecisionConfig(), null, events),
         var directive: TaskDirective? = TaskDirective("collect oak logs")
     ) : TaskHost<ToolSpec> {
-        val loop = TaskLoop(this)
+        val loop = TaskLoop(this).also { it.onWorkerFailure = { owner -> revoked += owner } }
         var script: (Int) -> LlmResponse = { LlmResponse("idle", null, "stop", null) }
         var onTool: (String, Map<String, Any?>) -> String = { name, _ -> "ok: $name" }
         var onTypedTool: ((String, Map<String, Any?>) -> ToolResult)? = null
@@ -71,6 +71,7 @@ class TaskLoopTest {
         val grants = ToolGrants()
         val ran = mutableListOf<Pair<String, Map<String, Any?>>>()
         val chats = mutableListOf<String>()
+        val revoked = mutableListOf<TaskDirective?>()
         var completed: String? = null
         var blocker: String? = null
 
@@ -202,6 +203,58 @@ class TaskLoopTest {
         val goal = goalManager.addGoal("Get iron_pickaxe")
         loop.setRoutine(TaskRoutine(directive!!, goal.id, close, advice = { "Check the furnace." }, next = next))
         runBlocking { loop.run(null, "Begin the assigned task.") }
+    }
+
+    @Test fun supersededRoutineCannotRevokeANewAssignmentAfterProgress() {
+        val h = host()
+        val previous = h.directive
+        val replacement = TaskDirective("smelt iron")
+        h.onTool = { _, _ ->
+            if (h.ran.size == 2) {
+                h.directive = replacement
+                h.loop.setRoutine(null)
+            }
+            "ok"
+        }
+        h.startRoutine { RoutineStep.Call("mine", mapOf("block" to "stone")) }
+        assertEquals(2, h.ran.size)
+        assertEquals("stopped", endReason)
+        assertTrue(previous === h.revoked.single())
+    }
+
+    @Test fun automaticPossessionCannotStandInForARecipeReceipt() {
+        for (status in listOf(ToolStatus.OK, ToolStatus.PARTIAL, ToolStatus.FAILED)) {
+            turnEnds.clear()
+            val h = host()
+            val goal = h.goalManager.addGoal("Get iron_pickaxe")
+            h.onTypedTool = { _, _ ->
+                h.goalManager.completeGoal(goal.id)
+                ToolResult(status, "recipe result")
+            }
+            h.loop.setRoutine(TaskRoutine(h.directive!!, goal.id, verify = { null }) {
+                RoutineStep.Call("craft", mapOf("item" to "iron_pickaxe"))
+            })
+            runBlocking { h.loop.run(null, "start") }
+            assertEquals("blocked", endReason)
+            assertNull(h.completed)
+            assertEquals(1, h.ran.size)
+        }
+    }
+
+    @Test fun terminalReceiptIsVerifiedEvenWithOneCommandLeft() {
+        for (receipt in listOf(null, "verified")) {
+            turnEnds.clear()
+            val h = host(behavior = BehaviorConfig(maxCommandsPerGoal = 1, maxCommandsHardCap = 1))
+            val goal = h.goalManager.addGoal("Get iron_pickaxe")
+            h.loop.setRoutine(TaskRoutine(h.directive!!, goal.id, verify = { receipt }) {
+                RoutineStep.Call("craft", mapOf("item" to "iron_pickaxe"))
+            })
+            runBlocking { h.loop.run(null, "Begin the assigned task.") }
+            assertEquals(listOf("craft"), h.ran.map { it.first })
+            assertEquals(if (receipt == null) "blocked" else "done", endReason)
+            assertEquals(receipt, h.completed)
+            assertTrue(h.requests.isEmpty())
+        }
     }
 
     @Test fun routineUsesTheWorkerPipelineWithoutWaitingForTheModel() {
@@ -705,6 +758,28 @@ class TaskLoopTest {
         val replacement = h.requests[1]
         assertTrue(replacement.any { it.content == "craft sticks" })
         assertEquals(1, replacement.count { it.content == "[BRAIN]: Begin the assigned task." })
+    }
+
+    @Test fun finalCommandLeavesReplacementStartupForTheNextTurnWithoutStop() {
+        val h = host(BehaviorConfig(maxCommandsPerTurn = 1, maxCommandsHardCap = 1))
+        val finished = CountDownLatch(1)
+        events.subscribe {
+            if (it.type == "message_received" && it.data["content"] == "first note") {
+                h.directive = TaskDirective("craft sticks")
+                h.loop.continueDirective("Begin the assigned task.")
+            }
+            if (it.type == "turn_end" && it.data["end_reason"] == "done") finished.countDown()
+        }
+        h.script = {
+            if (it == 0) {
+                h.loop.enqueueNote("BRAIN", "first note")
+                calls(mineLog)
+            } else calls(done)
+        }
+        h.run()
+        assertTrue(finished.await(2, TimeUnit.SECONDS))
+        assertEquals(listOf("mine", "taskDone"), h.ran.map { it.first })
+        assertTrue(h.requests.last().any { "Begin the assigned task." in it.content.orEmpty() })
     }
 
     @Test

@@ -488,6 +488,20 @@ class BrainTest {
     }
 
     @Test
+    fun fullProgressLogStillDistinguishesRealGainsFromRepeatedDoneReports() {
+        val goal = host.goalManager.addGoal("build a base")
+        repeat(20) { host.goalManager.updateProgress(goal.id, "old $it") }
+        host.script = { calls("directTask") }
+        repeat(20) { i ->
+            now += 20_000
+            host.goalManager.updateProgress(goal.id, "reported $i")
+            brain.onTaskTurnEnd("done", "2", progress = true, gained = i < 12)
+            runBlocking { brain.handleWake(brain.takePendingWake()!!) }
+            assertEquals(i == 19, events.any { it.type == "brain_cooldown" })
+        }
+    }
+
+    @Test
     fun goalProgressResetsReTaskCooldown() {
         val goal = host.goalManager.addGoal("build a base")
         host.script = { calls("directTask") }
@@ -737,6 +751,123 @@ class BrainTest {
     private fun reviewDone() {
         brain.onTaskTurnEnd("done", "2")
         runBlocking { brain.handleWake(brain.takePendingWake()!!) }
+    }
+
+    private val assignment = TaskDirective("mine")
+    private fun prepare(budget: Boolean = false, callback: suspend (() -> Boolean) -> Boolean) {
+        brain.prepareStep(assignment, budget, callback)
+        brain.readyStepFor(assignment, budget)
+    }
+
+    @Test fun staleSuccessCannotConsumeTheNewAssignmentsPlan() {
+        val replacement = assignment.copy()
+        var checked = 0
+        brain.prepareStep(replacement) { claim -> checked++; claim() }
+        brain.readyStepFor(assignment, false)
+        reviewDone()
+        assertEquals(0, checked)
+        now += 1_000
+        brain.readyStepFor(replacement, false)
+        reviewDone()
+        assertEquals(1, checked)
+        assertEquals(1, host.requests.size)
+    }
+
+    @Test fun preparedHandoffSkipsOneDecisionAndCannotReplay() {
+        var started = 0
+        prepare { claim -> claim().also { if (it) started++ } }
+        reviewDone()
+        assertTrue(host.requests.isEmpty())
+        assertEquals(1, started)
+        assertTrue(events.any { it.type == "brain_gated" && it.data["status"] == "prepared" })
+        now += 1_000
+        reviewDone()
+        assertEquals(1, started)
+        assertEquals(1, host.requests.size)
+    }
+
+    @Test fun immediateFailureOfPreparedRecipeWakesTheCoordinator() {
+        prepare { claim ->
+            assertTrue(claim())
+            host.lastDirectiveAt = now
+            brain.onTaskTurnEnd("blocked", "1")
+            now++
+            true
+        }
+        reviewDone()
+        runBlocking { brain.handleWake(brain.takePendingWake()!!) }
+        assertEquals(1, host.requests.size)
+    }
+
+    @Test fun oldResultsCannotRevokeReplacementCheckpoint() {
+        val old = TaskDirective("mine")
+        val replacement = old.copy()
+        var continued = false
+        brain.prepareStep(replacement, budget = true) { claim -> claim().also { continued = it } }
+        brain.discardStepFor(old)
+        brain.readyStepFor(replacement, true)
+        brain.onTaskTurnEnd("stopped", "2")
+        brain.onTaskTurnEnd("budget", "20", progress = true)
+        runBlocking { brain.handleWake(brain.takePendingWake()!!) }
+        assertTrue(continued)
+        assertTrue(host.requests.isEmpty())
+    }
+
+    @Test fun blockedTurnsWithIncidentalPickupsStillTripCooldown() {
+        host.goalManager.addGoal("build")
+        host.script = { calls("directTask") }
+        repeat(9) {
+            now += 10_000
+            brain.onTaskTurnEnd("blocked", "1", progress = true, gained = true)
+            runBlocking { brain.handleWake(brain.takePendingWake()!!) }
+        }
+        assertTrue(events.any { it.type == "brain_cooldown" })
+    }
+
+    @Test fun rejectedHandoffReplansImmediately() {
+        prepare { false }
+        reviewDone()
+        assertEquals(1, host.requests.size)
+    }
+
+    @Test fun pendingCorrectionRevokesEvenAnInFlightCheck() {
+        var started = false
+        prepare { claim ->
+            brain.onPlayerMessage("Steve", "Stop mining")
+            claim().also { started = it }
+        }
+        reviewDone()
+        assertFalse(started)
+        assertTrue(brain.takePendingWake()!!.startsWith("player@"))
+    }
+
+    @Test fun preemptionAndBlockersDiscardTheFollowUp() {
+        prepare { error("must be revoked") }
+        brain.preempt()
+        now += 100
+        reviewDone()
+        val owner = TaskDirective("mine")
+        brain.prepareStep(owner) { error("must be revoked") }
+        brain.discardStepFor(owner)
+        brain.onTaskTurnEnd("blocked", "1")
+        brain.takePendingWake()
+        now += 100
+        reviewDone()
+        assertEquals(2, host.requests.size)
+    }
+
+    @Test fun preparedCheckpointNeedsProgressAndOnlyRenewsOnce() {
+        prepare(budget = true) { error("zero progress") }
+        brain.onTaskTurnEnd("budget", "20", progress = false)
+        runBlocking { brain.handleWake(brain.takePendingWake()!!) }
+        assertEquals(1, host.requests.size)
+        prepare(budget = true) { claim -> claim() }
+        repeat(2) {
+            now += 10_000
+            brain.onTaskTurnEnd("budget", "20", progress = true)
+            runBlocking { brain.handleWake(brain.takePendingWake()!!) }
+            assertEquals(1 + it, host.requests.size)
+        }
     }
 
     @Test

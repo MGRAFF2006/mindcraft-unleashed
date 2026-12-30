@@ -309,7 +309,10 @@ class Agent(
         override fun deliver(batch: List<Transcript>) = batch.forEach(::onVoiceMessage)
         override fun event(type: String, data: Map<String, Any?>) = onVoiceEvent(type, data)
     })
-    internal val taskLoop = TaskLoop(this)
+    internal val taskLoop = TaskLoop(this).also {
+        it.onWorkerFailure = brain::discardStepFor
+        it.onWorkerCheckpoint = brain::readyStepFor
+    }
     // start() runs on every join, only tell about saved goals on the first one
     private val firstStart = AtomicBoolean(true)
 
@@ -552,12 +555,15 @@ class Agent(
     }
     override fun brainToolSchemas() = BrainToolRegistry.schemas(
         includeModelParameter = hasMultipleTaskModels(),
+        includeFollowUp = privateAssists(),
         includeCaptureView = brainCanCaptureView(),
         includeQuickAction = brainIncludeQuickAction(),
         includeTrust = brainIncludeTrust()
     )
     override fun findBrainTool(name: String) = BrainToolRegistry.get(
         name,
+        includeModelParameter = hasMultipleTaskModels(),
+        includeFollowUp = privateAssists(),
         includeCaptureView = brainCanCaptureView(),
         includeQuickAction = brainIncludeQuickAction(),
         includeTrust = brainIncludeTrust()
@@ -1140,11 +1146,15 @@ class Agent(
         onSystemEvent("SYSTEM", message)
     }
 
-    fun injectTaskNote(sender: String, content: String) = taskLoop.enqueueNote(sender, content)
+    fun injectTaskNote(sender: String, content: String) {
+        brain.discardStep()
+        taskLoop.enqueueNote(sender, content)
+    }
 
     fun submitDirective(directive: TaskDirective): String? = submitRoutine(directive, null)
 
     internal fun submitRoutine(directive: TaskDirective, bind: ((TaskDirective) -> TaskRoutine?)?): String? {
+        brain.discardStep()
         noteReflectionActivity()
         val (prevActive, prevEnded) = synchronized(directiveLock) { currentDirective to lastDirective }
         val (escalated, autoEscNote) = TaskEscalation.resolveAutoEscalation(
@@ -1199,6 +1209,7 @@ class Agent(
     }
 
     internal fun stopWorker() {
+        brain.discardStep()
         planner.cancelBrief()
         taskLoop.stop()
         retireDirective(currentDirective, "stopped")

@@ -8,6 +8,8 @@ internal class TaskRoutine(
     val goalId: String,
     val close: () -> Unit = {},
     val advice: () -> String? = { null },
+    // A one-action routine can verify its receipt even when the action spent the last command.
+    val verify: (suspend () -> String?)? = null,
     val recheck: suspend (String) -> String? = { null },
     val canContinue: (ToolResult) -> Boolean = { false },
     val next: suspend () -> RoutineStep

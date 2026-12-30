@@ -34,6 +34,44 @@ class Brain<T : ToolSpec>(
     private val started = AtomicBoolean(false)
     private val wakeQueue = WakeQueue()
 
+    // One conditional continuation, installed with the assignment. Claim on the game
+    // thread only after checking live state. Any newer instruction can revoke it.
+    private class Prepared(val owner: TaskDirective, val budget: Boolean, val start: suspend (() -> Boolean) -> Boolean) {
+        @Volatile var ready = false
+    }
+    private val prepared = AtomicReference<Prepared?>()
+
+    internal fun prepareStep(owner: TaskDirective, budget: Boolean = false, start: suspend (() -> Boolean) -> Boolean) {
+        prepared.set(Prepared(owner, budget, start))
+    }
+
+    internal fun discardStep() { prepared.set(null) }
+
+    // Only the owning turn can make its preparation eligible. A delayed wake is just
+    // a notification and must never consume the next assignment's work.
+    internal fun readyStepFor(owner: TaskDirective?, budget: Boolean) {
+        val step = prepared.get() ?: return
+        if (step.owner === owner && step.budget == budget) step.ready = true
+    }
+
+    internal fun discardStepFor(owner: TaskDirective?) {
+        val step = prepared.get() ?: return
+        if (step.owner === owner) prepared.compareAndSet(step, null)
+    }
+
+    private suspend fun tryPrepared(budget: Boolean, wakeGen: Int): Boolean {
+        val step = prepared.get() ?: return false
+        if (!step.ready || step.budget != budget) return false
+        try {
+            return step.start {
+                generation.get() == wakeGen && !agent.llmPaused && !agent.recoveryInFlight &&
+                    prepared.compareAndSet(step, null)
+            }
+        } finally {
+            prepared.compareAndSet(step, null)
+        }
+    }
+
     private val history = mutableListOf<ChatMessage>()
     private val historyCharBudget = 16_000 // ~4k tokens
     private val historyMinMessages = 6
@@ -56,6 +94,8 @@ class Brain<T : ToolSpec>(
 
     private var consecutiveRetasks = 0
     private var lastProgressFingerprint: String? = null
+    // Once the 20-entry goal journal rolls over its size no longer proves progress.
+    private val productiveTurns = AtomicInteger()
     @Volatile private var cooldownUntil = 0L
 
     @Volatile private var pendingDoneAt = 0L
@@ -132,8 +172,10 @@ class Brain<T : ToolSpec>(
 
     private val onEvent: (BrainEvent) -> Unit = { event ->
         when (event.type) {
-            "turn_end" -> onTaskTurnEnd(event.data["end_reason"], event.data["commands_run"], event.data["progress"] == "true")
+            "turn_end" -> onTaskTurnEnd(event.data["end_reason"], event.data["commands_run"], event.data["progress"] == "true",
+                event.data["inventory_gain"] == "true")
             "error" -> wake("task_error")
+            "message_received" -> if (event.data["sender"] != "BRAIN") discardStep()
         }
     }
 
@@ -149,8 +191,9 @@ class Brain<T : ToolSpec>(
         scope.cancel()
     }
 
-    internal fun onTaskTurnEnd(endReason: String?, commandsRun: String?, progress: Boolean = false) {
+    internal fun onTaskTurnEnd(endReason: String?, commandsRun: String?, progress: Boolean = false, gained: Boolean = false) {
         if (endReason == "reset" || endReason == "stopped" || (commandsRun == "0" && endReason !in HANDOFFS)) return
+        if (gained && endReason in setOf("done", "budget")) productiveTurns.incrementAndGet()
         if (endReason == "done") pendingDoneAt = clock()
         wake(if (endReason == "budget" && progress) TURN_BUDGET else "task_turn_end")
     }
@@ -168,10 +211,12 @@ class Brain<T : ToolSpec>(
     // Death and the night fallback can supersede an automatic turn during inference.
     // Keep player requests, queued wakes, memory and the current safety action intact.
     internal fun invalidateAutomaticDecision() {
+        discardStep()
         automaticDecisionToken = Any()
     }
 
     private fun clearDecisionState(keepSummary: Boolean) {
+        discardStep()
         generation.incrementAndGet()
         resetAt = clock()
         wakeQueue.clear()
@@ -201,6 +246,7 @@ class Brain<T : ToolSpec>(
     }
 
     fun onPlayerMessage(sender: String, message: String, hint: String? = null) {
+        discardStep()
         lastPlayerMessage = message
         playerHint = hint
         lastPlayerAt = clock()
@@ -234,6 +280,7 @@ class Brain<T : ToolSpec>(
     }
 
     fun onEvent(sender: String, content: String) {
+        discardStep()
         noteEvent(sender, content)
         previousEventAt = lastEventAt
         lastEventAt = clock()
@@ -245,6 +292,7 @@ class Brain<T : ToolSpec>(
     fun ranWithinMs(ms: Long): Boolean = clock() - lastRunAt < ms
 
     fun onGoalRequest(goal: String) {
+        discardStep()
         addUser("[SYSTEM]: The operator already set this active goal: \"$goal\". Skip setGoal. Assign one achievable milestone with directTask.")
         wake("event")
     }
@@ -330,6 +378,18 @@ class Brain<T : ToolSpec>(
                     if (generation.get() != wakeGen || enqueuedAt < resetAt) return
                 }
             }
+            val done = reason == "task_turn_end" && pendingDoneAt > 0
+            // A new task may finish before the client-thread dispatch returns. Coalesce
+            // only the previous decision and keep even a same-tick failure wake.
+            val startedAt = clock()
+            if (done) pendingDoneAt = 0L
+            if ((done || reason == TURN_BUDGET) && tryPrepared(reason == TURN_BUDGET, wakeGen)) {
+                lastRunAt = startedAt
+                doneReviewedAt = 0L
+                agent.events.emit("brain_gated", mapOf("reason" to reason, "status" to "prepared", "brain_call" to "false"))
+                return
+            }
+            if (generation.get() != wakeGen || enqueuedAt < resetAt) return
             if ((reason == "checkin" || reason == TURN_BUDGET) && passesGate(reason, wakeGen)) return
             if (generation.get() != wakeGen || enqueuedAt < resetAt) return
             val turnReason = if (reason == TURN_BUDGET) "task_turn_end" else reason
@@ -342,10 +402,7 @@ class Brain<T : ToolSpec>(
                 addUser("[INNER THOUGHT]: $thought")
             }
             lastRunAt = clock()
-            if (turnReason == "task_turn_end" && pendingDoneAt > 0) {
-                pendingDoneAt = 0L
-                doneReviewedAt = lastRunAt
-            }
+            if (done) doneReviewedAt = lastRunAt
             runDecisionTurn(turnReason)
         } catch (e: CancellationException) {
             throw e
@@ -749,7 +806,7 @@ class Brain<T : ToolSpec>(
     }
 
     private fun progressFingerprint(): String =
-        agent.goalManager.getAllGoals().joinToString("|") { g ->
+        agent.goalManager.getAllGoals().joinToString("|", prefix = "${productiveTurns.get()}:") { g ->
             "${g.id}:${g.status}:${g.progressLog.size}:${g.subGoals.joinToString(",") { "${it.id}=${it.status}" }}"
         }
 

@@ -32,6 +32,12 @@ For discussion, open the configured dashboard URL in a modern browser. All dashb
 2. **Review goal** opens an editable draft from your input or a reply. Include any constraints that matter. **Run goal** sends just that reviewed text to the coordinator. It pauses other active goals. Running the same goal again resumes its saved progress. The player's own speech follows its configuration.
 3. The dashboard shows the goal, current milestone and up to four recent progress notes, newest first. During a conversation, choose **Details** to expand the latest update. In helper mode a complex milestone can get a fresh advisory plan before the worker starts. The coordinator can also ask about a blocker with `planStep` or look up recipe chains with `planObtain`. In private survival with fast macros, the helper can consult `planStep` once per idle or end-of-task decision. Player requests can still explore multiple steps. Advice cannot call tools or change the assignment. The worker chooses its actions and checks results.
 
+### Planning the next recipe
+
+In private survival Helper mode with the coordinator and fast macros enabled, the coordinator can queue one recipe when assigning work on a supported survival route. For example, it can assign iron mining with `then="smelt 24 raw_iron"`. Once the worker reports success, the game checks for 24 **new** raw iron, the same player and goal, safe conditions and inventory space. If the check passes, the normal smelting tool runs immediately and the routine checks both the ore consumed and the ingots gained. No extra inference runs to approve the recipe. A failed check sends the decision back to the coordinator.
+
+Other choices are crafting a furnace or a stone, iron or diamond pickaxe. The queue is optional and lasts for one assignment. Corrections, failures and stopping discard it. It cannot queue arbitrary commands. The automatic equipment route can also pass one command checkpoint after progress, with the same safety checks and another inventory review. The session log records accepted handoffs as `prepared (no Brain call)`.
+
 ### Faster survival tasks
 
 With `behavior.fastMacros` enabled, **Run goal** in singleplayer survival can start an inventory-driven routine in helper mode in the Overworld. Try `Obtain an iron_pickaxe`, `Get 3 diamonds` or `Obtain full enchanted diamond equipment in survival`. These routines use the same tools and dashboard controls as the worker. They check the result after every action. Additional constraints, unfamiliar goals and multiplayer go through the coordinator.
