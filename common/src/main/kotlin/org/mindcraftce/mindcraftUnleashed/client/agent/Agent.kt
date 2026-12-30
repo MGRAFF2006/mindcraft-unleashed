@@ -1151,9 +1151,11 @@ class Agent(
         taskLoop.enqueueNote(sender, content)
     }
 
-    fun submitDirective(directive: TaskDirective): String? = submitRoutine(directive, null)
+    fun submitDirective(directive: TaskDirective): String? = submitRoutine(directive, bind = null)
 
-    internal fun submitRoutine(directive: TaskDirective, bind: ((TaskDirective) -> TaskRoutine?)?): String? {
+    internal fun submitRoutine(
+        directive: TaskDirective, valid: () -> Boolean = { true }, bind: ((TaskDirective) -> TaskRoutine?)?
+    ): String? {
         brain.discardStep()
         noteReflectionActivity()
         val (prevActive, prevEnded) = synchronized(directiveLock) { currentDirective to lastDirective }
@@ -1171,9 +1173,12 @@ class Agent(
         val hadActiveDirective: Boolean
         val previous: TaskDirective?
         synchronized(directiveLock) {
+            if (!valid()) return "The assignment was superseded."
             hadActiveDirective = currentDirective != null
             previous = currentDirective ?: lastDirective?.directive
+            deathWatcher.revokePending()
             taskLoop.setRoutine(bind?.invoke(next))
+            taskLoop.stopRequested = false
             currentDirective = next
             lastDirective = null
             lastDirectiveAt = System.currentTimeMillis()
@@ -1192,9 +1197,12 @@ class Agent(
                 warning = listOfNotNull(warning, duplicate).joinToString("\n").takeIf { it.isNotBlank() }
             }
         }
-        taskLoop.stopRequested = false
-        selfPrompter.resetBackoff()
-        taskLoop.continueDirective("Begin the assigned task.")
+        synchronized(directiveLock) {
+            if (currentDirective === next && !taskLoop.stopRequested) {
+                selfPrompter.resetBackoff()
+                taskLoop.continueDirective("Begin the assigned task.")
+            }
+        }
         return warning
     }
 
@@ -1209,6 +1217,7 @@ class Agent(
     }
 
     internal fun stopWorker() {
+        synchronized(directiveLock) { deathWatcher.revokePending() }
         brain.discardStep()
         planner.cancelBrief()
         taskLoop.stop()
@@ -1473,7 +1482,7 @@ class Agent(
         return SavedActionTool.decorateResult(rawResult, updated)
     }
 
-    override suspend fun runTaskTool(tool: Tool, args: Map<String, Any?>) = runTool(tool, args)
+    override suspend fun runTaskTool(tool: Tool, args: Map<String, Any?>): ToolResult = runTool(tool, args)
 
     fun requestTools(names: List<String>, reason: String): String {
         val d = taskLoop.turnDirective ?: currentDirective

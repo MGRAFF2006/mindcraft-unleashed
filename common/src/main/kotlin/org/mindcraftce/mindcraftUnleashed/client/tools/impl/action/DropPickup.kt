@@ -56,6 +56,7 @@ object DropPickup {
         automatic: Boolean = false, targets: Set<Identifier> = emptySet(),
         observe: ((visible: Boolean) -> String?)? = null,
         pickupHint: (Map<Identifier, Int>) -> String = { "" },
+        recoveryReady: (() -> Boolean)? = null,
         match: (ItemEntity) -> Boolean = { true }
     ): Report {
         val disconnected = Report(ToolResult.cancelled("Collection interrupted by player or world change.", ToolCodes.NOT_CONNECTED))
@@ -96,6 +97,7 @@ object DropPickup {
                 while (remaining.hasNext()) {
                     val item = remaining.next()
                     if (item.isRemoved || item.position().distanceToSqr(origin) > radius * radius) continue
+                    if (recoveryReady != null && !match(item)) continue
                     if (!agent.worldReader.canSee(item) || !agent.pickups.canApproach(item.blockPosition())) continue
                     if (!PickupRoutes.hasRoom(player, item.item)) continue
                     val id = item.item.itemId
@@ -105,7 +107,8 @@ object DropPickup {
             } ?: break
             attempted++
             val nav = try {
-                agent.navigation.goToOutcome(target, IDLE_MS)
+                if (recoveryReady == null) agent.navigation.goToOutcome(target, IDLE_MS)
+                else agent.navigation.finishApproach(target, timeoutMs = IDLE_MS, ready = recoveryReady)
             } catch (cancelled: CancellationException) {
                 // A higher-priority mode can preempt auto-collection before navigation reports the stop.
                 if (automatic) agent.client.execute { if (connected()) agent.pickups.missed(target) }

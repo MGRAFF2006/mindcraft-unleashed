@@ -52,6 +52,8 @@ class EquipGearMode : Mode {
     }
 
     override fun shouldTrigger(agent: Agent): Boolean {
+        // The recovery routine is already selecting armor and offhand items.
+        if (agent.deathWatcher.activeTrip() != null) return false
         val player = agent.client.player ?: return false
         // open container screen owns the slot clicks
         if (agent.inventoryOps.autoEquipLock.isLocked || player.containerMenu !== player.inventoryMenu) return false

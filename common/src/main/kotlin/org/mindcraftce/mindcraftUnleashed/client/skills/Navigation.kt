@@ -354,16 +354,18 @@ class Navigation @JvmOverloads constructor(
     suspend fun goToOutcome(pos: BlockPos, timeoutMs: Long = 60_000): PathOutcome =
         approachBlock(pos, deferSuccess = false, timeoutMs = timeoutMs)
 
-    internal suspend fun finishApproach(pos: BlockPos, ready: () -> Boolean): PathOutcome {
+    internal suspend fun finishApproach(
+        pos: BlockPos, radius: Int = 0, timeoutMs: Long = 3_000, ready: () -> Boolean
+    ): PathOutcome {
         val b = baritone ?: return PathOutcome(PathResult.NO_BARITONE)
         val started = onMainThread {
             if (!ready()) return@onMainThread false
             unreachableHits = 0
-            b.customGoalProcess.setGoalAndPath(GoalBlock(pos))
+            b.customGoalProcess.setGoalAndPath(if (radius > 0) GoalNear(pos, radius) else GoalBlock(pos))
             true
         }
         if (!started) return PathOutcome(PathResult.CANCELLED)
-        return awaitProcessCompletionOutcome(b, 3_000, { it.customGoalProcess.isActive })
+        return awaitProcessCompletionOutcome(b, timeoutMs, { it.customGoalProcess.isActive })
     }
 
     // The coordinate tool must verify the final position before recording a success.

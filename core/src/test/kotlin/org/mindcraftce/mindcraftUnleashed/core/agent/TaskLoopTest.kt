@@ -400,6 +400,20 @@ class TaskLoopTest {
         assertEquals(listOf("taskDone"), h.ran.map { it.first })
     }
 
+    @Test fun retiredRoutineNeverFallsThroughToAnOrdinaryTool() {
+        val h = host()
+        val goal = h.goalManager.addGoal("Get iron_pickaxe")
+        var guarded = false
+        h.loop.setRoutine(TaskRoutine(h.directive!!, goal.id, dispatch = { _, _ ->
+            h.loop.stop()
+            guarded = true
+            ToolResult.cancelled("Recovery was replaced.")
+        }) { RoutineStep.Call("mine", emptyMap()) })
+        runBlocking { h.loop.run(null, "start") }
+        assertTrue(guarded)
+        assertTrue(h.ran.isEmpty())
+    }
+
     @Test fun routineRechecksSafetyAfterApproval() {
         val h = host()
         val goal = h.goalManager.addGoal("Get iron_pickaxe")
