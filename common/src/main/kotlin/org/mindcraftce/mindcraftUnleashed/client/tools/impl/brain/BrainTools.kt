@@ -45,9 +45,12 @@ import org.mindcraftce.mindcraftUnleashed.core.tools.stringArg
 import org.mindcraftce.mindcraftUnleashed.core.vision.CaptureViewSpec
 
 object DirectTaskTool : Tool, ToolSpec by BrainToolContracts.DIRECT_TASK {
+    override val parameters = BrainToolContracts.DIRECT_TASK.parameters + ToolParameter("then", "string",
+        "Optional next step after verified material gains. Use 'smelt N raw_iron' (1-32) or 'craft stone_pickaxe', 'craft iron_pickaxe', 'craft diamond_pickaxe' or 'craft furnace'.", required = false)
+
     override suspend fun execute(agent: Agent, args: Map<String, Any?>): String {
         val directive = BrainToolContracts.directive(args) ?: return "directTask needs an 'objective'"
-        return MilestonePlanning.dispatch(agent, directive)
+        return MilestonePlanning.dispatch(agent, directive, args.stringArg("then"))
     }
 }
 
@@ -325,31 +328,34 @@ object BrainToolRegistry {
         includeModelParameter: Boolean = true,
         includeCaptureView: Boolean = false,
         includeQuickAction: Boolean = true,
-        includeTrust: Boolean = true
+        includeTrust: Boolean = true,
+        includeFollowUp: Boolean = false
     ): List<ToolSchema> =
-        ToolRegistry.schemasFor(advertisedTools(includeModelParameter, includeCaptureView, includeQuickAction, includeTrust))
+        ToolRegistry.schemasFor(advertisedTools(includeModelParameter, includeCaptureView, includeQuickAction, includeTrust, includeFollowUp))
 
     fun signatureLines(
         includeModelParameter: Boolean = true,
         includeCaptureView: Boolean = false,
         includeQuickAction: Boolean = true,
-        includeTrust: Boolean = true
+        includeTrust: Boolean = true,
+        includeFollowUp: Boolean = false
     ): String =
-        ToolRegistry.signatureLines(advertisedTools(includeModelParameter, includeCaptureView, includeQuickAction, includeTrust))
+        ToolRegistry.signatureLines(advertisedTools(includeModelParameter, includeCaptureView, includeQuickAction, includeTrust, includeFollowUp))
 
     private fun advertisedTools(
         includeModelParameter: Boolean,
         includeCaptureView: Boolean,
         includeQuickAction: Boolean,
-        includeTrust: Boolean
+        includeTrust: Boolean,
+        includeFollowUp: Boolean
     ): Collection<Tool> {
         val active = all(includeCaptureView, includeQuickAction, includeTrust)
-        if (includeModelParameter) return active
+        if (includeModelParameter && includeFollowUp) return active
         return active.map { tool ->
             if (tool.name != DirectTaskTool.name) tool
             else object : Tool by tool {
                 override val parameters: List<ToolParameter> =
-                    tool.parameters.filter { it.name != "model" }
+                    tool.parameters.filterNot { (!includeModelParameter && it.name == "model") || (!includeFollowUp && it.name == "then") }
             }
         }
     }

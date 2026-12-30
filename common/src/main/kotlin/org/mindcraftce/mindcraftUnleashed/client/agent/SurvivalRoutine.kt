@@ -61,7 +61,21 @@ internal class SurvivalRoutine private constructor(
             if (goal.description != message || goal.subGoals.isNotEmpty() || !eligible(agent)) return false
             val run = SurvivalRoutine(agent, route, goal.id)
             val objective = if (route.fullSet) "Assemble enchanted diamond equipment" else "Obtain ${route.quantity} ${route.target}"
-            agent.submitRoutine(TaskDirective(objective, message), run::bind)
+            agent.submitRoutine(TaskDirective(objective, message)) { directive ->
+                // Reserve one checkpoint only. A worker handoff, correction or stop revokes it.
+                agent.brain.prepareStep(budget = true) { claim ->
+                    onMainThread {
+                        if (!agent.taskLoop.ownsRoutine(directive) || run.safetyCheck(directive) != null ||
+                            !agent.activeSurvivalHelper() || agent.actionBusy || agent.modeRunner.isRunning ||
+                            agent.client.currentScreen() != null || goal.subGoals.isNotEmpty() ||
+                            foodBlocker(run.player?.foodData?.foodLevel ?: 0) != null ||
+                            ShelterTool.nearestHostile(agent) != null || !claim()) return@onMainThread false
+                        agent.continueTask("Verified progress. Recheck inventory for the next planned step.")
+                        true
+                    }
+                }
+                run.bind(directive)
+            }
             return true
         }
     }

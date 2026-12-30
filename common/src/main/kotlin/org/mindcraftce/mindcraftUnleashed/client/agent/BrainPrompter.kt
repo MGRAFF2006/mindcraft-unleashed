@@ -110,6 +110,8 @@ class BrainPrompter(private val agent: Agent, private val knowledge: KnowledgeLi
         sb.appendLine()
         if (agent.privateAssists() && agent.goalManager.getActiveGoal() != null)
             sb.appendLine("Keep the active goal. Use directTask for food, shelter and recovery, then return to the goal. Only change the main goal at the player's request. Pause or resume named subgoals by ID. Prefer build with a verified origin for floors, walls and shells over scripts or individual placements.")
+        if (agent.privateAssists() && agent.goalManager.getActiveGoal()?.let { it.subGoals.isEmpty() && SurvivalRoute.parse(it.description) != null } == true)
+            sb.appendLine("When gathering materials, queue one immediate recipe in directTask with then, e.g. mine 24 raw iron then='smelt 24 raw_iron', or mine stone then='craft stone_pickaxe'. Skip then for uncertain work or recovery.")
         sb.appendLine("=== TASK STATUS (what your Task agent is doing right now) ===")
         sb.appendLine(agent.taskStatusDigest())
         agent.lastSpoken?.let { said ->
@@ -190,6 +192,7 @@ class BrainPrompter(private val agent: Agent, private val knowledge: KnowledgeLi
         |Use ONLY these tools:
         |${BrainToolRegistry.signatureLines(
             includeModelParameter = agent.hasMultipleTaskModels(),
+            includeFollowUp = agent.privateAssists(),
             includeCaptureView = agent.brainCanCaptureView(),
             includeQuickAction = agent.brainIncludeQuickAction(),
             includeTrust = agent.brainIncludeTrust()

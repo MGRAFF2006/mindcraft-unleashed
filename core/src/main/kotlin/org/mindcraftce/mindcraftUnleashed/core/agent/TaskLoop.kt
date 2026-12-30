@@ -39,6 +39,8 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         routine.getAndSet(value)?.close?.invoke()
     }
 
+    internal fun ownsRoutine(directive: TaskDirective) = routine.get()?.directive === directive && !stopRequested
+
     private fun retireRoutine(value: TaskRoutine) {
         if (routine.compareAndSet(value, null)) value.close()
     }
@@ -463,12 +465,14 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
 
             val goalInProgress = agent.goalManager.getActiveGoal()
             agent.scheduleGoalCheck()
+            val inventoryAtEnd = agent.inventoryText()
             agent.events.emit("turn_end", mapOf(
                 "commands_run" to commandsRun.toString(),
                 "budget" to budget.toString(),
                 "end_reason" to (turnHandoff ?: if (stopRequested || stopEpoch.get() != turnStopEpoch) "stopped" else if (commandsRun >= budget) "budget" else "pause"),
                 "goal_in_progress" to (goalInProgress?.description ?: ""),
-                "progress" to (agent.inventoryText() != inventoryAtStart || agent.goalManager.lastProgressAtMs > progressAtStart).toString()
+                "inventory_gain" to (InventoryDelta.diff(inventoryAtStart, inventoryAtEnd)?.startsWith("+") == true).toString(),
+                "progress" to (inventoryAtEnd != inventoryAtStart || agent.goalManager.lastProgressAtMs > progressAtStart).toString()
             ))
         } catch (e: CancellationException) {
             throw e
