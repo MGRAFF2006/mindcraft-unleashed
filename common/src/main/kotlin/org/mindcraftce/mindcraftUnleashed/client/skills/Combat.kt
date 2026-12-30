@@ -15,14 +15,18 @@ import net.minecraft.world.entity.Entity
 import net.minecraft.world.entity.EntityType
 import net.minecraft.world.entity.EquipmentSlot
 import net.minecraft.world.entity.LivingEntity
+import net.minecraft.world.entity.Mob
+import net.minecraft.world.entity.MobCategory
 import net.minecraft.world.entity.monster.Creeper
 import net.minecraft.world.entity.monster.Monster
+import net.minecraft.world.level.block.Blocks
 import net.minecraft.world.phys.BlockHitResult
 import net.minecraft.world.phys.Vec3
 import org.mindcraftce.mindcraftUnleashed.client.awaitUntil
 import org.mindcraftce.mindcraftUnleashed.client.cleanup
 import org.mindcraftce.mindcraftUnleashed.client.compat.swingMainHand
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
+import org.mindcraftce.mindcraftUnleashed.client.skills.RetreatSteering.Cell
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
@@ -419,7 +423,9 @@ class Combat(
         }.minWithOrNull(compareBy<Creeper> { it.swellDir <= 0 }.thenBy { player.distanceToSqr(it) })
     }
 
-    internal suspend fun evadeCreeper(player: LocalPlayer, current: () -> Boolean) {
+    internal suspend fun evadeCreeper(
+        player: LocalPlayer, current: () -> Boolean, terrainAware: () -> Boolean = { false },
+    ) {
         var steering = false
         try {
             repeat(40) {
@@ -427,7 +433,9 @@ class Combat(
                     if (!current()) return@onMainThread false
                     val creeper = closeCreeper(player, escaping = true) ?: return@onMainThread false
                     steering = true
-                    runFrom(creeper)
+                    if (terrainAware() && inventoryOps.privateSurvivalHelper()) {
+                        steerRetreat(player, (player.x - creeper.x) to (player.z - creeper.z), listOf(creeper))
+                    } else runFrom(creeper)
                     true
                 }
                 if (!running) return
@@ -442,7 +450,12 @@ class Combat(
 
     suspend fun flee(from: Entity, distance: Int): String = fleeFrom(listOf(from), distance)
 
-    suspend fun fleeFrom(threats: List<Entity>, distance: Int): String = withCombatCleanup {
+    suspend fun fleeFrom(threats: List<Entity>, distance: Int): String = fleeFrom(threats, distance) { false }
+
+    // Only automatic defense opts in. Recheck the active goal on each manual steering tick.
+    internal suspend fun fleeFrom(
+        threats: List<Entity>, distance: Int, terrainAware: () -> Boolean,
+    ): String = withCombatCleanup {
         val player = client.player ?: return@withCombatCleanup "Not connected"
         val live = onMainThread { threats.filter { !it.isRemoved && (it !is LivingEntity || it.isAlive) } }
         if (live.isEmpty()) return@withCombatCleanup "No threat to flee"
@@ -457,10 +470,7 @@ class Combat(
                 if (active.isEmpty()) return@onMainThread true
                 val nearestSq = active.minOf { player.distanceToSqr(it) }
                 if (nearestSq >= targetSq) return@onMainThread true
-                val offsets = active.map { (it.x - player.x) to (it.z - player.z) }
-                val vec = Threats.fleeVector(offsets) ?: return@onMainThread true
-                sprintDirection(vec.first, vec.second)
-                false
+                !sprintFromGroup(player, active, terrainAware)
             }
             if (done) break
             delay(50)
@@ -496,7 +506,7 @@ class Combat(
             }
         }
 
-        fleeManualList(live, distance)
+        fleeManualList(live, distance, terrainAware)
     }
 
     internal suspend fun pillarEscape(threats: List<Threats.Seen>): Boolean = withCombatCleanup {
@@ -922,13 +932,52 @@ class Combat(
             client.options.releaseMovementKeys()
             return
         }
+        sprint(player, clear, player.horizontalCollision || player.isInWater)
+    }
+
+    private fun sprintFromGroup(player: LocalPlayer, active: List<Entity>, terrainAware: () -> Boolean): Boolean {
+        val offsets = active.map { (it.x - player.x) to (it.z - player.z) }
+        val vec = Threats.fleeVector(offsets) ?: return false
+        if (terrainAware() && inventoryOps.privateSurvivalHelper()) steerRetreat(player, vec, active)
+        else sprintDirection(vec.first, vec.second)
+        return true
+    }
+
+    // Main thread. Include new visible threats beside the escape route, even on a fuse interrupt.
+    private fun steerRetreat(player: LocalPlayer, away: Pair<Double, Double>, active: List<Entity>) {
+        val level = client.level ?: return
+        // Swimming needs the existing jump-to-surface behavior. Dry-ground clearance
+        // deliberately rejects all fluid and would leave a swimmer stationary.
+        if (player.isInWater) return sprintDirection(away.first, away.second)
+        val nearby = level.getEntitiesOfClass(Mob::class.java, player.boundingBox.inflate(CombatTactics.CREEPER_SAFE)) {
+            it !in active && it.isAlive && (it is Monster || it.type.category == MobCategory.MONSTER) &&
+                player.hasLineOfSight(it)
+        }
+        val offsets = (active + nearby).map { (it.x - player.x) to (it.z - player.z) }
+        val clear = RetreatSteering.choose(
+            player.x, player.blockPosition().y, player.z, player.bbWidth / 2.0, away, offsets,
+        ) { pos ->
+            if (!level.isLoaded(pos)) return@choose Cell.BLOCKED
+            val state = level.getBlockState(pos)
+            when {
+                !state.fluidState.isEmpty || state.block in RETREAT_HAZARDS -> Cell.BLOCKED
+                state.isAir || state.getCollisionShape(level, pos).isEmpty -> Cell.OPEN
+                state.isFaceSturdy(level, pos, Direction.UP) -> Cell.SUPPORT
+                else -> Cell.BLOCKED
+            }
+        }
+        if (clear == null) client.options.releaseMovementKeys()
+        else sprint(player, clear, jump = false)
+    }
+
+    private fun sprint(player: LocalPlayer, clear: Pair<Double, Double>, jump: Boolean) {
         player.yRot = yawToward(clear.first, clear.second)
         client.options.keyUp.isDown = true
         client.options.keyDown.isDown = false
         client.options.keyLeft.isDown = false
         client.options.keyRight.isDown = false
         client.options.keySprint.isDown = true
-        client.options.keyJump.isDown = player.horizontalCollision || player.isInWater
+        client.options.keyJump.isDown = jump
     }
 
     private fun safeStep(dx: Double, dz: Double): Boolean {
@@ -956,7 +1005,9 @@ class Combat(
         client.options.keyRight.isDown = left == false
     }
 
-    private suspend fun fleeManualList(threats: List<Entity>, distance: Int): String {
+    private suspend fun fleeManualList(
+        threats: List<Entity>, distance: Int, terrainAware: () -> Boolean,
+    ): String {
         val player = client.player ?: return "Not connected"
         val targetDistSq = distance.toDouble() * distance
         val startTime = System.currentTimeMillis()
@@ -965,10 +1016,7 @@ class Combat(
                 if (player.isDeadOrDying) return@onMainThread true
                 val active = threats.filter { !it.isRemoved && (it !is LivingEntity || it.isAlive) }
                 if (active.isEmpty() || active.all { player.distanceToSqr(it) >= targetDistSq }) return@onMainThread true
-                val offsets = active.map { (it.x - player.x) to (it.z - player.z) }
-                val vec = Threats.fleeVector(offsets) ?: return@onMainThread true
-                sprintDirection(vec.first, vec.second)
-                false
+                !sprintFromGroup(player, active, terrainAware)
             }
             if (escaped) return "Escaped"
             delay(50)
@@ -1005,6 +1053,11 @@ class Combat(
 
     private companion object {
         val SHIELD: Identifier = Identifier.parse("shield")
+        val RETREAT_HAZARDS = setOf(
+            Blocks.FIRE, Blocks.SOUL_FIRE, Blocks.CAMPFIRE, Blocks.SOUL_CAMPFIRE, Blocks.MAGMA_BLOCK,
+            Blocks.CACTUS, Blocks.SWEET_BERRY_BUSH, Blocks.WITHER_ROSE, Blocks.POWDER_SNOW,
+            Blocks.COBWEB, Blocks.POINTED_DRIPSTONE,
+        )
         const val EAT_CLEARANCE_SQ = 36.0
         const val DIRECT_APPROACH_DIST = 6.0
         const val REASSESS_MS = 250L
