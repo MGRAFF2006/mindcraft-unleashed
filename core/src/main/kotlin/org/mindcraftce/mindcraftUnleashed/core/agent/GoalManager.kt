@@ -44,7 +44,7 @@ class GoalManager {
 
     @Synchronized internal fun beginDeathCheck(counts: Map<String, Int>, gear: EnchantedGear?): Boolean {
         val items = inventory ?: return false
-        val goal = getActiveGoal() ?: delivered?.takeIf { it.status == GoalStatus.COMPLETED } ?: return false
+        val goal = getActiveGoal() ?: delivered ?: return false
         val proof = checking?.takeIf { it.root === goal } ?: DeathHoldings(goal)
         proof.observe(items, counts, gear)
         checking = proof
@@ -90,7 +90,6 @@ class GoalManager {
         if (getGoal(root.id) !== root) return
         val gear = enchantedGear?.invoke()
         fun visit(goal: Goal): Boolean {
-            if (goal.status == GoalStatus.FAILED) return false
             val affected = proof.lost(goal, items, counts, gear)
             var changed = affected
             for (child in goal.subGoals) if (visit(child)) changed = true

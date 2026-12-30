@@ -143,6 +143,37 @@ class InventoryGoalsTest {
         assertEquals(GoalStatus.ACTIVE, expedition.status)
     }
 
+    @Test fun losingRecoveredChildAgainWhileItsParentIsStillMissing() {
+        for (rootDelivery in listOf(true, false)) {
+            goals.clear()
+            bag = mapOf(sword to 1, diamond to 3)
+            val kit = if (rootDelivery) goals.addGoal("Get a diamond sword")
+                else goals.addSubGoal(goals.addGoal("Prepare for a trip").id, "Get a diamond sword")!!
+            val supplies = goals.addSubGoal(kit.id, "Get 3 diamonds")!!
+            assertTrue(goals.completeGoal(kit.id))
+            fun dieWithRemaining(items: Map<String, Int>) {
+                assertTrue(goals.beginDeathCheck(bag, gear))
+                bag = items
+                goals.afterDeath(bag)
+                goals.checkAutomaticGoals { false }
+            }
+            dieWithRemaining(emptyMap())
+            bag = mapOf(diamond to 3)
+            goals.checkAutomaticGoals { false }
+            assertEquals(GoalStatus.COMPLETED, supplies.status)
+            assertEquals(GoalStatus.FAILED, kit.status)
+            dieWithRemaining(emptyMap())
+            bag = mapOf(sword to 1)
+            goals.checkAutomaticGoals { false }
+            assertEquals(GoalStatus.FAILED, supplies.status)
+            assertEquals(GoalStatus.FAILED, kit.status)
+            bag = bag + (diamond to 3)
+            goals.checkAutomaticGoals { false }
+            assertEquals(GoalStatus.COMPLETED, kit.status)
+            assertEquals(GoalStatus.COMPLETED, supplies.status)
+        }
+    }
+
     @Test fun losingASpareAfterStoringTheEnchantedSetDoesNotFailTheSet() {
         val delivery = goals.addGoal("Obtain full enchanted diamond equipment")
         gear = fullSet()
