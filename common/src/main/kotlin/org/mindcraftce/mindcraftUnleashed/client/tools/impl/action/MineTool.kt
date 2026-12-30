@@ -94,7 +94,7 @@ object MineTool : TypedTool {
         val world = agent.client.level ?: return@onMainThread null
         logAdvice(logs, { PickupRoutes.hasRoom(player, BuiltInRegistries.ITEM.getValue(it).defaultInstance) }) {
             world.getEntitiesOfClass(ItemEntity::class.java, player.boundingBox.inflate(DROP_RADIUS)).any {
-                it.isAlive && BuiltInRegistries.ITEM.getKey(it.item.item) in logs &&
+                it.isAlive && agent.worldReader.canSee(it) && BuiltInRegistries.ITEM.getKey(it.item.item) in logs &&
                     it.distanceToSqr(player) <= DROP_RADIUS * DROP_RADIUS
             }
         }
@@ -121,7 +121,7 @@ object MineTool : TypedTool {
         val world = agent.client.level ?: return@onMainThread null
         if (PickupRoutes.hasRoom(player, Items.DIAMOND.defaultInstance)) return@onMainThread null
         val loose = world.getEntitiesOfClass(ItemEntity::class.java, player.boundingBox.inflate(DROP_RADIUS)).any {
-            it.isAlive && it.item.item == Items.DIAMOND && it.distanceToSqr(player) <= DROP_RADIUS * DROP_RADIUS
+            it.isAlive && agent.worldReader.canSee(it) && it.item.item == Items.DIAMOND && it.distanceToSqr(player) <= DROP_RADIUS * DROP_RADIUS
         }
         val roomForOre = blocks.any {
             val ore = BuiltInRegistries.ITEM.getValue(Identifier.parse(it))
@@ -180,12 +180,15 @@ object MineTool : TypedTool {
         val dimension = agent.currentDimension()
         val guard = agent.navigation.hazardAborts
         guard.recentMineAbort(blockNames, dimension, player.blockPosition())?.let { abort ->
-            if (guard.tryInPlaceOnce(abort, player.blockPosition())) {
+            if (!agent.fairPlay && guard.tryInPlaceOnce(abort, player.blockPosition())) {
                 ReachableLog.harvest(agent, blockNames, count)?.let { return it }
             }
             val reason = "Mining ${blockNames.joinToString("/")} already stalled here. ${abort.detail}"
             return ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
         }
+        // Obtain also enters here. Do not start a Baritone mine, even as a fallback.
+        if (agent.fairPlay) return SightMining.mine(agent, blockNames, count, breakPlaced)
+
         if (!breakPlaced && count > 0 && blockNames.singleOrNull()?.let(Identifier::tryParse) == OBSIDIAN)
             mineObsidianFloor(agent, count)?.let { return it }
 
