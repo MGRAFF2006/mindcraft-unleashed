@@ -36,6 +36,15 @@ internal object RetreatSteering {
         val angle = Math.toRadians(it * 22.5)
         cos(angle) to sin(angle)
     }
+    private val axes = listOf(1.0 to 0.0, -1.0 to 0.0, 0.0 to 1.0, 0.0 to -1.0)
+
+    private fun headings(away: Pair<Double, Double>) = sequence {
+        val (x, z) = away
+        for ((c, s) in angles) yield((x * c - z * s) to (x * s + z * c))
+        // An off-centre threat can point every rotated heading into a corridor wall.
+        // Include exact grid directions in the same forward half-plane.
+        for (axis in axes) if (axis.first * x + axis.second * z >= 0.0) yield(axis)
+    }
 
     fun choose(
         x: Double, y: Double, z: Double, halfWidth: Double,
@@ -154,9 +163,7 @@ internal object RetreatSteering {
         var best: Course? = null
         var bestLane = Lane.BLOCKED
         var bestClearance = -1.0
-        heading@ for ((c, s) in angles) {
-            val dx = away.first * c - away.second * s
-            val dz = away.first * s + away.second * c
+        heading@ for ((dx, dz) in headings(away)) {
             // Maximize the closest pass if every course enters melee range.
             // Even then, never close on a live fuse.
             var clearance = 3.0

@@ -203,6 +203,48 @@ class RetreatSteeringTest {
         }
     }
 
+    private fun corridor(
+        rise: Int, alongX: Boolean, sign: Int, offset: Double, secondFuse: Boolean = false,
+        hazard: Boolean = false,
+    ): RetreatSteering.Course? {
+        val threat = if (alongX) Threat(-2.0 * sign, offset, true) else Threat(offset, -2.0 * sign, true)
+        val ahead = if (alongX) Threat(2.0 * sign, 0.0, true) else Threat(0.0, 2.0 * sign, true)
+        return RetreatSteering.choose(
+            if (alongX) 0.5 else 0.35, 64.0, if (alongX) 0.35 else 0.5, 0.3,
+            listOf(threat), if (secondFuse) listOf(ahead) else emptyList(),
+        ) { pos ->
+            val length = sign * (if (alongX) pos.x else pos.z)
+            val width = if (alongX) pos.z else pos.x
+            val top = 64 + (if (length >= 1) rise else 0) + (if (length >= 3) rise else 0)
+            when {
+                width != 0 || (hazard && length == 1) -> Cell.BLOCKED
+                pos.y < top -> Cell.SUPPORT
+                else -> Cell.OPEN
+            }
+        }
+    }
+
+    @Test fun offCentreFuseDoesNotHideTheOnlyStraightEscape() {
+        for (alongX in listOf(true, false)) for (sign in listOf(1, -1)) {
+            for (rise in listOf(0, 1, -1)) for (offset in listOf(0.3, -0.3, 0.15)) {
+                val escape = requireNotNull(corridor(rise, alongX, sign, offset)) {
+                    "No escape alongX=$alongX sign=$sign rise=$rise offset=$offset"
+                }
+                val (dx, dz) = escape.direction
+                assertEquals(sign.toDouble(), if (alongX) dx else dz, 1e-6)
+                assertEquals(0.0, if (alongX) dz else dx, 1e-6)
+                assertEquals(rise > 0, escape.jump)
+            }
+        }
+    }
+
+    @Test fun straightEscapeStillRequiresSafeGroundAndFuseClearance() {
+        for (rise in listOf(0, 1, -1)) {
+            assertNull(corridor(rise, true, 1, 0.3, secondFuse = true))
+            assertNull(corridor(rise, true, 1, 0.3, hazard = true))
+        }
+    }
+
     @Test fun escapesAlongTwoDryStepsWithoutJumpingOnTheDescent() {
         for (rise in listOf(-1, 1)) {
             val escape = requireNotNull(stairs(rise))
