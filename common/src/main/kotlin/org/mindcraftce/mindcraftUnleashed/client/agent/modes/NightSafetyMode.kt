@@ -230,6 +230,11 @@ class NightSafetyMode : Mode {
 
     // Only spend a planning gap on a site we can actually enclose. No navigation or
     // request for resources. A threatened, wet or occupied player keeps existing control.
+    private fun canEnclose(agent: Agent) = NightCover.canEnclose(
+        agent.config.behavior.baritoneAllowPlace, agent.config.behavior.baritoneAllowBreak,
+        agent.navigation.canBreakOut(),
+    ) && !agent.assists.paused(SurvivalAssists.Feature.BUILD)
+
     private fun quickCover(agent: Agent, ctx: NightContext): Cover? {
         val player = agent.client.player ?: return null
         val world = agent.client.level ?: return null
@@ -247,6 +252,7 @@ class NightSafetyMode : Mode {
         val previous = lastCover?.takeIf { it.player === player && it.day == day }
         val stock = ShelterTool.quickStock(agent)
         if (!NightCover.canRetry(previous?.at, here, previous?.stock ?: 0, stock)) return null
+        if (!canEnclose(agent)) return null
         val plan = ShelterTool.quickPlan(agent) ?: return null
         // Let ordinary dusk handling use a bed or an established shelter first.
         if (failedShelter == null && (nearestKnownShelter(agent, here) != null || SleepTool.hasBed(agent))) return null
@@ -264,8 +270,8 @@ class NightSafetyMode : Mode {
             agent.config.behavior.fastMacros && isEnabled(agent.config.behavior) &&
             !agent.assists.paused(SurvivalAssists.Feature.BUILD) && agent.client.currentScreen() == null &&
             player.containerMenu === player.inventoryMenu && player.inventoryMenu.carried.isEmpty &&
-            !player.isUsingItem && !agent.physicalInput() && agent.config.behavior.baritoneAllowPlace &&
-            (cover.plan !is ShelterPlanner.Plan.Pocket || (agent.config.behavior.baritoneAllowBreak && !agent.fairPlay))
+            !player.isUsingItem && !agent.physicalInput() && canEnclose(agent) &&
+            (cover.plan !is ShelterPlanner.Plan.Pocket || !agent.fairPlay)
         val ticket = onMainThread {
             if (!current() || readContext(agent)?.let { quickCover(agent, it) } != cover) return@onMainThread null
             val reserved = agent.actionManager.reserveIdle() ?: return@onMainThread null
@@ -384,6 +390,7 @@ class NightSafetyMode : Mode {
             if (safeNow) return
         }
 
+        if (onMainThread { agent.inventoryOps.privateSurvivalHelper() && !canEnclose(agent) }) return
         val result = agent.actionManager.execute(ShelterTool, emptyMap())
         if (NightSchedule.shelterFailed(result.text)) onMainThread {
             // The reflex may have stopped the directive while leaving the helper goal active.
@@ -395,6 +402,7 @@ class NightSafetyMode : Mode {
 
     private fun retryDue(agent: Agent, ctx: NightContext, processing: Boolean = agent.isProcessing): Boolean {
         val failed = failedShelter ?: return false
+        if (!canEnclose(agent)) return false
         val player = agent.client.player ?: return false
         val world = agent.client.level ?: return false
         if (player !== failed.player || player.isDeadOrDying) {

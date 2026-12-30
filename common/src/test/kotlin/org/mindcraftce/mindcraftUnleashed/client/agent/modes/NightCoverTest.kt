@@ -61,6 +61,15 @@ class NightCoverTest {
         assertTrue(ShelterPlanner.quick(feet, soil, stock(slots + (35 to 2)), -64, true) is ShelterPlanner.Plan.Pocket)
     }
 
+    @Test fun enoughPlanksDoNotPermitSealingTheOnlyExit() {
+        val surface = { p: BlockPos -> if (p.y < feet.y) Cell.HARD else Cell.AIR }
+        assertTrue(ShelterPlanner.quick(feet, surface, 10, -64, false) is ShelterPlanner.Plan.Walls)
+        assertFalse(NightCover.canEnclose(allowPlace = true, allowBreak = false, canBreakOut = true))
+        assertFalse(NightCover.canEnclose(allowPlace = true, allowBreak = true, canBreakOut = false))
+        assertFalse(NightCover.canEnclose(allowPlace = false, allowBreak = true, canBreakOut = true))
+        assertTrue(NightCover.canEnclose(allowPlace = true, allowBreak = true, canBreakOut = true))
+    }
+
     @Test fun roofNeedsAnAnchorAndEveryStepHasSupport() {
         val surface = { p: BlockPos -> if (p.y < feet.y) Cell.HARD else Cell.AIR }
         fun plan(n: Int) = ShelterPlanner.quick(feet, surface, n, -64, false)

@@ -133,6 +133,9 @@ class Navigation @JvmOverloads constructor(
 
     val isAvailable: Boolean get() = baritone != null
 
+    internal fun canBreakOut() = isAvailable && runCatching { BaritoneAPI.getSettings().allowBreak.value == true }
+        .getOrDefault(false)
+
     @Volatile var maxTravelBlocks: Int = DEFAULT_MAX_TRAVEL_BLOCKS
 
     @Volatile private var activeDeferred: CompletableDeferred<PathOutcome>? = null

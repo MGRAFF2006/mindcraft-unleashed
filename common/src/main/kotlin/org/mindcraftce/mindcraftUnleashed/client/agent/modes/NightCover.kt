@@ -4,6 +4,10 @@ import net.minecraft.core.BlockPos
 
 /** Planning isn't protection. Take an idle gap to get under cover before the next attack. */
 internal object NightCover {
+    // Even a walls-only shelter needs a way out in the morning.
+    fun canEnclose(allowPlace: Boolean, allowBreak: Boolean, canBreakOut: Boolean) =
+        allowPlace && allowBreak && canBreakOut
+
     fun idleGap(now: Long, since: Long?) = since != null && now - since >= 2_000L
 
     fun vulnerable(ctx: NightContext, skyLight: Int, idle: Boolean): Boolean {
