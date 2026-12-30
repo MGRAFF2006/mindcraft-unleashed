@@ -120,6 +120,9 @@ object ApiRoutes {
                 }
             }
             goal.progressLog.lastOrNull()?.let { put("lastProgress", it) }
+            if (goal.status == GoalStatus.ACTIVE) putJsonArray("recentProgress") {
+                goal.progressLog.takeLast(4).forEach { add(it) }
+            }
         }
     }
 

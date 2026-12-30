@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { Activity as Pulse, FileClock, Map, MessageCircle, Target, PanelLeft, PanelRight, Pause, Play, Settings, SlidersHorizontal, Square, UserRound, X } from 'lucide-react'
+import { Activity as Pulse, FileClock, Map, ArrowLeft, ChevronDown, Menu, Pause, Play, Settings, SlidersHorizontal, Square, UserRound, X } from 'lucide-react'
 import { request, usePoll, useStream } from './api.js'
 import { Activity, Intervention } from './Activity.jsx'
 import { Inspector } from './Inspector.jsx'
@@ -10,13 +10,13 @@ import './deck.css'
 
 function Brand() {
   return <div className="brand">
-    <svg width="26" height="28" viewBox="0 0 26 28" aria-hidden="true">
+    <svg width="23" height="25" viewBox="0 0 26 28" aria-hidden="true">
       <path fill="#bce6ad" d="M1 7 13 1 25 7 13 13Z"/>
       <path fill="#82b594" d="M1 9 13 15V27L1 21Z"/>
       <path fill="#548773" d="M15 15 25 10V21L15 26Z"/>
       <path fill="#46665a" d="M4 13 8 15V19L4 17ZM9 20 12 21.5V25L9 23.5Z"/>
     </svg>
-    Mindcraft
+    <span>Mindcraft</span>
   </div>
 }
 
@@ -31,24 +31,66 @@ function useCompact() {
   return compact
 }
 
-function Progress({ status, goal }) {
+// Keep free-form notes intact. Only shorten known task receipts.
+function progressNote(entry) {
+  const gains = entry.match(/^obtain: obtain [a-z0-9_]+ x[0-9]+: SUCCESS\. Inventory gains: (.+)$/)
+  if (gains) return 'Obtained ' + gains[1].replaceAll('_', ' ')
+  const mined = entry.match(/^mine: Mined from [a-z0-9_/]+: (.+)$/)
+  if (mined) return 'Mined ' + mined[1].replaceAll('_', ' ')
+  return entry.replace(/^goToYLevel: Reached /, 'Reached ')
+}
+
+function Progress({ status, goal, compact }) {
+  const [expanded, setExpanded] = useState(false)
   const title = goal?.description || status.goal
   const milestones = goal?.subGoals || []
   const objective = status.objective || milestones.find(step => step.status === 'ACTIVE')?.description
   const completed = milestones.filter(step => step.status === 'COMPLETED').length
+  const progress = goal?.recentProgress || (goal?.lastProgress ? [goal.lastProgress] : [])
   if (!title && !objective) return null
-  return <section className="progress column" aria-label="Current work">
-    <div><Target size={16}/><strong title={title || objective}>{title || objective}</strong>
+  const open = !compact || expanded
+  const heading = title || objective
+  const split = heading.length > 100 ? heading.search(/(?<=[^0-9][.!?])\s|\n/) : -1
+  return <section className={'progress column' + (compact ? ' condensed' : '')} aria-label="Current work">
+    <div className="progress-heading">
+      <span>{title ? 'Current goal' : 'Current task'}</span>
       {milestones.length > 0 && <span>{completed} / {milestones.length} done</span>}
+      {compact && <button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {expanded ? 'Less' : 'Details'}<ChevronDown size={14}/>
+      </button>}
     </div>
-    {title && objective && title !== objective && <p title={objective}><b>Now</b> {objective}</p>}
-    {goal?.lastProgress && <p title={goal.lastProgress}><b>Latest</b> {goal.lastProgress}</p>}
+    <h1 className={open ? '' : 'truncate'}>{open && split > 0 ? heading.slice(0, split) : heading}</h1>
+    {!open && progress.length > 0 && <p className="truncate">{progressNote(progress.at(-1))}</p>}
+    {open && <>
+      {split > 0 && <p>{heading.slice(split).trim()}</p>}
+      {title && objective && title !== objective && <p className="objective">{objective}</p>}
+      {progress.length > 0 && <div className="journal">
+        <h2>Recent progress</h2>
+        <ol>{progress.slice().reverse().map((entry, i) => <li key={i} title={entry}>{progressNote(entry)}</li>)}</ol>
+      </div>}
+    </>}
   </section>
+}
+
+function Navigation({ children, close }) {
+  const dialog = useRef(null)
+  useLayoutEffect(() => {
+    const element = dialog.current
+    element.showModal()
+    return () => element.close()
+  }, [])
+  return <dialog className="navigation" ref={dialog} onCancel={close} aria-label="Navigation"
+    onClick={e => { if (e.target === dialog.current) close() }}>
+    <nav>
+      <div className="nav-head">Menu<button onClick={close} aria-label="Close navigation"><X size={17}/></button></div>
+      {children}
+    </nav>
+  </dialog>
 }
 
 function App() {
   const compact = useCompact()
-  const [nav, setNav] = useState(!compact)
+  const [nav, setNav] = useState(false)
   const [view, setView] = useState(compact ? null : 'Player')
   const [diagnostics, setDiagnostics] = useState(false)
   const [loadedBuild, setLoadedBuild] = useState(null)
@@ -70,13 +112,19 @@ function App() {
   const disabled = !status?.connected || !!statusError || !online
   const pause = status?.paused
   const waiting = status?.intervention
-  const closeNav = () => { if (compact) setNav(false) }
-  const main = () => { plans.select(null); setDiagnostics(false); closeNav() }
+  const covered = compact && !!view
+  const closeNav = () => setNav(false)
+  const showPage = activity => {
+    setDiagnostics(activity)
+    if (compact) setView(null)
+    closeNav()
+  }
+  const main = () => { plans.select(null); showPage(false) }
   const unavailable = disabled || !plans.ready ? 'Wait for the player to connect before running a goal.' :
     waiting ? 'Review the pending action first.' : status.brain_enabled === false ? 'Enable the coordinator to run a goal.' : ''
   const inspect = name => { setView(view === name ? null : name); closeNav() }
   useEffect(() => {
-    setNav(!compact)
+    setNav(false)
     setView(compact ? null : 'Player')
   }, [compact])
   useEffect(() => {
@@ -102,12 +150,11 @@ function App() {
   useEffect(() => {
     const key = e => {
       if (e.key !== 'Escape' || document.querySelector('dialog[open],.modal-back')) return
-      if (compact && nav) setNav(false)
-      else setView(null)
+      setView(null)
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [compact, nav])
+  }, [])
 
   async function control(path) {
     const markBusy = path === 'stop' ? setStopping : setPending
@@ -132,59 +179,66 @@ function App() {
   }
 
   const intervention = waiting && <Intervention key={waiting.id} current={waiting} refresh={refresh} disabled={disabled}/>
+  const back = diagnostics || plans.archived
+  const shortcuts = <>
+    {[[UserRound,'Player'], [Map,'World']].map(([Icon,name]) =>
+      <button className="nav-row" key={name} aria-pressed={view === name} onClick={() => inspect(name)}><Icon size={16}/>{name}</button>)}
+    <button className="nav-row" aria-current={diagnostics ? 'page' : undefined}
+      onClick={() => { plans.select(null); showPage(true) }}><Pulse size={16}/>Activity</button>
+  </>
   return <div className="deck">
-    {compact && (nav || view) && <button className="shade" aria-label="Dismiss panel" onClick={() => { setNav(false); setView(null) }}/>}
-    {nav && <nav aria-label="Navigation">
-      <div className="nav-head"><Brand/>{compact && <button onClick={closeNav} aria-label="Close navigation"><X size={17}/></button>}</div>
-      <button className="nav-row" aria-current={!plans.archived && !diagnostics ? 'page' : undefined} onClick={main}>
-        <MessageCircle size={16}/>Conversation{waiting && <span className="notice" aria-hidden="true"/>}
-      </button>
-      {[[UserRound,'Player'], [Map,'World']].map(([Icon,name]) =>
-        <button className="nav-row" key={name} aria-pressed={view === name} onClick={() => inspect(name)}><Icon size={16}/>{name}</button>)}
-      <PlansNav plans={plans} onSelect={() => { setDiagnostics(false); closeNav() }}/>
-      <div className="tools">
-        <button className="nav-row" aria-current={diagnostics ? 'page' : undefined}
-          onClick={() => { main(); setDiagnostics(true) }}><Pulse size={16}/>Activity</button>
-        {[[SlidersHorizontal,'Behavior'], [FileClock,'Session']].map(([Icon,name]) =>
-          <button className="nav-row" key={name} aria-pressed={view === name} onClick={() => inspect(name)}><Icon size={16}/>{name}</button>)}
-        <button className="nav-row" onClick={() => { closeNav(); setSettings(true) }}><Settings size={16}/>Settings</button>
-        {loadedBuild && <div className="build" title={loadedBuild}>Build {loadedBuild.slice(0, 7)}</div>}
-      </div>
-    </nav>}
-    <main>
-      <header>
-        <button className="icon" aria-label="Toggle navigation" title="Toggle navigation" onClick={() => setNav(!nav)}><PanelLeft size={17}/></button>
-        <h1>{plans.archived?.title || (diagnostics ? 'Activity' : 'Conversation')}</h1>
-        <span className={'state ' + (!disabled && !pause ? 'live' : '')}>
-          {!online || statusError ? 'Reconnecting' : !status?.connected ? 'Out of world' : pause ? 'Paused' : 'Live'}
-        </span>
-        <div className="controls">
-          <button disabled={pending || disabled} onClick={() => control(pause ? 'brain/unpause?id=' + encodeURIComponent(waiting?.id || '') : 'brain/pause')}
-            title={pause ? 'Continue all actions, including the pending action' : 'Pause before the next tool call'}>
+    <header>
+      <Brand/>
+      <span className={'state ' + (!disabled && !pause ? 'live' : '')}>
+        {!online || statusError ? 'Reconnecting' : !status?.connected ? 'Out of world' : pause ? (status.action && status.action !== 'idle' ? 'Pausing' : 'Paused') : 'Live'}
+      </span>
+      <div className="controls">
+        {waiting ? <button disabled={!covered} onClick={() => setView(null)}>Review</button> :
+          <button disabled={pending || disabled} onClick={() => control(pause ? 'brain/unpause?id=' : 'brain/pause')}
+            title={pause ? 'Continue actions' : 'Pause before the next tool call'}>
             {pause ? <Play size={14}/> : <Pause size={14}/>}{pause ? 'Resume' : 'Pause'}
-          </button>
-          <button className="stop" disabled={stopping} onClick={() => control('stop')}><Square size={13}/>Stop</button>
-          <button className="icon" title="Toggle player panel" aria-label="Toggle player panel" onClick={() => setView(view ? null : 'Player')}><PanelRight size={17}/></button>
-        </div>
-      </header>
-      {(error || statusError || (online && status && !status.connected)) &&
-        <div className="banner" role="alert">{error || statusError || 'Player is out of world.'}</div>}
-      {diagnostics ? <>
-        {historyError && <div className="banner" role="alert">Activity history unavailable</div>}
-        <div className="feed-head column">
-          <strong>Tools and events</strong>
-          <button aria-pressed={detail} onClick={() => setDetail(!detail)}>{detail ? 'Hide details' : 'Show details'}</button>
-        </div>
-        <Activity events={events} player={player} busy={status?.is_processing && !waiting && !disabled} detailed={detail} recording={training?.recording}/>
-        {intervention}
-      </> : <>
-        {!plans.archived && status?.connected && <Progress status={status} goal={goal}/>}
-        <PlanView key={JSON.stringify([status?.name, scope, plans.archived?.id])} plans={plans} onRun={runGoal}
-          unavailable={unavailable} currentGoal={goal?.description || status?.goal} intervention={intervention}/>
-      </>}
-    </main>
-    {view && <Inspector view={view} close={() => setView(null)} status={status} config={config} refresh={loadConfig}
-      goalError={statusError} disabled={disabled} events={events} training={training} setShare={setShare} openPack={() => setPack(true)}/>}
+          </button>}
+        <button className="stop" disabled={stopping} onClick={() => control('stop')}><Square size={13}/>Stop</button>
+      </div>
+      {!compact && shortcuts}
+      <button className="icon" aria-label="Toggle navigation" title="Menu" aria-haspopup="dialog" onClick={() => setNav(true)}><Menu size={18}/></button>
+    </header>
+    {nav && <Navigation close={closeNav}>
+      {compact && shortcuts}
+      <PlansNav plans={plans} onSelect={() => showPage(false)}/>
+      {[[SlidersHorizontal,'Behavior'], [FileClock,'Session']].map(([Icon,name]) =>
+        <button className="nav-row" key={name} aria-pressed={view === name} onClick={() => inspect(name)}><Icon size={16}/>{name}</button>)}
+      <button className="nav-row" onClick={() => { closeNav(); setSettings(true) }}><Settings size={16}/>Settings</button>
+      {loadedBuild && <div className="build" title={loadedBuild}>Build {loadedBuild.slice(0, 7)}</div>}
+    </Navigation>}
+    {(error || statusError || (online && status && !status.connected)) &&
+      <div className="banner" role="alert">{error || statusError || 'Player is out of world.'}</div>}
+    <div className="workspace">
+      {covered && <button className="shade" aria-label="Dismiss panel" onClick={() => setView(null)}/>}
+      <main aria-hidden={covered} inert={covered ? '' : undefined}>
+        {back && <div className="back column">
+          <button onClick={main}><ArrowLeft size={15}/> Conversation</button>
+          <h1>{plans.archived?.title || 'Activity'}</h1>
+        </div>}
+        {diagnostics ? <>
+          {historyError && <div className="banner" role="alert">Activity history unavailable</div>}
+          <div className="feed-head column">
+            <strong>Tools and events</strong>
+            <button aria-pressed={detail} onClick={() => setDetail(!detail)}>{detail ? 'Hide details' : 'Show details'}</button>
+          </div>
+          <Activity events={events} player={player} busy={status?.is_processing && !waiting && !disabled} detailed={detail} recording={training?.recording}/>
+          {intervention}
+        </> : <>
+          <PlanView key={JSON.stringify([status?.name, scope, plans.archived?.id])} plans={plans} onRun={runGoal}
+            progress={status?.connected && (goal || status.goal || status.objective) &&
+              <Progress key={goal?.id || status.goal} status={status} goal={goal}
+                compact={!!plans.conversation.messages.length || !!plans.pending || !!waiting}/>}
+            unavailable={unavailable} currentGoal={goal?.description || status?.goal} intervention={intervention}/>
+        </>}
+      </main>
+      {view && <Inspector view={view} close={() => setView(null)} status={status} config={config} refresh={loadConfig}
+        goalError={statusError} disabled={disabled} events={events} training={training} setShare={setShare} openPack={() => setPack(true)}/>}
+    </div>
     <SettingsModal open={settings} onClose={() => setSettings(false)} onSaved={loadConfig}/>
     {share && <ShareModal mode={share} onClose={() => setShare(null)} onChanged={loadTraining}/>}
     {pack && <PackDevModal onClose={() => setPack(false)} onChanged={() => {}}/>}

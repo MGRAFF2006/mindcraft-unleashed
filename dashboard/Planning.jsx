@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
-  Archive, ArrowUp, ChevronDown, FileText, LoaderCircle, MessageCircle, Play, Trash2,
+  Archive, CornerDownLeft, ChevronDown, FileText, LoaderCircle, Play, Trash2,
 } from "lucide-react";
 import { apiFetch, request } from "./api.js";
 import "./planning.css";
@@ -250,7 +250,7 @@ function PlanDialog({ plans, action, onClose, onRun, unavailable, currentGoal })
           <p>Remove these messages and the draft from this browser. The player’s goals and memory stay intact.</p>
         ) : (
           <>
-            <p>Only this text goes to the coordinator. It plans the work and lets the player choose how to do it.</p>
+            <p>Only this text will be sent as the goal.</p>
             {currentGoal && value.trim() !== currentGoal && <p>The current goal will pause with its progress saved.</p>}
             <textarea aria-label="Goal" value={value} onChange={event => setValue(event.target.value)} disabled={busy}/>
             {value.trim().length > GOAL_LIMIT && <p role="alert">Shorten the goal to {GOAL_LIMIT} characters or fewer.</p>}
@@ -270,7 +270,7 @@ function PlanDialog({ plans, action, onClose, onRun, unavailable, currentGoal })
   );
 }
 
-export function PlanView({ plans, onRun, unavailable, currentGoal, intervention }) {
+export function PlanView({ plans, onRun, unavailable, currentGoal, intervention, progress }) {
   const { archived, conversation, pending, error } = plans;
   const active = archived || conversation;
   const [action, setAction] = useState(null);
@@ -291,7 +291,8 @@ export function PlanView({ plans, onRun, unavailable, currentGoal, intervention 
 
   return (
     <section className="plan-view" aria-label="Operator conversation">
-      <div className="plan-bar">
+      {!archived && progress}
+      {(archived || !emptyThread || active.draft || plans.temporary) && <div className="plan-bar">
         {archived ? <><Archive size={15}/> Archived plan</> :
           <span>{plans.temporary ? "Browser storage unavailable. Changes may be lost." :
             plans.ready ? "Saved in this browser" : "Join a world to open its conversation."}</span>}
@@ -299,13 +300,12 @@ export function PlanView({ plans, onRun, unavailable, currentGoal, intervention 
           disabled={!!pending || (!archived && emptyThread && !active.draft)} onClick={() => setAction({ remove: true })}>
           <Trash2 size={15}/>
         </button>
-      </div>
+      </div>}
       <div className="plan-history" ref={thread} role="log" aria-label="Conversation messages">
-        {emptyThread && !archived && (
+        {emptyThread && !archived && !progress && plans.ready && (
           <div className="plan-start">
-            <MessageCircle size={28} strokeWidth={1.6}/>
-            <h2>What should we work on?</h2>
-            <p>Discuss an idea or give the player a goal. You can review and edit the goal before anything starts.</p>
+            <h2>No active goal</h2>
+            <p>Write a goal below and review it before starting, or use Discuss to ask a question.</p>
           </div>
         )}
         {active.messages.map((message, index) => message.role === "user" ? (
@@ -314,7 +314,7 @@ export function PlanView({ plans, onRun, unavailable, currentGoal, intervention 
           <div className="plan-byline" key={index}><Play size={14}/>{message.content}</div>
         ) : (
           <article key={index} className="plan-reply">
-            <div className="plan-byline"><MessageCircle size={16}/> {archived ? "Planner" : "Coordinator"}</div>
+            <div className="plan-byline">{archived ? "Planner" : "Coordinator"}</div>
             <div>{message.content}</div>
             <button disabled={!!pending} onClick={() => setAction({ text: message.content, source: conversation })}>
               Review goal <Play size={14}/>
@@ -333,7 +333,7 @@ export function PlanView({ plans, onRun, unavailable, currentGoal, intervention 
       {intervention || (!archived && <div className="plan-bottom">
         {error && <p role="alert">{error}</p>}
         <div className="plan-composer">
-          <textarea rows={2} placeholder="Ask a question or describe a goal…" aria-label="Message"
+          <textarea rows={1} placeholder={plans.ready ? "Goal or question…" : "Join a world to start"} aria-label="Message"
             maxLength={32000} disabled={!!waiting || !plans.ready} value={waiting ? "" : active.draft}
             onChange={event => plans.edit(event.target.value)}
             onKeyDown={event => {
@@ -343,13 +343,13 @@ export function PlanView({ plans, onRun, unavailable, currentGoal, intervention 
               }
             }}/>
           <div className="plan-actions">
-            <span>{shortened ? "Discuss uses recent messages only" : "Discuss won’t start work"}</span>
+            {shortened && <span>Discuss uses recent messages only</span>}
             {waiting ? <button onClick={plans.cancel}>Cancel request</button> : <>
               <button disabled={!active.draft.trim()} onClick={() => setAction({ text: active.draft, source: conversation, fromDraft: true })}>
                 Review goal <Play size={14}/>
               </button>
               <button className="plan-submit" disabled={!active.draft.trim() || !plans.ready} onClick={plans.ask}>
-                {error ? "Retry" : "Discuss"} <ArrowUp size={15}/>
+                {error ? "Retry" : "Discuss"} <CornerDownLeft size={15}/>
               </button>
             </>}
           </div>

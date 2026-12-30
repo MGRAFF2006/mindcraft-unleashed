@@ -60,15 +60,23 @@ function Landscape({ night }) {
   </svg>
 }
 
+function playerActivity(status) {
+  if (!status?.connected) return 'Out of world'
+  if (status.action === 'goToYLevel') return 'Changing depth'
+  if (status.action === 'mine') return 'Mining'
+  if (status.action && status.action !== 'idle') {
+    return clean(status.action).replace(/([a-z])([A-Z])/g, '$1 $2')
+  }
+  if (status.paused) return 'Paused'
+  return status.planning ? 'Planning' : status.is_processing ? 'Working' : 'Idle'
+}
+
 function Player({ status }) {
   const night = /night|dusk/i.test(status.time)
   const Light = night ? Moon : Sun
-  const activity = status.action && status.action !== 'idle' ? clean(status.action) :
-    status.planning ? 'Planning' : status.is_processing ? 'Working' : 'Idle'
   return <section className="player">
-    <Landscape night={night}/>
-    <div className="player-name"><strong>{status.name}</strong><span>{status.connected ? activity : 'Out of world'}</span></div>
     {status.connected && <>
+      <Landscape night={night}/>
       <div className="vitals">
         <div><Heart size={15} fill="currentColor"/> Health <b>{Math.round(status.health)} / {status.max_health}</b>
           <progress aria-label="Health" value={status.health} max={status.max_health || 20}/></div>
@@ -147,7 +155,11 @@ export function Inspector({ view, close, status, config, refresh, goalError, dis
   const calls = events.filter(e => e.type === 'llm_response')
   const tokens = calls.reduce((sum,e) => sum + Number(e.data.prompt_tokens || 0) + Number(e.data.completion_tokens || 0), 0)
   return <aside className="inspector" aria-label={view}>
-    <div className="inspector-head"><strong>{view}</strong><button aria-label="Close panel" onClick={close}><X size={16}/></button></div>
+    <div className="inspector-head">
+      <strong>{view === 'Player' && status?.name ? status.name : view}</strong>
+      {view === 'Player' && status && <span>{playerActivity(status)}</span>}
+      <button aria-label="Close panel" onClick={close}><X size={16}/></button>
+    </div>
     <div className="inspect-body">
       {view === 'Player' && <>
         {status && <Player status={status}/>}

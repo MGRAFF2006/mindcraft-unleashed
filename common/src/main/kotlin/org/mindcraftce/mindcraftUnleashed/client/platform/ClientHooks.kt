@@ -187,7 +187,7 @@ object ClientHooks {
     fun openOperator(client: Minecraft) = OperatorScreen.open(client, agent)
 
     fun onHudToggle() {
-        HudManager.visible = !HudManager.visible
+        HudManager.display.toggle()
     }
 
     fun renderHud(ctx: GuiGraphicsExtractor) {
