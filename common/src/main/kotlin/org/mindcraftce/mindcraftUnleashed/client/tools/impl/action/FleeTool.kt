@@ -48,7 +48,8 @@ object FleeTool : TypedTool {
         }
         val interrupted = ToolResult.cancelled("Player or world changed while fleeing.")
         if (onMainThread { unavailable() }) return interrupted
-        checkDistance(type, distance, target?.second, attempted = false, uncertain = agent.fairPlay && target == null)?.let { return it }
+        val uncertain = agent.fairPlay && (target == null || onMainThread { separationUnverified() })
+        checkDistance(type, distance, target?.second, attempted = false, uncertain = uncertain)?.let { return it }
         agent.combat.flee(requireNotNull(target).first, distance)
         return onMainThread {
             if (unavailable()) interrupted
@@ -58,14 +59,14 @@ object FleeTool : TypedTool {
     }
 
     internal fun checkDistance(type: String, distance: Int, nearestSq: Double?, attempted: Boolean, uncertain: Boolean = false): ToolResult? {
+        val close = nearestSq != null && nearestSq < distance.toDouble() * distance
+        if (!attempted && close) return null
         if (uncertain) return ToolResult.failed("Cannot verify separation by sight. Check for danger before resuming.",
             if (attempted) ToolCodes.INCOMPLETE else ToolCodes.NO_PROGRESS)
-        val close = nearestSq != null && nearestSq < distance.toDouble() * distance
         if (attempted) {
             return if (close) ToolResult.failed("Still within $distance blocks of $type. Seek cover or change route.", ToolCodes.INCOMPLETE)
             else ToolResult.ok("No $type within $distance blocks now. Resume the task if safe.")
         }
-        if (close) return null
         return ToolResult.failed("No $type within $distance blocks. No movement needed. Resume the task unless it approaches.",
             ToolCodes.NO_PROGRESS)
     }

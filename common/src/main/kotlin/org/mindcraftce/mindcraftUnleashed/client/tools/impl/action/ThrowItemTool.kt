@@ -26,6 +26,6 @@ object ThrowItemTool : Tool {
             agent.worldReader.findNearestEntity(it)
                 ?: if (agent.fairPlay) return "Blocker: No visible $it. Item kept." else null
         }
-        return agent.combat.throwAt(target)
+        return combatReport(agent.combat.throwAt(target))
     }
 }

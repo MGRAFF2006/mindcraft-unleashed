@@ -6,6 +6,9 @@ import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.tools.Tool
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolParameter
 
+internal fun combatReport(outcome: String): String =
+    if (outcome == org.mindcraftce.mindcraftUnleashed.client.skills.LOST_SIGHT) "Blocker: $outcome" else outcome
+
 object KiteTool : Tool {
     override val name = "kite"
     override val description =
@@ -25,7 +28,7 @@ object KiteTool : Tool {
         val maxRange = args.intArg("maxRange") ?: 3
         val durationSec = args.intArg("durationSec") ?: 30
         val entity = agent.worldReader.findNearestEntity(entityType)
-            ?: return "No '$entityType' found nearby"
-        return agent.combat.kite(entity, minRange, maxRange, durationSec * 1000L)
+            ?: return if (agent.fairPlay) "Blocker: No visible $entityType." else "No '$entityType' found nearby"
+        return combatReport(agent.combat.kite(entity, minRange, maxRange, durationSec * 1000L))
     }
 }

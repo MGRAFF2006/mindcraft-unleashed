@@ -7,6 +7,18 @@ import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
 
 class FleeToolTest {
+    @Test fun occludedBackupVetoesClearanceButDoesNotPreventEscapingAVisibleThreat() {
+        val result = FleeTool.checkDistance("skeleton", 16, 400.0, attempted = false, uncertain = true)
+        assertEquals(ToolStatus.FAILED, result?.status)
+        assertNull(FleeTool.checkDistance("skeleton", 16, 16.0, attempted = false, uncertain = true))
+    }
+
+    @Test fun sightLossIsNotToolProgress() {
+        val report = combatReport(org.mindcraftce.mindcraftUnleashed.client.skills.LOST_SIGHT)
+        assertEquals(ToolStatus.BLOCKED, org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult.fromText(report).status)
+        assertEquals("Threw snowball", combatReport("Threw snowball"))
+    }
+
     @Test fun losingSightCannotVerifyAnEscape() {
         for (sq in listOf(null, 400.0)) {
             assertEquals(ToolCodes.INCOMPLETE, FleeTool.checkDistance("skeleton", 16, sq, true, uncertain = true)?.code)
