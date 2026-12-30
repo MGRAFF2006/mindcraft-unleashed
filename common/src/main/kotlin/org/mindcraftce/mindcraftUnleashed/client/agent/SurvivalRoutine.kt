@@ -63,7 +63,7 @@ internal class SurvivalRoutine private constructor(
             val objective = if (route.fullSet) "Assemble enchanted diamond equipment" else "Obtain ${route.quantity} ${route.target}"
             agent.submitRoutine(TaskDirective(objective, message)) { directive ->
                 // Reserve one checkpoint only. A worker handoff, correction or stop revokes it.
-                agent.brain.prepareStep(budget = true) { claim ->
+                agent.brain.prepareStep(directive, budget = true) { claim ->
                     onMainThread {
                         if (!agent.taskLoop.ownsRoutine(directive) || run.safetyCheck(directive) != null ||
                             !agent.activeSurvivalHelper() || agent.actionBusy || agent.modeRunner.isRunning ||

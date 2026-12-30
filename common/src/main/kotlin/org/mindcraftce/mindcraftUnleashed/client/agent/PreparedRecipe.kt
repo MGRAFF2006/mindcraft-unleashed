@@ -32,17 +32,19 @@ internal class PreparedRecipe private constructor(
         else -> false
     }
 
-    fun ready(before: Map<String, Int>, now: Map<String, Int>): Boolean {
+    fun ready(before: Map<String, Int>, now: Map<String, Int>, usable: Map<String, Int> = now): Boolean {
         val held = now.getOrDefault(input, 0)
-        if (held < amount || held <= before.getOrDefault(input, 0)) return false
+        if (usable.getOrDefault(input, 0) < amount || held <= before.getOrDefault(input, 0)) return false
         if (smelt) return held - before.getOrDefault(input, 0) >= amount
         if (now.getOrDefault(output, 0) > 0) return false
-        return !pick || now.getOrDefault("stick", 0) >= 2
+        return !pick || usable.getOrDefault("stick", 0) >= 2
     }
 
-    fun verified(before: Map<String, Int>, now: Map<String, Int>): Boolean =
-        now.getOrDefault(output, 0) - before.getOrDefault(output, 0) >= (if (smelt) amount else 1) &&
-            before.getOrDefault(input, 0) - now.getOrDefault(input, 0) >= amount
+    fun verified(before: Map<String, Int>, now: Map<String, Int>): Boolean {
+        val inputs = if (input == "cobblestone") listOf(input, "cobbled_deepslate", "blackstone") else listOf(input)
+        val spent = inputs.sumOf { before.getOrDefault(it, 0) - now.getOrDefault(it, 0) }
+        return spent >= amount && now.getOrDefault(output, 0) - before.getOrDefault(output, 0) >= (if (smelt) amount else 1)
+    }
 
     companion object {
         private val iron = Regex("""smelt ([1-9]|[12][0-9]|3[0-2]) raw_iron""")
@@ -66,11 +68,11 @@ internal class PreparedRecipe private constructor(
             if (!agent.privateAssists() || !agent.activeSurvivalHelper(requireDirective = false) ||
                 goal.subGoals.isNotEmpty() || assignment.allowedTools != null) return
 
-            fun stock(): Map<String, Int> {
+            fun stock(usableOnly: Boolean = false): Map<String, Int> {
                 val counts = mutableMapOf<String, Int>()
                 for ((slot, stack) in player.inventory.nonEmptyStacks()) {
                     val id = stack.itemId
-                    if (slot in 0..35 && id.namespace == "minecraft")
+                    if ((!usableOnly || slot in 0..35) && id.namespace == "minecraft")
                         counts[id.path] = counts.getOrDefault(id.path, 0) + stack.count
                 }
                 return counts
@@ -91,28 +93,28 @@ internal class PreparedRecipe private constructor(
                 player.health >= 14f && player.foodData.foodLevel >= 8 && !player.isOnFire && !player.isInLava &&
                 player.onGround() && ShelterTool.nearestHostile(agent) == null
 
-            agent.brain.prepareStep { claim ->
+            agent.brain.prepareStep(assignment) { claim ->
                 onMainThread {
                     val ended = agent.lastDirective
                     if (agent.currentDirective != null || ended?.directive !== assignment || ended.outcome != "done" ||
                         !safe() || BrainEventBus.isPaused.get()) return@onMainThread false
                     val materials = stock()
-                    if (!needed(materials) || !recipe.ready(initial, materials) || !claim()) return@onMainThread false
+                    if (!needed(materials) || !recipe.ready(initial, materials, stock(usableOnly = true)) || !claim()) return@onMainThread false
                     val task = TaskDirective(text.trim(), "Verify the result in inventory.", modelId = assignment.modelId)
                     agent.submitRoutine(task) { next ->
-                        var issued = false
-                        fun ready() = safe() && agent.currentDirective === next && stock() == materials
-                        TaskRoutine(next, goal.id, recheck = {
+                        fun ready() = safe() && agent.currentDirective === next && stock() == materials &&
+                            recipe.ready(initial, materials, stock(usableOnly = true))
+                        TaskRoutine(next, goal.id, verify = {
+                            onMainThread {
+                                if (current() && agent.currentDirective === next && recipe.verified(materials, stock()))
+                                    "Verified ${recipe.output} in inventory."
+                                else null
+                            }
+                        }, recheck = {
                             onMainThread { if (ready()) null else "World, supplies or safety changed before approval." }
                         }) {
                             onMainThread {
-                                when {
-                                    !current() || agent.currentDirective !== next -> RoutineStep.Blocked("Assignment changed.")
-                                    issued && recipe.verified(materials, stock()) -> RoutineStep.Done("Verified ${recipe.output} in inventory.")
-                                    issued -> RoutineStep.Blocked("Could not verify the materials and output for $text.")
-                                    !ready() -> RoutineStep.Blocked("Recheck safety and materials before $text.")
-                                    else -> recipe.call.also { issued = true }
-                                }
+                                if (ready()) recipe.call else RoutineStep.Blocked("Recheck safety and materials before $text.")
                             }
                         }
                     }

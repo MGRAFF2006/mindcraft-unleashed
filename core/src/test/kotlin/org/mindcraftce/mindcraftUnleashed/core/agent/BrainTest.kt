@@ -766,6 +766,43 @@ class BrainTest {
         assertEquals(1, host.requests.size)
     }
 
+    @Test fun immediateFailureOfPreparedRecipeWakesTheCoordinator() {
+        brain.prepareStep { claim ->
+            assertTrue(claim())
+            host.lastDirectiveAt = now
+            brain.onTaskTurnEnd("blocked", "1")
+            now++
+            true
+        }
+        reviewDone()
+        runBlocking { brain.handleWake(brain.takePendingWake()!!) }
+        assertEquals(1, host.requests.size)
+    }
+
+    @Test fun oldResultsCannotRevokeReplacementCheckpoint() {
+        val old = TaskDirective("mine")
+        val replacement = old.copy()
+        var continued = false
+        brain.prepareStep(replacement, budget = true) { claim -> claim().also { continued = it } }
+        brain.discardStepFor(old)
+        brain.onTaskTurnEnd("stopped", "2")
+        brain.onTaskTurnEnd("budget", "20", progress = true)
+        runBlocking { brain.handleWake(brain.takePendingWake()!!) }
+        assertTrue(continued)
+        assertTrue(host.requests.isEmpty())
+    }
+
+    @Test fun blockedTurnsWithIncidentalPickupsStillTripCooldown() {
+        host.goalManager.addGoal("build")
+        host.script = { calls("directTask") }
+        repeat(9) {
+            now += 10_000
+            brain.onTaskTurnEnd("blocked", "1", progress = true, gained = true)
+            runBlocking { brain.handleWake(brain.takePendingWake()!!) }
+        }
+        assertTrue(events.any { it.type == "brain_cooldown" })
+    }
+
     @Test fun rejectedHandoffReplansImmediately() {
         brain.prepareStep { false }
         reviewDone()

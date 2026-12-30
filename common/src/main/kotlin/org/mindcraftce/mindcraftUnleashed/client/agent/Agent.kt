@@ -1354,6 +1354,8 @@ class Agent(
         return vision.toAttachment(frame)
     }
 
+    override fun onWorkerFailure(owner: TaskDirective?) = brain.discardStepFor(owner)
+
     override fun signalTaskComplete(summary: String?) {
         noteActivity()
         taskLoop.turnHandoff = "done"

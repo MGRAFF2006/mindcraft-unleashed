@@ -549,6 +549,14 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         val result = (outcome as ToolOutcome.Ran).result
         val call = ToolCall(id, function = FunctionCall(step.name, argsToJson(outcome.actualArgs ?: step.args)))
         agent.history.addToolExchange(null, listOf(call to result))
+        if (!verified && result.status == ToolStatus.OK && plan.verify != null) {
+            val receipt = plan.verify.invoke()
+            if (!current()) return superseded()
+            retireRoutine(plan)
+            if (receipt == null) agent.signalTaskBlocked("Could not verify the materials and output for ${step.name}.")
+            else agent.signalTaskComplete(receipt)
+            return RoutineOutcome.Executed
+        }
         if (verified) {
             retireRoutine(plan)
             agent.signalTaskComplete("Verified goal in the live world.")
@@ -881,6 +889,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
     private data class ExecutionResult(val result: ToolResult, val explicitGoalProgressed: Boolean = false)
 
     private fun emitToolResult(name: String, result: ToolResult, toolCallId: String?) {
+        if (result.status != ToolStatus.OK) agent.onWorkerFailure(turnDirective)
         agent.events.emit("tool_result", mapOf(
             "tool_name" to name,
             "result" to result.text,

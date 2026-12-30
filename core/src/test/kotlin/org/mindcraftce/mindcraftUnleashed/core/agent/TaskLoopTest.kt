@@ -204,6 +204,22 @@ class TaskLoopTest {
         runBlocking { loop.run(null, "Begin the assigned task.") }
     }
 
+    @Test fun terminalReceiptIsVerifiedEvenWithOneCommandLeft() {
+        for (receipt in listOf(null, "verified")) {
+            turnEnds.clear()
+            val h = host(behavior = BehaviorConfig(maxCommandsPerGoal = 1, maxCommandsHardCap = 1))
+            val goal = h.goalManager.addGoal("Get iron_pickaxe")
+            h.loop.setRoutine(TaskRoutine(h.directive!!, goal.id, verify = { receipt }) {
+                RoutineStep.Call("craft", mapOf("item" to "iron_pickaxe"))
+            })
+            runBlocking { h.loop.run(null, "Begin the assigned task.") }
+            assertEquals(listOf("craft"), h.ran.map { it.first })
+            assertEquals(if (receipt == null) "blocked" else "done", endReason)
+            assertEquals(receipt, h.completed)
+            assertTrue(h.requests.isEmpty())
+        }
+    }
+
     @Test fun routineUsesTheWorkerPipelineWithoutWaitingForTheModel() {
         val h = host()
         var closed = false

@@ -40,6 +40,7 @@ interface TaskHost<T : ToolSpec> : AgentHost {
     fun findTool(name: String): T?
     suspend fun runTaskTool(tool: T, args: Map<String, Any?>): ToolResult
 
+    fun onWorkerFailure(owner: TaskDirective?) {}
     fun noteBlocker(text: String)
     fun signalTaskComplete(summary: String?)
     fun signalTaskBlocked(reason: String)

@@ -23,6 +23,23 @@ class PreparedRecipeTest {
         assertTrue(recipe.verified(ready, after))
     }
 
+    @Test fun movingOreBetweenHandsCannotProduceANewGain() {
+        val ore = mapOf("raw_iron" to 24)
+        val recipe = PreparedRecipe.parse("smelt 24 raw_iron")!!
+        assertFalse(recipe.ready(ore, ore, usable = ore))
+        assertFalse(recipe.ready(emptyMap(), ore, usable = emptyMap()))
+        val pick = PreparedRecipe.parse("craft iron_pickaxe")!!
+        val held = mapOf("iron_ingot" to 3, "stick" to 2)
+        assertFalse(pick.ready(emptyMap(), held + ("iron_pickaxe" to 1), usable = held))
+    }
+
+    @Test fun stoneRecipeCanConsumeAnotherAcceptedMaterial() {
+        val stone = mapOf("cobblestone" to 10, "cobbled_deepslate" to 40)
+        val recipe = PreparedRecipe.parse("craft stone_pickaxe")!!
+        assertTrue(recipe.verified(stone, stone + ("cobbled_deepslate" to 37) + ("stone_pickaxe" to 1)))
+        assertFalse(recipe.verified(stone, stone + ("stone_pickaxe" to 1)))
+    }
+
     @Test fun pickRequiresSticksNewMaterialAndMissingOutput() {
         val recipe = PreparedRecipe.parse("craft stone_pickaxe")!!
         val stock = mapOf("cobblestone" to 32, "stick" to 2)

@@ -36,14 +36,19 @@ class Brain<T : ToolSpec>(
 
     // One conditional continuation, installed with the assignment. Claim on the game
     // thread only after checking live state. Any newer instruction can revoke it.
-    private class Prepared(val budget: Boolean, val start: suspend (() -> Boolean) -> Boolean)
+    private class Prepared(val owner: TaskDirective?, val budget: Boolean, val start: suspend (() -> Boolean) -> Boolean)
     private val prepared = AtomicReference<Prepared?>()
 
-    internal fun prepareStep(budget: Boolean = false, start: suspend (() -> Boolean) -> Boolean) {
-        prepared.set(Prepared(budget, start))
+    internal fun prepareStep(owner: TaskDirective? = null, budget: Boolean = false, start: suspend (() -> Boolean) -> Boolean) {
+        prepared.set(Prepared(owner, budget, start))
     }
 
     internal fun discardStep() { prepared.set(null) }
+
+    internal fun discardStepFor(owner: TaskDirective?) {
+        val step = prepared.get() ?: return
+        if (step.owner === owner) prepared.compareAndSet(step, null)
+    }
 
     private suspend fun tryPrepared(budget: Boolean, wakeGen: Int): Boolean {
         val step = prepared.get() ?: return false
@@ -161,7 +166,6 @@ class Brain<T : ToolSpec>(
             "turn_end" -> onTaskTurnEnd(event.data["end_reason"], event.data["commands_run"], event.data["progress"] == "true",
                 event.data["inventory_gain"] == "true")
             "error" -> { discardStep(); wake("task_error") }
-            "tool_result" -> if (event.data["status"] != "ok") discardStep()
             "message_received" -> if (event.data["sender"] != "BRAIN") discardStep()
         }
     }
@@ -179,9 +183,9 @@ class Brain<T : ToolSpec>(
     }
 
     internal fun onTaskTurnEnd(endReason: String?, commandsRun: String?, progress: Boolean = false, gained: Boolean = false) {
-        if (endReason != "done" && !(endReason == "budget" && progress)) discardStep()
         if (endReason == "reset" || endReason == "stopped" || (commandsRun == "0" && endReason !in HANDOFFS)) return
-        if (gained) productiveTurns.incrementAndGet()
+        if (endReason != "done" && !(endReason == "budget" && progress)) discardStep()
+        if (gained && endReason in setOf("done", "budget")) productiveTurns.incrementAndGet()
         if (endReason == "done") pendingDoneAt = clock()
         wake(if (endReason == "budget" && progress) TURN_BUDGET else "task_turn_end")
     }
@@ -367,12 +371,13 @@ class Brain<T : ToolSpec>(
                 }
             }
             val done = reason == "task_turn_end" && pendingDoneAt > 0
+            // A new task may finish before the client-thread dispatch returns. Coalesce
+            // only the previous decision and keep even a same-tick failure wake.
+            val startedAt = clock()
+            if (done) pendingDoneAt = 0L
             if ((done || reason == TURN_BUDGET) && tryPrepared(reason == TURN_BUDGET, wakeGen)) {
-                lastRunAt = clock()
-                if (done) {
-                    pendingDoneAt = 0L
-                    doneReviewedAt = lastRunAt
-                }
+                lastRunAt = startedAt
+                doneReviewedAt = 0L
                 agent.events.emit("brain_gated", mapOf("reason" to reason, "status" to "prepared", "brain_call" to "false"))
                 return
             }
@@ -389,10 +394,7 @@ class Brain<T : ToolSpec>(
                 addUser("[INNER THOUGHT]: $thought")
             }
             lastRunAt = clock()
-            if (turnReason == "task_turn_end" && pendingDoneAt > 0) {
-                pendingDoneAt = 0L
-                doneReviewedAt = lastRunAt
-            }
+            if (done) doneReviewedAt = lastRunAt
             runDecisionTurn(turnReason)
         } catch (e: CancellationException) {
             throw e
