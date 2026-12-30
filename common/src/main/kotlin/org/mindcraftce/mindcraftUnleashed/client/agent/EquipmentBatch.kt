@@ -6,6 +6,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen
 import net.minecraft.resources.Identifier
+import net.minecraft.world.InteractionHand
+import net.minecraft.world.level.ClipContext
+import net.minecraft.world.phys.Vec3
 import net.minecraft.world.inventory.AbstractContainerMenu
 import net.minecraft.world.inventory.ContainerInput
 import net.minecraft.world.inventory.CraftingMenu
@@ -16,12 +19,20 @@ import org.mindcraftce.mindcraftUnleashed.client.cleanup
 import org.mindcraftce.mindcraftUnleashed.client.compat.currentScreen
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
+import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
 import org.mindcraftce.mindcraftUnleashed.mixin.CraftingMenuAccess
 
 /** One bounded, explicitly requested set of missing pieces. Never keep a station across actions. */
 internal object EquipmentBatch {
+    internal fun recipeReady(target: String, result: String?, inputs: List<String>): Boolean {
+        val piece = listOf(target)
+        return result == target && inputs.all { it == "diamond" || it == "stick" } &&
+            inputs.count { it == "diamond" } == SurvivalRoute.diamondsFor(piece) &&
+            inputs.count { it == "stick" } == SurvivalRoute.sticksFor(piece)
+    }
+
     private fun blocked(reason: String) = ToolResult.blocked(reason, reason, ToolCodes.INCOMPLETE)
 
     suspend fun obtain(agent: Agent, items: List<String>): ToolResult {
@@ -33,7 +44,9 @@ internal object EquipmentBatch {
         if (SurvivalRoute.parse(goal.description)?.fullSet != true) return blocked("Obtain a single item for this goal.")
         val directive = agent.currentDirective ?: return blocked("No equipment task")
         val context = currentCoroutineContext()
-        fun safe() = context.isActive && agent.activeSurvivalHelper() && agent.config.behavior.fastMacros &&
+        // Run once authorizes this dispatched action and leaves the next-call pause set.
+        val approved = agent.currentAction == "obtain" && BrainEventBus.isPaused.get()
+        fun safe() = context.isActive && agent.activeSurvivalHelper(approvedAction = approved) && agent.config.behavior.fastMacros &&
             client.singleplayerServer === server && client.player === player && client.level === world &&
             agent.currentDirective === directive &&
             agent.goalManager.getActiveGoal() === goal && player.health >= 14 && player.foodData.foodLevel >= 8 &&
@@ -75,7 +88,14 @@ internal object EquipmentBatch {
                 }
                 var opened: CraftingMenu? = null
                 try {
-                    val candidate = agent.blockInteraction.interactAndAwait(pos) as? CraftingMenu
+                    val sentOpen = onMainThread {
+                        if (!idle() || player.isSecondaryUseActive) return@onMainThread false
+                        val hit = agent.blockInteraction.clipBucket(Vec3.atCenterOf(pos), ClipContext.Fluid.NONE)
+                        hit?.blockPos == pos && client.gameMode?.useItemOn(player, InteractionHand.MAIN_HAND, hit)?.consumesAction() == true
+                    }
+                    if (!sentOpen) return@withEquipmentTable blocked("Cannot safely open the table.")
+                    awaitUntil(1500) { onMainThread { player.containerMenu !== player.inventoryMenu } }
+                    val candidate = onMainThread { player.containerMenu as? CraftingMenu }
                         ?: return@withEquipmentTable blocked("Could not open the crafting table.")
                     val id = TripMenu.confirmedId(agent, player, ::expected)
                     fun owns() = client.player === player && client.level === world && player.containerMenu === candidate &&
@@ -106,16 +126,18 @@ internal object EquipmentBatch {
                             true
                         }
                         if (!sent) break
-                        awaitUntil(1000) { onMainThread { !ready() || candidate.slots[0].hasItem() } }
-                        val taken = onMainThread {
-                            if (!ready() || player.inventory.freeSlot < 0) return@onMainThread false
+                        // The result packet can precede the ingredient slots by a server tick.
+                        fun matches(): Boolean {
                             val result = candidate.slots[0].item
-                            if (result.itemId != target || result.count != 1) return@onMainThread false
+                            if (result.itemId != target || result.count != 1) return false
                             val inputs = (1..9).map { candidate.slots[it].item }.filterNot { it.isEmpty }
-                            val piece = listOf(target.path)
-                            if (inputs.any { it.count != 1 || !it.componentsPatch.isEmpty || (it.itemId != diamond && it.itemId != stick) } ||
-                                inputs.count { it.itemId == diamond } != SurvivalRoute.diamondsFor(piece) ||
-                                inputs.count { it.itemId == stick } != SurvivalRoute.sticksFor(piece)) return@onMainThread false
+                            if (inputs.any { it.count != 1 || !it.componentsPatch.isEmpty ||
+                                    (it.itemId != diamond && it.itemId != stick) }) return false
+                            return recipeReady(target.path, result.itemId.path, inputs.map { it.itemId.path })
+                        }
+                        awaitUntil(1000) { onMainThread { !ready() || matches() } }
+                        val taken = onMainThread {
+                            if (!ready() || player.inventory.freeSlot < 0 || !matches()) return@onMainThread false
                             game.handleContainerInput(id, 0, 0, ContainerInput.QUICK_MOVE, player)
                             ops.countItem(target) > 0
                         }

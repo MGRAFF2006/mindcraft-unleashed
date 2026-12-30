@@ -194,6 +194,14 @@ class SurvivalRouteTest {
         }
     }
 
+    @Test fun waitForIngredientPacketsEvenAfterTheOutputArrives() {
+        val helmet = "diamond_helmet"
+        assertTrue(!EquipmentBatch.recipeReady(helmet, helmet, emptyList()))
+        assertTrue(!EquipmentBatch.recipeReady(helmet, helmet, List(4) { "diamond" }))
+        assertTrue(EquipmentBatch.recipeReady(helmet, helmet, List(5) { "diamond" }))
+        assertTrue(!EquipmentBatch.recipeReady(helmet, "diamond_boots", List(5) { "diamond" }))
+    }
+
     @Test fun sixConsecutiveCraftsCanUseOneTableAndOnlyNeedSevenSticks() {
         val route = SurvivalRoute.parse(request)!!
         val held = mapOf("diamond_pickaxe" to 1, "diamond_chestplate" to 1, "diamond_leggings" to 1,
