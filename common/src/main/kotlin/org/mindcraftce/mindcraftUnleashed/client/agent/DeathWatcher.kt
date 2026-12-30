@@ -19,6 +19,7 @@ import org.mindcraftce.mindcraftUnleashed.client.config.MindcraftConfig
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.InventorySnapshot
 import org.slf4j.LoggerFactory
+import org.mindcraftce.mindcraftUnleashed.core.agent.Goal
 import org.mindcraftce.mindcraftUnleashed.core.agent.TaskDirective
 import org.mindcraftce.mindcraftUnleashed.core.agent.RecoveryPolicy
 import org.mindcraftce.mindcraftUnleashed.core.config.AgentMode
@@ -36,7 +37,11 @@ class DeathWatcher(private val agent: Agent) {
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
     private var wasDead = false
-    private var respawning = false
+    @Volatile private var respawning = false
+    @Volatile private var request = Any()
+    @Volatile private var causeKey: Pair<Long, String>? = null
+
+    internal fun revokePending() { request = Any() }
 
     // snapshot while alive, server clears the inventory before the client sees the death
     @Volatile private var aliveInventory: Map<String, Int> = emptyMap()
@@ -71,6 +76,15 @@ class DeathWatcher(private val agent: Agent) {
     }
 
     @Volatile private var recovery: Recovery? = null
+    @Volatile private var trip: RecoveryTrip? = null
+
+    internal fun activeTrip(): RecoveryTrip? {
+        val directive = recovery?.directive ?: return null
+        return trip?.takeIf { agent.currentDirective === directive && agent.taskLoop.ownsRoutine(directive) }
+    }
+
+    internal fun guardReturn(target: net.minecraft.core.BlockPos): String? =
+        if (agent.privateAssists()) trip?.travelRefusal(target) else null
 
     fun tick() {
         val player = client.player
@@ -83,23 +97,32 @@ class DeathWatcher(private val agent: Agent) {
             dead && !wasDead && !respawning -> {
                 wasDead = true
                 respawning = true
-                if (agent.config.behavior.fastMacros && agent.inventoryOps.privateSurvivalHelper()) {
-                    agent.brain.invalidateAutomaticDecision()
+                val local = agent.privateAssists()
+                val goal = agent.goalManager.getActiveGoal()?.takeUnless {
+                    agent.taskLoop.stopRequested || agent.selfPrompterDormant || BrainEventBus.isPaused.get()
                 }
+                val previous = recovery?.takeIf { it.inFlight() }?.death
+                val doing = agent.currentDirective?.objective ?: agent.actionManager.currentAction
+                if (local) {
+                    agent.brain.invalidateAutomaticDecision()
+                    // A late worker response from before death must not act on the empty inventory.
+                    agent.stopTask()
+                }
+                trip = null
                 val pos = player.blockPosition()
                 val at = System.currentTimeMillis()
                 val death = PendingDeath(
                     at, pos.x, pos.y, pos.z,
                     dimension = client.level?.dimension()?.identifier()?.path ?: "unknown",
                     timeOfDay = agent.worldReader.getTimeOfDay(),
-                    doing = agent.currentDirective?.objective ?: agent.actionManager.currentAction,
-                    inventory = aliveInventory,
-                    recovering = recovery?.takeIf { it.inFlight() }?.death,
+                    doing = doing, inventory = aliveInventory, recovering = previous,
+                    local = local, goal = goal, token = request, generation = agent.brain.currentGeneration(),
                 )
                 scope.launch { handleDeath(death) }
             }
             !dead -> {
                 wasDead = false
+                activeTrip()?.tick()
                 if (++snapshotTicks >= 10) {
                     snapshotTicks = 0
                     aliveInventory = InventorySnapshot.takeByPath(player)
@@ -110,18 +133,21 @@ class DeathWatcher(private val agent: Agent) {
 
     fun onSystemMessage(raw: String, component: Component?) {
         val parsed = component?.let(::parseComponent) ?: DeathMessages.fromText(raw, selfNames()) ?: return
-        lastOwnDeath = System.currentTimeMillis() to parsed
+        val at = System.currentTimeMillis()
+        causeKey = (component?.contents as? TranslatableContents)?.let { at to it.key }
+        lastOwnDeath = at to parsed
     }
 
     private class PendingDeath(
         val at: Long, val x: Int, val y: Int, val z: Int,
         val dimension: String, val timeOfDay: Long, val doing: String?, val inventory: Map<String, Int>,
         val recovering: DeathRecord?,
+        val local: Boolean, val goal: Goal?, val token: Any, val generation: Int,
     )
 
     private suspend fun handleDeath(death: PendingDeath) {
         try {
-            agent.actionManager.interrupt()
+            if (!death.local) agent.actionManager.interrupt()
 
             val parsed = awaitCause(death.at)
             val players = client.level?.players()?.map { it.name.string }?.toSet().orEmpty()
@@ -173,11 +199,65 @@ class DeathWatcher(private val agent: Agent) {
                     "expected. Keep trying to get back into the world.")
                 return
             }
-            applyRecoveryPolicy(record, earlier, death.recovering)
+            if (death.local) {
+                val key = causeKey?.takeIf { it.first >= death.at - CAUSE_WINDOW_MS }?.second.orEmpty()
+                onMainThread {
+                    if (death.token !== request || death.generation != agent.brain.currentGeneration() ||
+                        death.goal == null || agent.goalManager.getActiveGoal() !== death.goal ||
+                        agent.currentDirective != null || !agent.privateAssists() || agent.llmPaused ||
+                        BrainEventBus.isPaused.get() || client.isPaused || client.player?.isAlive != true) return@onMainThread
+                    startPrivate(record, earlier, death, key)
+                }
+            } else applyRecoveryPolicy(record, earlier, death.recovering)
         } catch (e: Exception) {
             logger.warn("Respawn handling failed: ${e.message}")
         } finally {
             respawning = false
+        }
+    }
+
+    private fun missedBed(here: WorldPos): String {
+        val anchor = agent.memoryBank.world.respawnAnchor() ?: return ""
+        if (anchor.pos.sameDimension(here) && anchor.pos.horizontalDist(here) <= 24.0) return ""
+        agent.memoryBank.world.markRespawnBroken()
+        return " You did not respawn at your recorded ${anchor.kind} ${anchor.pos.shortText(true)}. Check the bed."
+    }
+
+    // Main thread. Retain the old distance, repeat death, dimension and time vetoes.
+    // Darkness is handled by the gear check before travel and checked again en route.
+    private fun startPrivate(record: DeathRecord, earlier: List<DeathRecord>, death: PendingDeath, key: String) {
+        val here = agent.currentWorldPos() ?: return
+        val goal = death.goal ?: return
+        val risk = ReturnRisk.assess(record, here, key, !RecoveryPolicy.isDay(agent.worldReader.getTimeOfDay()))
+        val decision = RecoveryPolicy.decide(record, earlier, death.recovering, System.currentTimeMillis(),
+            Triple(here.x, here.y, here.z), here.dimension, isDay = true)
+        val where = "(${record.x}, ${record.y}, ${record.z})"
+        val died = "Died at $where. ${record.cause}. Lost: ${DeathRecord.formatItems(record.itemsLost)}. " +
+            "Lost items are NOT in inventory. Trust the current inventory, including for pickaxes." + missedBed(here)
+        val refusal = when (decision) {
+            is RecoveryPolicy.Decision.Skip -> decision.reason
+            is RecoveryPolicy.Decision.Abandon -> decision.reason
+            is RecoveryPolicy.Decision.Recover -> if (risk.avoid) "Death site may still be lethal." else null
+        }
+        val kind = when {
+            decision is RecoveryPolicy.Decision.Abandon -> "abandoned"
+            refusal != null -> "skip"
+            else -> "recover"
+        }
+        BrainEventBus.emit("death_recovery", mapOf("decision" to kind, "reason" to refusal.orEmpty(),
+            "x" to record.x.toString(), "y" to record.y.toString(), "z" to record.z.toString()))
+        logger.info("Death recovery: {} {}", kind, refusal.orEmpty())
+        if (refusal != null || decision !is RecoveryPolicy.Decision.Recover) {
+            recovery = null
+            agent.onSystemEvent("SYSTEM", "$died Do not return now. $refusal Get safe and replace missing equipment.")
+            return
+        }
+        val route = RecoveryTrip(agent, goal, record, decision.deadlineAt, risk)
+        agent.brain.noteEvent("SYSTEM", "$died Checking equipment and safety before recovering the drops.")
+        agent.submitRoutine(TaskDirective("Recover lost items at $where", died)) { next ->
+            recovery = Recovery(record, next, decision.deadlineAt)
+            trip = route
+            route.bind(next)
         }
     }
 
@@ -186,14 +266,7 @@ class DeathWatcher(private val agent: Agent) {
         val here = player.blockPosition()
         val respawnDim = WorldPos.normalizeDimension(client.level?.dimension()?.identifier()?.path)
         val respawnWorldPos = WorldPos(here.x, here.y, here.z, respawnDim)
-        var brokenBedNote = ""
-        agent.memoryBank.world.respawnAnchor()?.let { anchor ->
-            val missedBed = !anchor.pos.sameDimension(respawnWorldPos) || anchor.pos.horizontalDist(respawnWorldPos) > 24.0
-            if (missedBed) {
-                agent.memoryBank.world.markRespawnBroken()
-                brokenBedNote = " Note: you did NOT respawn at your recorded ${anchor.kind} ${anchor.pos.shortText(true)} (it may be missing or obstructed)."
-            }
-        }
+        val brokenBedNote = missedBed(respawnWorldPos)
         val decision = RecoveryPolicy.decide(
             record, earlier, recovering, System.currentTimeMillis(),
             respawn = Triple(here.x, here.y, here.z),
@@ -295,6 +368,11 @@ class DeathWatcher(private val agent: Agent) {
 
     fun recoveryStatus(): String? {
         val r = recovery?.forLatestDeath(agent.memoryBank.recentDeaths().lastOrNull()) ?: return null
+        val local = trip
+        if (local != null && agent.privateAssists()) {
+            val state = if (r.inFlight()) local.status else r.scanNote ?: "Recovery stopped or ended. Check current inventory."
+            return "$state Only live inventory proves you have gear. If your pickaxe is missing, rebuild from wood before mining."
+        }
         if (!r.inFlight()) return r.scanNote?.takeIf {
             agent.config.behavior.fastMacros && agent.inventoryOps.privateSurvivalHelper()
         }
@@ -338,6 +416,9 @@ class DeathWatcher(private val agent: Agent) {
     private fun selfNames(): Set<String> = setOfNotNull(client.user.name, client.player?.name?.string)
 
     fun reset() {
+        revokePending()
+        trip = null
+        causeKey = null
         lastOwnDeath = null
         recovery = null
     }

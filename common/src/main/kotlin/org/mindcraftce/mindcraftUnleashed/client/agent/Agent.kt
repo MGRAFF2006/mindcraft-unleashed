@@ -1209,6 +1209,7 @@ class Agent(
     }
 
     internal fun stopWorker() {
+        deathWatcher.revokePending()
         brain.discardStep()
         planner.cancelBrief()
         taskLoop.stop()
@@ -1473,7 +1474,10 @@ class Agent(
         return SavedActionTool.decorateResult(rawResult, updated)
     }
 
-    override suspend fun runTaskTool(tool: Tool, args: Map<String, Any?>) = runTool(tool, args)
+    override suspend fun runTaskTool(tool: Tool, args: Map<String, Any?>): ToolResult {
+        val trip = deathWatcher.activeTrip()
+        return runTool(trip?.guard(tool) ?: tool, args)
+    }
 
     fun requestTools(names: List<String>, reason: String): String {
         val d = taskLoop.turnDirective ?: currentDirective

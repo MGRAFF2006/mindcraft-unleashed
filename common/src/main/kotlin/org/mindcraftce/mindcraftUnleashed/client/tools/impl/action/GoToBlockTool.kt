@@ -38,6 +38,9 @@ object GoToBlockTool : TypedTool {
     override suspend fun perform(agent: Agent, args: Map<String, Any?>): ToolResult {
         val (x, y, z) = args.coordsArg() ?: return ToolResult.failed("Invalid coordinates (need integer x, y, z)", ToolCodes.BAD_ARGS)
         val target = BlockPos(x, y, z)
+        onMainThread { agent.deathWatcher.guardReturn(target) }?.let {
+            return ToolResult.blocked(it, it, ToolCodes.BLOCKED)
+        }
 
         agent.client.player?.blockPosition()?.let { here ->
             agent.navigation.recentBlockHazardAbort(target, here)?.let { abort ->
@@ -67,7 +70,8 @@ object GoToBlockTool : TypedTool {
                 level.getBlockEntity(target)?.let { idString(BuiltInRegistries.BLOCK.getKey(level.getBlockState(target).block)) }
             }
         }
-        if (machine != null) {
+        val recovery = agent.deathWatcher.activeTrip()?.site == target
+        if (!recovery && machine != null) {
             val nav = agent.navigation.goToGetBlockOutcome(target)
             if (nav.result == PathResult.CANCELLED && nav.cause?.kind == StopKind.HAZARD) {
                 agent.client.player?.blockPosition()?.let { agent.navigation.recordBlockHazardAbort(target, it, nav.cause) }
@@ -81,12 +85,15 @@ object GoToBlockTool : TypedTool {
         val goal = agent.goalManager.getActiveGoal()
         val start = original?.blockPosition()
         val verifyFirst = onMainThread { agent.inventoryOps.privateSurvivalHelper() }
-        val nav = if (seen) agent.navigation.approachBlock(target, deferSuccess = verifyFirst)
+        val nav = if (recovery) agent.navigation.goNearOutcome(target, 3, 120_000L)
+            else if (seen) agent.navigation.approachBlock(target, deferSuccess = verifyFirst)
             else agent.navigation.goNearOutcome(target, 1)
         val result = nav.result
         val player = agent.client.player ?: return ToolResult.failed("Not connected", ToolCodes.NOT_CONNECTED)
         var final = player.blockPosition()
-        if (seen && verifyFirst && priorFails == 0 && result == PathResult.SUCCESS && player === original &&
+        if (recovery && result == PathResult.SUCCESS && final.distSqr(target) <= 16.0)
+            return ToolResult.ok("Approached the drop site. Verify pickups before resuming.")
+        if (!recovery && seen && verifyFirst && priorFails == 0 && result == PathResult.SUCCESS && player === original &&
             directive != null && goal != null && !arrival(target, start ?: final, final, false).succeeded) {
             val context = currentCoroutineContext()
             val level = agent.client.level
