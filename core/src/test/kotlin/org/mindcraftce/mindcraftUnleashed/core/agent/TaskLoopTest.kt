@@ -71,6 +71,8 @@ class TaskLoopTest {
         val grants = ToolGrants()
         val ran = mutableListOf<Pair<String, Map<String, Any?>>>()
         val chats = mutableListOf<String>()
+        val revoked = mutableListOf<TaskDirective?>()
+        override fun onWorkerFailure(owner: TaskDirective?) { revoked += owner }
         var completed: String? = null
         var blocker: String? = null
 
@@ -202,6 +204,42 @@ class TaskLoopTest {
         val goal = goalManager.addGoal("Get iron_pickaxe")
         loop.setRoutine(TaskRoutine(directive!!, goal.id, close, advice = { "Check the furnace." }, next = next))
         runBlocking { loop.run(null, "Begin the assigned task.") }
+    }
+
+    @Test fun supersededRoutineCannotRevokeANewAssignmentAfterProgress() {
+        val h = host()
+        val previous = h.directive
+        val replacement = TaskDirective("smelt iron")
+        h.onTool = { _, _ ->
+            if (h.ran.size == 2) {
+                h.directive = replacement
+                h.loop.setRoutine(null)
+            }
+            "ok"
+        }
+        h.startRoutine { RoutineStep.Call("mine", mapOf("block" to "stone")) }
+        assertEquals(2, h.ran.size)
+        assertEquals("stopped", endReason)
+        assertTrue(previous === h.revoked.single())
+    }
+
+    @Test fun automaticPossessionCannotStandInForARecipeReceipt() {
+        for (status in listOf(ToolStatus.OK, ToolStatus.PARTIAL, ToolStatus.FAILED)) {
+            turnEnds.clear()
+            val h = host()
+            val goal = h.goalManager.addGoal("Get iron_pickaxe")
+            h.onTypedTool = { _, _ ->
+                h.goalManager.completeGoal(goal.id)
+                ToolResult(status, "recipe result")
+            }
+            h.loop.setRoutine(TaskRoutine(h.directive!!, goal.id, verify = { null }) {
+                RoutineStep.Call("craft", mapOf("item" to "iron_pickaxe"))
+            })
+            runBlocking { h.loop.run(null, "start") }
+            assertEquals("blocked", endReason)
+            assertNull(h.completed)
+            assertEquals(1, h.ran.size)
+        }
     }
 
     @Test fun terminalReceiptIsVerifiedEvenWithOneCommandLeft() {

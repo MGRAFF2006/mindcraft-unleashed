@@ -165,7 +165,7 @@ class Brain<T : ToolSpec>(
         when (event.type) {
             "turn_end" -> onTaskTurnEnd(event.data["end_reason"], event.data["commands_run"], event.data["progress"] == "true",
                 event.data["inventory_gain"] == "true")
-            "error" -> { discardStep(); wake("task_error") }
+            "error" -> wake("task_error")
             "message_received" -> if (event.data["sender"] != "BRAIN") discardStep()
         }
     }
@@ -184,7 +184,6 @@ class Brain<T : ToolSpec>(
 
     internal fun onTaskTurnEnd(endReason: String?, commandsRun: String?, progress: Boolean = false, gained: Boolean = false) {
         if (endReason == "reset" || endReason == "stopped" || (commandsRun == "0" && endReason !in HANDOFFS)) return
-        if (endReason != "done" && !(endReason == "budget" && progress)) discardStep()
         if (gained && endReason in setOf("done", "budget")) productiveTurns.incrementAndGet()
         if (endReason == "done") pendingDoneAt = clock()
         wake(if (endReason == "budget" && progress) TURN_BUDGET else "task_turn_end")

@@ -825,7 +825,9 @@ class BrainTest {
         brain.preempt()
         now += 100
         reviewDone()
-        brain.prepareStep { error("must be revoked") }
+        val owner = TaskDirective("mine")
+        brain.prepareStep(owner) { error("must be revoked") }
+        brain.discardStepFor(owner)
         brain.onTaskTurnEnd("blocked", "1")
         brain.takePendingWake()
         now += 100

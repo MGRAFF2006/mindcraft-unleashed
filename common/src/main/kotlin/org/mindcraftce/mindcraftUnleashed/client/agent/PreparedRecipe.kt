@@ -106,7 +106,9 @@ internal class PreparedRecipe private constructor(
                             recipe.ready(initial, materials, stock(usableOnly = true))
                         TaskRoutine(next, goal.id, verify = {
                             onMainThread {
-                                if (current() && agent.currentDirective === next && recipe.verified(materials, stock()))
+                                if (!agent.disconnected && agent.brain.currentGeneration() == generation &&
+                                    agent.client.player === player && agent.client.level === level && player.isAlive &&
+                                    agent.currentDirective === next && recipe.verified(materials, stock()))
                                     "Verified ${recipe.output} in inventory."
                                 else null
                             }
