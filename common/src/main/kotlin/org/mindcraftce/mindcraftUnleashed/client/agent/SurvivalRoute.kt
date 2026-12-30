@@ -5,6 +5,9 @@ import org.mindcraftce.mindcraftUnleashed.core.agent.GoalManager
 import org.mindcraftce.mindcraftUnleashed.core.agent.GoalTarget
 import org.mindcraftce.mindcraftUnleashed.core.agent.RoutineStep
 import org.mindcraftce.mindcraftUnleashed.core.agent.RoutineStep.Call
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
 
 /** Replan one action at a time from the actual inventory. Unknown constraints stay with the Brain. */
 internal class SurvivalRoute private constructor(val target: String, val quantity: Int) {
@@ -100,11 +103,26 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
     private var lastTable: String? = null
     private var packedTorches = false
 
+    private var emptyBranches = 0
+
+    // Only a completed survey may bypass the inventory gain check. Partial pickups
+    // must still show up in the next snapshot, and interruptions always stop.
+    fun canContinue(result: ToolResult): Boolean {
+        if (previous?.name != "mine" || previousState?.fairPlay != true) return false
+        if (result.status == ToolStatus.PARTIAL && result.code == ToolCodes.INCOMPLETE) return true
+        if (result.status != ToolStatus.FAILED || result.code != ToolCodes.EMPTY_BRANCH || emptyBranches >= 2)
+            return false
+        emptyBranches++
+        previous = null
+        return true
+    }
+
     fun next(state: State, bridge: (List<String>) -> Call? = { null }): RoutineStep {
         val prior = previous
         val before = previousState
         if (prior != null && before != null && !advanced(prior, before, state))
             return RoutineStep.Blocked("No verified progress from ${prior.name} ${prior.args}. Check the route and inventory.")
+        if (prior?.name == "mine") emptyBranches = 0
         state.nearbyTable?.let { lastTable = it }
         val step = choose(state)
         // The offhand counts for ownership, but Baritone only selects regular inventory tools.

@@ -1,5 +1,7 @@
 package org.mindcraftce.mindcraftUnleashed.core.agent
 
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
+
 /** A short, state-checked run of ordinary worker tools. Never a source of tool grants. */
 internal class TaskRoutine(
     val directive: TaskDirective,
@@ -7,6 +9,7 @@ internal class TaskRoutine(
     val close: () -> Unit = {},
     val advice: () -> String? = { null },
     val recheck: suspend (String) -> String? = { null },
+    val canContinue: (ToolResult) -> Boolean = { false },
     val next: suspend () -> RoutineStep
 ) {
     fun withAdvice(message: String): String {

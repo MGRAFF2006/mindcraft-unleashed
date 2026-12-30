@@ -52,7 +52,8 @@ class SightMiningTest {
     fun onlyTargetDropsCountAndAMissCanTriggerTheExistingDepthStrategy() {
         val miss = SightMining.report("diamond_ore", 2, 0, 16, "Look elsewhere")
         assertEquals(ToolStatus.FAILED, miss.status)
-        assertEquals(ToolCodes.NOT_FOUND, miss.code)
+        assertEquals(ToolCodes.EMPTY_BRANCH, miss.code)
+        assertEquals(ToolCodes.NOT_FOUND, SightMining.report("diamond_ore", 2, 0, 15, "Stopped").code)
         assertEquals(ToolStatus.PARTIAL, SightMining.report("diamond_ore", 2, 1, 16, "Next vein").status)
         assertEquals(ToolStatus.OK, SightMining.report("diamond_ore", 2, 3, 5, "").status)
     }

@@ -84,7 +84,7 @@ internal class SurvivalRoutine private constructor(
     }
 
     private fun bind(directive: TaskDirective) = TaskRoutine(directive, goalId, close = { planning?.cancel() },
-        advice = { advice }, recheck = { action ->
+        advice = { advice }, canContinue = route::canContinue, recheck = { action ->
             onMainThread {
                 safetyCheck(directive) ?: requireNotNull(player).let {
                     foodBlocker(it.foodData.foodLevel) ?: checkSpace(action, it.inventory.freeSlot)
