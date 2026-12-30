@@ -15,9 +15,18 @@ class NightCoverTest {
     private val feet = BlockPos(-92, 67, 10)
 
     @Test fun aGapBetweenActionsIsNotAnIdlePlanningWait() {
-        assertFalse(NightCover.idleGap(3000, null))
-        assertFalse(NightCover.idleGap(3000, 2500))
-        assertTrue(NightCover.idleGap(3000, 1000))
+        assertFalse(NightCover.idleGap(3000, null, 0))
+        assertFalse(NightCover.idleGap(3000, 2500, 0))
+        assertTrue(NightCover.idleGap(3000, 1000, 0))
+    }
+
+    @Test fun aWorkerActionDuringTheDuskCooldownRestartsTheIdleWindow() {
+        val atDusk = 10_000L
+        val nextPoll = atDusk + 5_000
+        val finished = nextPoll - 25
+        assertFalse(NightCover.idleGap(nextPoll, atDusk, finished))
+        assertFalse(NightCover.idleGap(finished + 1_999, atDusk, finished))
+        assertTrue(NightCover.idleGap(finished + 2_000, atDusk, finished))
     }
 
     @Test fun anOutstandingModelReplyDoesNotPreventCover() {

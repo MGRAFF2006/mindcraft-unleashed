@@ -91,6 +91,8 @@ class ActionManager(private val agent: Agent) {
     private val gate = ActionGate()
     @Volatile private var currentActionName: String? = null
     @Volatile private var startedAtMs = 0L
+    @Volatile internal var lastActionFinishedAt = 0L
+        private set
 
     val isBusy: Boolean get() = gate.current?.isActive == true
     val currentAction: String? get() = currentActionName
@@ -173,6 +175,7 @@ class ActionManager(private val agent: Agent) {
                     if (timedOut) ToolResult.failed(msg, ToolCodes.ACTION_TIMEOUT) else ToolResult.cancelled(msg, ToolCodes.INTERRUPTED)
                 } finally {
                     watchdog.cancel()
+                    lastActionFinishedAt = System.currentTimeMillis()
                     gate.clear(job)
                     currentActionName = null
                 }

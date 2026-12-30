@@ -204,7 +204,7 @@ class NightSafetyMode : Mode {
         if (agent.actionManager.isBusy || agent.actionManager.currentAction != null || agent.navigation.isPathing ||
             ctx.hostileNear || agent.client.currentScreen() != null) idleSince = null
         else if (idleSince == null) idleSince = nowMs
-        pendingCover = if (NightCover.idleGap(nowMs, idleSince)) {
+        pendingCover = if (NightCover.idleGap(nowMs, idleSince, agent.actionManager.lastActionFinishedAt)) {
             // Bound the cost of the nearby bed scan even if a bed keeps taking priority.
             idleSince = null
             quickCover(agent, ctx)
@@ -277,6 +277,8 @@ class NightSafetyMode : Mode {
         val ticket = onMainThread {
             if (!current() || readContext(agent)?.let { quickCover(agent, it) } != cover) return@onMainThread null
             val reserved = agent.actionManager.reserveIdle() ?: return@onMainThread null
+            if (!NightCover.idleGap(System.currentTimeMillis(), 0L, agent.actionManager.lastActionFinishedAt))
+                return@onMainThread null
             agent.brain.invalidateAutomaticDecision()
             if (agent.isProcessing) agent.stopWorker()
             reserved
