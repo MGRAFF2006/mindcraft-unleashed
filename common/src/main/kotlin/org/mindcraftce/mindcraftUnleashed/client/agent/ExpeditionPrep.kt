@@ -30,6 +30,18 @@ internal object ExpeditionPrep {
         else -> null
     }
 
+    // Main thread. Nested obtains and scripts can also invoke the altitude tool directly.
+    fun checkDescent(agent: Agent, y: Int): ToolResult? {
+        if (!agent.activeSurvivalHelper() || !agent.config.behavior.fastMacros ||
+            agent.assists.paused(Feature.TRIP)) return null
+        val player = agent.client.player ?: return null
+        val uses = player.inventory.nonEmptyStacks().filter { (slot, stack) ->
+            slot < 36 && stack.itemId.path.endsWith("_pickaxe")
+        }.maxOfOrNull { (_, stack) -> stack.maxDamage - stack.damageValue }
+        return descentBlocker(player.blockPosition().y - y, player.foodData.foodLevel, player.health, uses)
+            ?.let { ToolResult.blocked(it, it, ToolCodes.BLOCKED) }
+    }
+
     suspend fun prepare(agent: Agent, action: String, args: Map<String, Any?>): ToolResult? {
         if (action !in trips) return null
         if (action == "mine" && (args.listArg("block").isNullOrEmpty() || (args.intArg("count") ?: 1) <= 0)) return null
@@ -69,12 +81,8 @@ internal object ExpeditionPrep {
         val interrupted = ToolResult.cancelled("Trip changed during preparation. Recheck the assignment.")
         val blocker = onMainThread {
             if (!current()) return@onMainThread interrupted
-            if (y == null || agent.assists.paused(Feature.TRIP)) return@onMainThread null
-            val uses = player.inventory.nonEmptyStacks().filter { (slot, stack) ->
-                slot < 36 && stack.itemId.path.endsWith("_pickaxe")
-            }.maxOfOrNull { (_, stack) -> stack.maxDamage - stack.damageValue }
-            descentBlocker(player.blockPosition().y - y, player.foodData.foodLevel, player.health, uses)
-                ?.let { ToolResult.blocked(it, it, ToolCodes.BLOCKED) }
+            if (y == null) return@onMainThread null
+            checkDescent(agent, y)
         }
         if (blocker != null || skipMenus) return blocker
         if (onMainThread { clear() && !agent.assists.paused(Feature.SHIELD) }) agent.shieldRoutine.prepare(agent, action)

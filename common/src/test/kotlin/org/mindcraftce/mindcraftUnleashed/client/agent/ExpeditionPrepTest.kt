@@ -1,6 +1,10 @@
 package org.mindcraftce.mindcraftUnleashed.client.agent
 
+import kotlinx.coroutines.runBlocking
+import org.graalvm.polyglot.proxy.ProxyObject
 import org.junit.jupiter.api.Assertions.*
+import org.mindcraftce.mindcraftUnleashed.client.scripting.ScriptApi
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
 import org.junit.jupiter.api.Test
 import org.mindcraftce.mindcraftUnleashed.client.agent.TravelKit.Stack
 import org.mindcraftce.mindcraftUnleashed.client.tools.ToolRegistry
@@ -9,10 +13,25 @@ import org.mindcraftce.mindcraftUnleashed.client.tools.impl.query.PlannerGoalToo
 import org.mindcraftce.mindcraftUnleashed.core.agent.TaskDirective
 
 class ExpeditionPrepTest {
-    @Test fun allProjectTransitionsUseThePlannerBoundary() {
+    @Test fun onlyObtainCanSkipPreparationForAPlan() {
+        val args = mapOf("plan" to true, "y" to -58)
+        assertTrue(needsPreparation("goToYLevel", args))
+        assertTrue(needsPreparation("mine", args))
+        assertTrue(needsPreparation("explore", args))
+        assertTrue(needsPreparation("obtain", emptyMap()))
+        assertFalse(needsPreparation("obtain", args))
+    }
+
+    @Test fun allProjectTransitionsReportRefusalToScripts() = runBlocking {
         for (tool in listOf("pauseGoal", "resumeGoal", "setGoal", "goalComplete")) {
             val registered = org.mindcraftce.mindcraftUnleashed.client.tools.impl.brain.BrainToolRegistry.get(tool)
-            assertTrue(registered is PlannerGoalTool, tool)
+            val transition = registered as PlannerGoalTool
+            val result = transition.workerResult(privateHelper = true) { error("Executed $tool") }
+            val script = ScriptApi.resultObject(result) as ProxyObject
+            assertEquals(false, script.getMember("ok"), tool)
+            assertEquals("failed", script.getMember("status"), tool)
+            assertEquals(ToolCodes.NOT_GRANTED, script.getMember("code"), tool)
+            assertTrue(transition.workerResult(privateHelper = false) { "Goal updated" }.succeeded)
         }
     }
 
