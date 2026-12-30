@@ -5,6 +5,6 @@ import org.mindcraftce.mindcraftUnleashed.core.tools.GoalTools
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 
 object SetGoalTool : PlannerGoalTool, ToolSpec by GoalTools.SET_GOAL {
-    override fun runAsPlanner(agent: Agent, args: Map<String, Any?>): String =
+    override suspend fun runAsPlanner(agent: Agent, args: Map<String, Any?>): String =
         GoalTools.run(name, agent.goalManager, args) { agent.selfPrompter.resetBackoff() }!!
 }

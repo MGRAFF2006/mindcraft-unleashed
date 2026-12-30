@@ -10,6 +10,6 @@ object PauseGoalTool : PlannerGoalTool, ToolSpec by GoalTools.PAUSE_GOAL {
             "If no ID is given, pauses the current active goal. When waitingOn matches a gap id, " +
             "research question id, or mod id, the goal resumes automatically once resolved."
 
-    override fun runAsPlanner(agent: Agent, args: Map<String, Any?>): String =
+    override suspend fun runAsPlanner(agent: Agent, args: Map<String, Any?>): String =
         GoalTools.run(name, agent.goalManager, args) { agent.selfPrompter.resetIdleTimers() }!!
 }

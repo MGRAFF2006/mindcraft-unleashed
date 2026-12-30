@@ -15,15 +15,20 @@ internal object TripMenu {
     fun matches(expectedId: Int, actualId: Int, ownsScreen: Boolean, cursorEmpty: Boolean) =
         expectedId > 0 && expectedId == actualId && ownsScreen && cursorEmpty
 
+    suspend fun confirmedId(agent: Agent, player: LocalPlayer, expected: (AbstractContainerMenu) -> Boolean): Int? {
+        val server = agent.client.singleplayerServer ?: return null
+        val uuid = player.uuid
+        return withContext(server.asCoroutineDispatcher()) {
+            server.playerList.getPlayer(uuid)?.containerMenu?.takeIf(expected)?.containerId
+        }
+    }
+
     suspend fun closeLate(agent: Agent, player: LocalPlayer, expected: (AbstractContainerMenu) -> Boolean) {
         val client = agent.client
         val server = client.singleplayerServer ?: return
-        val uuid = player.uuid
         cleanup(1_500) {
             // The interaction was already sent. Only watch for the menu the integrated server actually opened.
-            val id = withContext(server.asCoroutineDispatcher()) {
-                server.playerList.getPlayer(uuid)?.containerMenu?.takeIf(expected)?.containerId
-            } ?: return@cleanup
+            val id = confirmedId(agent, player, expected) ?: return@cleanup
             awaitUntil(1_000) {
                 onMainThread {
                     if (client.player !== player || client.singleplayerServer !== server ||

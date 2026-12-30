@@ -4,6 +4,9 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen
 import net.minecraft.client.player.LocalPlayer
+import net.minecraft.core.BlockPos
+import net.minecraft.world.inventory.AbstractContainerMenu
+import org.mindcraftce.mindcraftUnleashed.mixin.CraftingMenuAccess
 import net.minecraft.resources.Identifier
 import net.minecraft.world.InteractionHand
 import net.minecraft.world.entity.MobCategory
@@ -115,7 +118,14 @@ internal class ShieldRoutine {
         val lock = agent.inventoryOps.autoEquipLock
         if (!lock.tryLock()) return
         var opened: CraftingMenu? = null
-        var attempted = false
+        var attempted: BlockPos? = null
+        fun expected(menu: AbstractContainerMenu): Boolean {
+            val table = attempted ?: return false
+            if (menu !is CraftingMenu || menu !is CraftingMenuAccess) return false
+            return menu.`mindcraftUnleashed$tableAccess`().evaluate({ level, pos ->
+                level.dimension() == world.dimension() && pos == table
+            }, false)
+        }
         try {
             // Crafting.craft may make a station or gather wood. Request one unlocked recipe in reach instead.
             var recipe: RecipeDisplayId? = null
@@ -147,14 +157,19 @@ internal class ShieldRoutine {
                     try {
                         inv.selectedSlot = hand
                         player.aimAt(hit.location)
-                        attempted = game.useItemOn(player, InteractionHand.MAIN_HAND, hit).consumesAction()
+                        if (game.useItemOn(player, InteractionHand.MAIN_HAND, hit).consumesAction()) attempted = pos
                     } finally {
                         inv.selectedSlot = prior
                     }
-                    entry.id()
+                    entry.id().takeIf { attempted != null }
                 } ?: return@cleanup
                 awaitUntil(600) { onMainThread { client.player !== player || player.containerMenu !== player.inventoryMenu } }
-                opened = onMainThread { player.containerMenu as? CraftingMenu }
+                val id = TripMenu.confirmedId(agent, player, ::expected) ?: return@cleanup
+                opened = onMainThread {
+                    (player.containerMenu as? CraftingMenu)?.takeIf {
+                        TripMenu.matches(id, it.containerId, owns(it), it.carried.isEmpty)
+                    }
+                }
                 opened?.let { grid -> awaitUntil(200) { onMainThread { grid.stateId != 0 } } }
             }
             val grid = opened ?: return
@@ -188,7 +203,7 @@ internal class ShieldRoutine {
             }
         } finally {
             try {
-                if (attempted && opened == null) TripMenu.closeLate(agent, player) { it is CraftingMenu }
+                if (attempted != null && opened == null) TripMenu.closeLate(agent, player, ::expected)
                 opened?.let { grid -> cleanup { onMainThread { if (owns(grid)) player.closeContainer() } } }
             } finally {
                 lock.unlock()

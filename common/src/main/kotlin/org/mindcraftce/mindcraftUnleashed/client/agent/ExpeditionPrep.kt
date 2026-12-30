@@ -50,11 +50,12 @@ internal object ExpeditionPrep {
                 it.distanceToSqr(player) <= Threats.RANGED_RADIUS * Threats.RANGED_RADIUS }
         fun canEat() = clear() && agent.config.behavior.autoEat && !agent.assists.paused(Feature.TRIP)
         val y = if (action == "goToYLevel") args.intArg("y") ?: return null else null
-        if (!onMainThread {
-                current() && client.currentScreen() == null && player.containerMenu === player.inventoryMenu &&
-                    player.inventoryMenu.carried.isEmpty && (y == null || y < player.blockPosition().y)
-            }) return null
-        val meal = onMainThread {
+        if (!onMainThread { current() && (y == null || y < player.blockPosition().y) }) return null
+        // An open menu prevents inventory work, but the read-only descent check must still run.
+        val skipMenus = onMainThread {
+            client.currentScreen() != null || player.containerMenu !== player.inventoryMenu || !player.inventoryMenu.carried.isEmpty
+        }
+        val meal = !skipMenus && onMainThread {
             if (!canEat() || player.foodData.foodLevel >= FoodPolicy.REGEN_MIN || !agent.inventoryOps.canStartMeal())
                 return@onMainThread false
             val slot = agent.inventoryOps.findFood() ?: return@onMainThread false
@@ -75,7 +76,7 @@ internal object ExpeditionPrep {
             descentBlocker(player.blockPosition().y - y, player.foodData.foodLevel, player.health, uses)
                 ?.let { ToolResult.blocked(it, it, ToolCodes.BLOCKED) }
         }
-        if (blocker != null) return blocker
+        if (blocker != null || skipMenus) return blocker
         if (onMainThread { clear() && !agent.assists.paused(Feature.SHIELD) }) agent.shieldRoutine.prepare(agent, action)
         context.ensureActive()
         if (onMainThread { clear() && !agent.assists.paused(Feature.BANK) }) agent.expeditionBank.prepare(agent, action)

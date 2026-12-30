@@ -155,12 +155,12 @@ internal class ExpeditionBank {
                     } finally {
                         inv.selectedSlot = prior
                     }
-                    chest
+                    chest.takeIf { attempted != null }
                 } ?: return@cleanup
                 awaitUntil(600) { onMainThread { client.player !== player || player.containerMenu !== player.inventoryMenu } }
                 val menu = onMainThread { player.containerMenu as? ChestMenu } ?: return@cleanup
-                opened = menu
                 before = serverContents(menu, pos) ?: return@cleanup
+                opened = menu
                 awaitUntil(200) { onMainThread { menu.stateId != 0 } }
             }
             val menu = opened ?: return

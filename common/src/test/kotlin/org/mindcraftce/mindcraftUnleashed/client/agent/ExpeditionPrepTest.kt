@@ -5,9 +5,17 @@ import org.junit.jupiter.api.Test
 import org.mindcraftce.mindcraftUnleashed.client.agent.TravelKit.Stack
 import org.mindcraftce.mindcraftUnleashed.client.tools.ToolRegistry
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.BuildTool
+import org.mindcraftce.mindcraftUnleashed.client.tools.impl.query.PlannerGoalTool
 import org.mindcraftce.mindcraftUnleashed.core.agent.TaskDirective
 
 class ExpeditionPrepTest {
+    @Test fun allProjectTransitionsUseThePlannerBoundary() {
+        for (tool in listOf("pauseGoal", "resumeGoal", "setGoal", "goalComplete")) {
+            val registered = org.mindcraftce.mindcraftUnleashed.client.tools.impl.brain.BrainToolRegistry.get(tool)
+            assertTrue(registered is PlannerGoalTool, tool)
+        }
+    }
+
     @Test fun delayedOpenOnlyClosesTheMatchingEmptyScreen() {
         assertTrue(TripMenu.matches(8, 8, true, true))
         assertFalse(TripMenu.matches(8, 9, true, true))
