@@ -1,6 +1,7 @@
 package org.mindcraftce.mindcraftUnleashed.client.skills
 
 import net.minecraft.core.BlockPos
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
@@ -22,7 +23,9 @@ internal object RetreatSteering {
     }
 
     private data class Column(val top: Double, val ceiling: Double)
-    private enum class Lane(val priority: Int) { BLOCKED(0), SHORT(1), LOWER(2), JUMP(3), LEVEL(3) }
+    private enum class Lane(val priority: Int, val jump: Boolean = false) {
+        BLOCKED(0), STAIRS(1), JUMP_STAIRS(1, true), SHORT(2), LOWER(3), JUMP(4, true), LEVEL(4)
+    }
 
     private const val REACH = 3.5
     private const val STEP = 0.25
@@ -63,14 +66,15 @@ internal object RetreatSteering {
         val columns = mutableMapOf<BlockPos, Column>()
         val blocked = Column(Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY)
         fun column(feet: BlockPos): Column = columns.getOrPut(feet) {
-            for (offset in 1 downTo -2) {
+            for (offset in 1 downTo -3) {
                 val pos = feet.above(offset)
                 val surface = cell(pos)
                 if (surface == Cell.OPEN) continue
                 if (surface == Cell.BLOCKED) return@getOrPut blocked
                 val top = pos.y + surface.height
-                if (top < feetY - 1.0 || top > feetY + 1.0) return@getOrPut blocked
-                for (above in 1..(floor(jumpHead).toInt() - pos.y)) {
+                if (abs(top - feetY) > 2.0) return@getOrPut blocked
+                // Include headroom for a second jump from a higher landing.
+                for (above in 1..(floor(jumpHead + 1.0).toInt() - pos.y)) {
                     if (cell(pos.above(above)) != Cell.OPEN) return@getOrPut Column(top, pos.y + above.toDouble())
                 }
                 return@getOrPut Column(top, Double.POSITIVE_INFINITY)
@@ -87,6 +91,8 @@ internal object RetreatSteering {
         fun lane(dx: Double, dz: Double): Lane {
             var lower = false
             var descended = false
+            var landing = feetY
+            var stairs = false
             var highest = feetY
             var ceiling = Double.POSITIVE_INFINITY
             var jump = false
@@ -101,30 +107,44 @@ internal object RetreatSteering {
                 val z0 = floor(minOf(z + dz * clear, nz) - halfWidth).toInt()
                 val z1 = ceil(maxOf(z + dz * clear, nz) + halfWidth).toInt() - 1
                 var support = Double.NEGATIVE_INFINITY
+                var lowest = Double.POSITIVE_INFINITY
+                var partial = false
                 for (bx in x0..x1) for (bz in z0..z1) {
                     val ground = column(BlockPos(bx, baseY, bz))
-                    if (ground === blocked) {
+                    if (ground === blocked || abs(ground.top - landing) > 1.0) {
                         // Permit stepping away from an edge already under one shoulder.
-                        if (next <= 0.75 && overlaps(bx, bz, x, z)) continue
+                        if (next <= 0.75 && overlaps(bx, bz, x, z)) {
+                            if (overlaps(bx, bz, nx, nz)) partial = true
+                            continue
+                        }
                         return if (clear >= 1.5 && !lower && highest <= feetY + WALK_UP) Lane.SHORT else Lane.BLOCKED
                     }
+                    if (abs(ground.top - feetY) > 1.0) stairs = true
                     ceiling = minOf(ceiling, ground.ceiling)
                     highest = maxOf(highest, ground.top)
                     if (ground.top < feetY - 0.5) lower = true
                     // Only support under the new footprint keeps us out of a trench.
-                    if (overlaps(bx, bz, nx, nz)) support = maxOf(support, ground.top)
+                    if (overlaps(bx, bz, nx, nz)) {
+                        support = maxOf(support, ground.top)
+                        lowest = minOf(lowest, ground.top)
+                    }
                 }
                 if (highest + PLAYER_HEIGHT > ceiling) return Lane.BLOCKED
-                if (descended && support >= feetY - 0.5) return Lane.BLOCKED
+                // Only a dry landing under the entire footprint can authorize another step.
+                // Keep rejecting a dip that immediately climbs back out on the far side.
+                if (descended && (support >= feetY - 0.5 || support > landing + 0.5)) return Lane.BLOCKED
+                if (!partial && lowest == support) landing = support
                 if (lower && support < feetY - 0.5) descended = true
                 if (highest > feetY + WALK_UP) {
-                    if (jumpHead > ceiling || lower || support < highest - 0.5) return Lane.BLOCKED
+                    val requiredHeadroom = if (stairs) jumpHead + 1.0 else jumpHead
+                    if (requiredHeadroom > ceiling || lower || support < highest - 0.5) return Lane.BLOCKED
                     // Re-evaluate each tick. Don't launch at a distant ledge.
                     if (onGround && next <= 1.0) jump = true
                 }
                 clear = next
             }
             return when {
+                stairs -> if (jump) Lane.JUMP_STAIRS else Lane.STAIRS
                 lower -> Lane.LOWER
                 jump -> Lane.JUMP
                 else -> Lane.LEVEL
@@ -150,7 +170,7 @@ internal object RetreatSteering {
             val quality = lane(dx, dz)
             if (quality == Lane.BLOCKED) continue
             if (clearance > bestClearance || quality.priority > bestLane.priority) {
-                best = Course(dx to dz, quality == Lane.JUMP)
+                best = Course(dx to dz, quality.jump)
                 bestLane = quality
                 bestClearance = clearance
                 if (quality.priority == Lane.LEVEL.priority && clearance == 3.0) break

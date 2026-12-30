@@ -185,6 +185,62 @@ class RetreatSteeringTest {
         }
     }
 
+    private fun stairs(
+        rise: Int, second: Int = 3, diagonal: Boolean = false, extraFuse: Boolean = false,
+        obstacle: (BlockPos) -> Boolean = { false },
+    ): RetreatSteering.Course? {
+        val behind = Threat(-3.0, if (diagonal) -3.0 else 0.0, fusing = true)
+        val ahead = if (extraFuse) listOf(Threat(4.0, 0.0, fusing = true)) else emptyList()
+        return RetreatSteering.choose(0.5, 64.0, 0.5, 0.3, listOf(behind), ahead) { pos ->
+            val step = if (diagonal) minOf(pos.x, pos.z) else pos.x
+            val height = 64 + (if (step >= 1) rise else 0) + (if (step >= second) rise else 0)
+            when {
+                if (diagonal) abs(pos.x - pos.z) > 1 else pos.z != 0 -> Cell.BLOCKED
+                obstacle(pos) -> Cell.BLOCKED
+                pos.y < height -> Cell.SUPPORT
+                else -> Cell.OPEN
+            }
+        }
+    }
+
+    @Test fun escapesAlongTwoDryStepsWithoutJumpingOnTheDescent() {
+        for (rise in listOf(-1, 1)) {
+            val escape = requireNotNull(stairs(rise))
+            assertEquals(1.0, escape.direction.first, 1e-6)
+            assertEquals(rise > 0, escape.jump)
+        }
+    }
+
+    @Test fun diagonalHillsideWithARealIntermediateLandingRemainsUsable() {
+        for (rise in listOf(-1, 1)) {
+            val escape = requireNotNull(stairs(rise, second = 2, diagonal = true))
+            assertTrue(escape.direction.first > 0.6 && escape.direction.second > 0.6)
+            assertEquals(rise > 0, escape.jump)
+        }
+    }
+
+    @Test fun prefersALevelDetourToConsecutiveDrops() {
+        val turn = requireNotNull(choose { pos ->
+            val top = when {
+                pos.x >= 3 -> 62
+                pos.x >= 1 -> 63
+                else -> 64
+            }
+            if (pos.y < top) Cell.SUPPORT else Cell.OPEN
+        })
+        assertEquals(0.0, turn.first, 1e-6)
+    }
+
+    @Test fun stairsMustNotPermitCliffsHazardsLowCeilingsOrASecondFuse() {
+        for (rise in listOf(-1, 1)) {
+            assertNull(stairs(rise, second = 1))
+            assertNull(stairs(rise, extraFuse = true))
+            assertNull(stairs(rise) { it.x == 3 && it.y == 64 + 2 * rise })
+        }
+        assertNull(stairs(1) { it.x == 3 && it.y == 68 })
+        assertNull(stairs(-1) { it.x == 2 && it.y == 63 })
+    }
+
     @Test fun surroundedOnFlatGroundRunsThroughAGapBetweenMobs() {
         val ring = listOf(Threat(-2.0, 0.0), Threat(2.0, 0.0), Threat(0.0, -2.0), Threat(0.0, 2.0))
         val turn = requireNotNull(choose(mobs = ring))
