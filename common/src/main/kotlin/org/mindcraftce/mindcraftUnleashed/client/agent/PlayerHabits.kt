@@ -10,11 +10,16 @@ import net.minecraft.world.phys.Vec3
 import org.mindcraftce.mindcraftUnleashed.client.compat.currentScreen
 import org.mindcraftce.mindcraftUnleashed.client.compat.swingMainHand
 import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
+import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.ShelterTool
 import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
+import org.mindcraftce.mindcraftUnleashed.core.config.BehaviorConfig
 
 /** Operator switch for this connection. The individual behavior settings still apply. */
 internal class PlayerHabits {
     @Volatile var enabled = true
+    fun lightingEnabled(behavior: BehaviorConfig) =
+        enabled && behavior.torchPlace && behavior.baritoneAllowPlace && behavior.fastMacros
+
     private var lastAttempt: BlockPos? = null
     private var nextTick = 0L
 
@@ -40,7 +45,7 @@ internal class PlayerHabits {
         val game = client.gameMode ?: return
         val tick = player.tickCount
         val behavior = agent.config.behavior
-        if (!enabled || !behavior.torchPlace || !behavior.fastMacros || !agent.privateAssists() || !agent.activeSurvivalHelper()) {
+        if (!lightingEnabled(behavior) || !agent.activeSurvivalHelper()) {
             resetTrail()
             return
         }
@@ -58,6 +63,9 @@ internal class PlayerHabits {
         val inv = player.inventory
         val source = agent.inventoryOps.findItem(torch) ?: return
         if (source !in 0..35 || !inv.getItem(source).componentsPatch.isEmpty) return
+        // Never displace a prepared tool in the middle of a trip.
+        if (source >= 9 && !inv.getItem(agent.inventoryOps.tempHotbarSlot(inv.selectedSlot)).isEmpty) return
+        if (ShelterTool.nearestHostile(agent) != null) return
 
         // Use predictable, solid terrain only. Never right-click a container or replace a plant or fluid.
         val floor = feet.below()
@@ -68,7 +76,8 @@ internal class PlayerHabits {
         if (!lock.tryLock()) return
         val selected = inv.selectedSlot
         try {
-            fun ready() = enabled && agent.config.behavior.torchPlace && agent.config.behavior.fastMacros &&
+            fun ready() = lightingEnabled(agent.config.behavior) && client.player === player && client.level === world &&
+                client.currentScreen() == null && player.blockPosition() == feet && world.getBlockState(feet).isAir &&
                 agent.activeSurvivalHelper() && agent.currentAction == action && !agent.modeRunner.isRunning &&
                 player.containerMenu === menu && menu.carried.isEmpty && !player.isUsingItem && !game.isDestroying
             if (!ready()) return

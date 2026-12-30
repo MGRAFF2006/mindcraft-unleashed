@@ -4,9 +4,23 @@ import net.minecraft.core.BlockPos
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.mindcraftce.mindcraftUnleashed.core.config.BehaviorConfig
 
 class PlayerHabitsTest {
     private val feet = BlockPos(10, -45, 50)
+
+    @Test
+    fun switchingHabitsBackOnRespectsIndividualOptOuts() {
+        val habits = PlayerHabits()
+        val behavior = BehaviorConfig(torchPlace = true)
+        assertTrue(habits.lightingEnabled(behavior))
+        habits.enabled = false
+        assertFalse(habits.lightingEnabled(behavior))
+        habits.enabled = true
+        assertFalse(habits.lightingEnabled(behavior.copy(torchPlace = false)))
+        assertFalse(habits.lightingEnabled(behavior.copy(baritoneAllowPlace = false)))
+        assertFalse(habits.lightingEnabled(behavior.copy(fastMacros = false)))
+    }
 
     @Test
     fun onlyLightsDarkTravelOrIdleGaps() {
