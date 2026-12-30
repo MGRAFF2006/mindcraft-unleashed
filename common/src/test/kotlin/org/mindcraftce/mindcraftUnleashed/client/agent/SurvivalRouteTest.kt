@@ -208,7 +208,9 @@ class SurvivalRouteTest {
             "diamond" to 20, "crafting_table" to 1, "stick" to 2, "mangrove_log" to 11)
         val state = State(held, -37, freeSlots = 10)
         val wanted = "diamond_helmet,diamond_boots,diamond_sword,diamond_axe,diamond_shovel,diamond_hoe"
-        assertEquals(Call("obtain", mapOf("item" to wanted, "count" to 6)), route.next(state))
+        assertEquals(Call("craft", mapOf("item" to "stick", "count" to 5)), route.next(state))
+        val stocked = state.copy(inventory = held + ("stick" to 10))
+        assertEquals(Call("obtain", mapOf("item" to wanted, "count" to 6)), route.next(stocked))
         val batch = SurvivalRoute.equipmentList(wanted, 6)!!
         assertEquals(17, SurvivalRoute.diamondsFor(batch))
         assertEquals(7, SurvivalRoute.sticksFor(batch))

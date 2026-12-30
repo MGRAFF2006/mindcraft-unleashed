@@ -190,7 +190,12 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
         if (needDiamonds > 0 && s.count("diamond") >= needDiamonds) {
             if (fullSet && !pickNeeded) {
                 val ready = batch(s, missing)
-                if (ready.size > 1) return obtain(ready.joinToString(","), ready.size)
+                if (ready.size > 1) {
+                    // Prepare sticks as an ordinary, separately reviewed action, then replan from live stock.
+                    val deficit = sticksFor(ready) - s.count("stick")
+                    if (deficit > 0) return Call("craft", mapOf("item" to "stick", "count" to deficit))
+                    return obtain(ready.joinToString(","), ready.size)
+                }
             }
             return obtain(if (pickNeeded) "diamond_pickaxe" else requireNotNull(piece))
         }
