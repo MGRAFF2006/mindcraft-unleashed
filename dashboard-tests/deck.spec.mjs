@@ -787,7 +787,7 @@ test('compatible server maps use the deck controls in an isolated frame with no 
 test('the goal journal collapses during discussion without losing the latest result or a draft', async ({ page, deck }) => {
   await page.setViewportSize({ width: 360, height: 640 });
   const constraints = 'Keep the spare diamonds for repairs. '.repeat(5);
-  deck.goals = [{ id:'armor', status:'ACTIVE', description:'Craft diamond armor. ' + constraints,
+  deck.goals = [{ id:'armor', status:'ACTIVE', description:'1. Craft diamond armor. ' + constraints,
     recentProgress:[
       'goToYLevel: Reached Y=-58 (was at Y=19)',
       'mine: Mined from deepslate_diamond_ore: 3 cobbled_deepslate, 3 diamond',
@@ -796,6 +796,7 @@ test('the goal journal collapses during discussion without losing the latest res
     ] }];
   await page.reload();
   const work = page.getByRole('region', { name:'Current work' });
+  await expect(work.getByRole('heading', { level:1 })).toHaveText('1. Craft diamond armor.');
   await expect(work.getByRole('listitem')).toHaveText([
     'Obtained 1 diamond chestplate', 'Returned to the river_bank camp',
     'Mined 3 cobbled deepslate, 3 diamond', 'Reached Y=-58 (was at Y=19)',
@@ -835,4 +836,31 @@ test('phone menu leaves the current map and draft intact on Escape', async ({ pa
   await button(page, 'Conversation').click();
   await expect(textbox(page, 'Message')).toHaveValue('Return to base');
   expect(deck.posts).toHaveLength(0);
+});
+
+test('phone map cannot conceal a failed stop or approve an unseen tool call', async ({ page, deck }) => {
+  await page.setViewportSize({ width: 375, height: 720 });
+  await mapTiles(page, deck);
+  await page.route('**/api/stop', route => route.fulfill({ status:503, json:{ error:'Stop failed' } }));
+  await button(page, 'Stop').click();
+  const alert = page.getByText('Stop failed');
+  await expect(alert).toBeInViewport();
+  await alert.click({ trial:true, timeout:1500 });
+  deck.pause('check-map');
+  await expect(button(page, 'Review')).toBeVisible();
+  await expect(button(page, 'Resume')).toHaveCount(0);
+  await button(page, 'Review').click();
+  await expect(page.getByText('Review action · craftRecipe')).toBeInViewport();
+  await expect(button(page, 'Resume')).toBeVisible();
+  expect(deck.posts).toHaveLength(0);
+  await button(page, 'Skip').click();
+  await expect.poll(() => deck.posts.map(p => p.path)).toEqual(['/api/brain/skip']);
+});
+
+test('a pause before the next call still shows the action in progress', async ({ page, deck }) => {
+  deck.status.action = 'mine';
+  deck.status.paused = true;
+  await page.reload();
+  await expect(button(page, 'Resume')).toBeVisible();
+  await expect(page.getByRole('complementary', { name:'Player' })).toContainText('Mining');
 });

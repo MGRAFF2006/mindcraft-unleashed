@@ -50,7 +50,7 @@ function Progress({ status, goal, compact }) {
   if (!title && !objective) return null
   const open = !compact || expanded
   const heading = title || objective
-  const split = heading.length > 100 ? heading.search(/(?<=[.!?])\s|\n/) : -1
+  const split = heading.length > 100 ? heading.search(/(?<=[^0-9][.!?])\s|\n/) : -1
   return <section className={'progress column' + (compact ? ' condensed' : '')} aria-label="Current work">
     <div className="progress-heading">
       <span>{title ? 'Current goal' : 'Current task'}</span>
@@ -112,6 +112,7 @@ function App() {
   const disabled = !status?.connected || !!statusError || !online
   const pause = status?.paused
   const waiting = status?.intervention
+  const covered = compact && !!view
   const closeNav = () => setNav(false)
   const showPage = activity => {
     setDiagnostics(activity)
@@ -189,13 +190,14 @@ function App() {
     <header>
       <Brand/>
       <span className={'state ' + (!disabled && !pause ? 'live' : '')}>
-        {!online || statusError ? 'Reconnecting' : !status?.connected ? 'Out of world' : pause ? 'Paused' : 'Live'}
+        {!online || statusError ? 'Reconnecting' : !status?.connected ? 'Out of world' : pause ? (status.action && status.action !== 'idle' ? 'Pausing' : 'Paused') : 'Live'}
       </span>
       <div className="controls">
-        <button disabled={pending || disabled} onClick={() => control(pause ? 'brain/unpause?id=' + encodeURIComponent(waiting?.id || '') : 'brain/pause')}
-          title={pause ? 'Continue all actions, including the pending action' : 'Pause before the next tool call'}>
-          {pause ? <Play size={14}/> : <Pause size={14}/>}{pause ? 'Resume' : 'Pause'}
-        </button>
+        {covered && waiting ? <button onClick={() => setView(null)}>Review</button> :
+          <button disabled={pending || disabled} onClick={() => control(pause ? 'brain/unpause?id=' + encodeURIComponent(waiting?.id || '') : 'brain/pause')}
+            title={pause ? 'Continue all actions, including the pending action' : 'Pause before the next tool call'}>
+            {pause ? <Play size={14}/> : <Pause size={14}/>}{pause ? 'Resume' : 'Pause'}
+          </button>}
         <button className="stop" disabled={stopping} onClick={() => control('stop')}><Square size={13}/>Stop</button>
       </div>
       {!compact && shortcuts}
@@ -209,15 +211,15 @@ function App() {
       <button className="nav-row" onClick={() => { closeNav(); setSettings(true) }}><Settings size={16}/>Settings</button>
       {loadedBuild && <div className="build" title={loadedBuild}>Build {loadedBuild.slice(0, 7)}</div>}
     </Navigation>}
+    {(error || statusError || (online && status && !status.connected)) &&
+      <div className="banner" role="alert">{error || statusError || 'Player is out of world.'}</div>}
     <div className="workspace">
-      {compact && view && <button className="shade" aria-label="Dismiss panel" onClick={() => setView(null)}/>}
-      <main>
+      {covered && <button className="shade" aria-label="Dismiss panel" onClick={() => setView(null)}/>}
+      <main inert={covered ? '' : undefined}>
         {back && <div className="back column">
           <button onClick={main}><ArrowLeft size={15}/> Conversation</button>
           <h1>{plans.archived?.title || 'Activity'}</h1>
         </div>}
-        {(error || statusError || (online && status && !status.connected)) &&
-          <div className="banner" role="alert">{error || statusError || 'Player is out of world.'}</div>}
         {diagnostics ? <>
           {historyError && <div className="banner" role="alert">Activity history unavailable</div>}
           <div className="feed-head column">

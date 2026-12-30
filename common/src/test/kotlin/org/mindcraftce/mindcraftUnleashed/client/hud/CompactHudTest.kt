@@ -21,8 +21,9 @@ class CompactHudTest {
     }
 
     @Test
-    fun pauseTakesPrecedenceOverAnActionAndBackgroundPlanning() {
-        assertEquals("Paused", actionLabel("mine", 1800, paused = true, busy = true))
+    fun pauseKeepsTheInFlightActionVisibleUntilItFinishes() {
+        assertEquals("Mining  1s · Pause next", actionLabel("mine", 1800, paused = true, busy = true))
+        assertEquals("Paused", actionLabel(null, -1, paused = true, busy = true))
         assertEquals("Changing depth  12s", actionLabel("goToYLevel", 12500, paused = false, busy = true))
         assertEquals("Planning", actionLabel(null, -1, paused = false, busy = true))
         assertEquals("Idle", actionLabel(null, -1, paused = false, busy = false))

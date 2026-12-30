@@ -23,8 +23,11 @@ internal class HudDisplay {
 private val wordBoundary = Regex("(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 
 internal fun actionLabel(action: String?, ageMs: Long, paused: Boolean, busy: Boolean): String {
-    if (paused) return "Paused"
-    if (action.isNullOrBlank()) return if (busy) "Planning" else "Idle"
+    if (action.isNullOrBlank()) return when {
+        paused -> "Paused"
+        busy -> "Planning"
+        else -> "Idle"
+    }
     val words = when (action) {
         "mine" -> "Mining"
         "obtain" -> "Getting supplies"
@@ -35,7 +38,8 @@ internal fun actionLabel(action: String?, ageMs: Long, paused: Boolean, busy: Bo
         "equip" -> "Equipping gear"
         else -> wordBoundary.replace(action, " ").replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() }
     }
-    return if (ageMs < 1000) words else "$words  ${ageMs / 1000}s"
+    val running = if (ageMs < 1000) words else "$words  ${ageMs / 1000}s"
+    return if (paused) "$running · Pause next" else running
 }
 
 // Bound work even for a pasted 4,000-character goal. Painter.fit measures every prefix.
@@ -45,11 +49,13 @@ internal fun Painter.singleLine(value: String, width: Int): String {
     return if (prefix == text) text else tr.plainSubstrByWidth(prefix, width - tr.width("…")) + "…"
 }
 
+internal fun displayGoal(agent: Agent): String? =
+    agent.goalManager.getActiveGoal()?.description ?: agent.currentObjective ?: agent.selfPrompter.currentGoal
+
 internal fun drawCompact(p: Painter, agent: Agent, margin: Int): Int {
     val maxWidth = minOf(200, p.ctx.guiWidth() / 2)
     val action = p.singleLine(HudManager.actionText(agent), maxWidth)
-    val goal = agent.goalManager.getActiveGoal()?.description ?: agent.currentObjective ?: agent.selfPrompter.currentGoal
-    val detail = goal?.takeIf { it.isNotBlank() }?.let { p.singleLine(it, maxWidth) }
+    val detail = displayGoal(agent)?.takeIf { it.isNotBlank() }?.let { p.singleLine(it, maxWidth) }
     val width = maxOf(p.width(action), detail?.let(p::width) ?: 0)
     val bottom = margin + 7 + p.lineH * if (detail == null) 1 else 2
     p.fill(margin, margin, margin + width + 12, bottom, 0xD0141817.toInt())

@@ -15,6 +15,7 @@ import org.mindcraftce.mindcraftUnleashed.client.hud.HudManager
 import org.mindcraftce.mindcraftUnleashed.client.hud.HudMode
 import org.mindcraftce.mindcraftUnleashed.client.hud.HudTheme
 import org.mindcraftce.mindcraftUnleashed.client.hud.Painter
+import org.mindcraftce.mindcraftUnleashed.client.hud.displayGoal
 import org.mindcraftce.mindcraftUnleashed.client.hud.singleLine
 
 /** A private editor. No chat messages, commands or HTTP requests. */
@@ -145,7 +146,7 @@ internal class OperatorScreen private constructor(
                 ctx.setTooltipForNextFrame(lines.take((height - 24) / p.lineH), mouseX, mouseY)
             }
         }
-        row("Goal", agent.goalManager.getActiveGoal()?.description ?: "No active goal", top + 36)
+        row("Goal", displayGoal(agent) ?: "No active goal", top + 36)
         row("Action", HudManager.actionText(agent), top + 49)
 
         p.text(if (reviewed == null) "New goal (private)" else "Review before running", left, top + 70, 0xFFB9E6BF.toInt())

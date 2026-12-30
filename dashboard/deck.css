@@ -106,7 +106,7 @@ h1 { font-size: 15px; font-weight: 600; letter-spacing: -.25px }
 }
 .controls button.stop, .negative, .error, [role=alert] { color: var(--danger) }
 .controls .stop:enabled:hover { background: #4b2824 }
-.banner { text-align: center; padding: 6px; color: var(--task); font-size: 13px; background: #ffbf5512 }
+.banner { max-height: 20dvh; overflow: auto; overflow-wrap: anywhere; text-align: center; padding: 6px; color: var(--task); font-size: 13px; background: #ffbf5512 }
 .column { width: min(760px, 100% - 48px); margin-inline: auto }
 .feed-head { flex-direction: row; justify-content: space-between; padding: 14px 0 8px; flex: none }
 .feed-head strong { font-weight: 500 }
