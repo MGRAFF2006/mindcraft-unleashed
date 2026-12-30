@@ -38,8 +38,8 @@ internal class ShieldRoutine {
         private val table = Identifier.parse("crafting_table")
 
         // Leave the iron and sticks for another pick. Unknown goals may reserve either material.
-        internal fun spare(goal: String, directive: TaskDirective, iron: Int, planks: Int): Boolean {
-            if (iron < 4 || planks < 8) return false
+        internal fun spare(goal: String, directive: TaskDirective, iron: Int, planks: Int, readyPick: Boolean = false): Boolean {
+            if (iron < (if (readyPick) 1 else 4) || planks < 8) return false
             return listOf(goal, directive.objective, directive.briefing, directive.directive).all { text ->
                 if (text.isBlank() || text == "Assemble enchanted diamond equipment") return@all true
                 val route = SurvivalRoute.parse(text)
@@ -76,13 +76,16 @@ internal class ShieldRoutine {
     private fun supplies(player: LocalPlayer, goal: String, directive: TaskDirective): Boolean {
         var iron = 0
         var planks = 0
+        var readyPick = false
         for (slot in 0..35) {
             val stack = player.inventory.getItem(slot)
+            if (stack.itemId.namespace == "minecraft" && stack.itemId.path in setOf("iron_pickaxe", "diamond_pickaxe", "netherite_pickaxe") &&
+                stack.maxDamage - stack.damageValue >= 64) readyPick = true
             if (!stack.plain()) continue
             if (stack.itemId.path == "iron_ingot") iron += stack.count
             if (stack.itemId.path.endsWith("_planks")) planks += stack.count
         }
-        return spare(goal, directive, iron, planks)
+        return spare(goal, directive, iron, planks, readyPick)
     }
 
     suspend fun prepare(agent: Agent, action: String) {
@@ -112,13 +115,15 @@ internal class ShieldRoutine {
         val lock = agent.inventoryOps.autoEquipLock
         if (!lock.tryLock()) return
         var opened: CraftingMenu? = null
+        var attempted = false
         try {
             // Crafting.craft may make a station or gather wood. Request one unlocked recipe in reach instead.
             var recipe: RecipeDisplayId? = null
             // Identify our menu even if cancelled after the click, before the server's open packet.
             cleanup(1_000) {
+                val opening = currentCoroutineContext()
                 recipe = onMainThread {
-                    if (!safe() || client.currentScreen() != null || player.containerMenu !== player.inventoryMenu ||
+                    if (!opening.isActive || !safe() || client.currentScreen() != null || player.containerMenu !== player.inventoryMenu ||
                         (1..4).any { player.inventoryMenu.slots[it].hasItem() } || agent.inventoryOps.findItem(shield) != null ||
                         attemptedGoal == goal.id || goal.subGoals.isNotEmpty() || player.inventory.freeSlot < 0 ||
                         !supplies(player, goal.description, directive)) return@onMainThread null
@@ -142,7 +147,7 @@ internal class ShieldRoutine {
                     try {
                         inv.selectedSlot = hand
                         player.aimAt(hit.location)
-                        game.useItemOn(player, InteractionHand.MAIN_HAND, hit)
+                        attempted = game.useItemOn(player, InteractionHand.MAIN_HAND, hit).consumesAction()
                     } finally {
                         inv.selectedSlot = prior
                     }
@@ -183,6 +188,7 @@ internal class ShieldRoutine {
             }
         } finally {
             try {
+                if (attempted && opened == null) TripMenu.closeLate(agent, player) { it is CraftingMenu }
                 opened?.let { grid -> cleanup { onMainThread { if (owns(grid)) player.closeContainer() } } }
             } finally {
                 lock.unlock()

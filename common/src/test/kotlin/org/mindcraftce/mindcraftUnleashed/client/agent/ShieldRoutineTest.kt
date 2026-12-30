@@ -13,6 +13,8 @@ class ShieldRoutineTest {
         val goal = "Get fully enchanted diamond gear"
         val task = TaskDirective("Assemble enchanted diamond equipment", goal)
         assertTrue(ShieldRoutine.spare(goal, task, 4, 8))
+        assertTrue(ShieldRoutine.spare(goal, task, 1, 8, readyPick = true))
+        assertFalse(ShieldRoutine.spare(goal, task, 0, 8, readyPick = true))
         assertFalse(ShieldRoutine.spare(goal, task, 3, 8))
         assertFalse(ShieldRoutine.spare(goal, task, 4, 7))
         assertFalse(ShieldRoutine.spare("Get 24 iron", task, 24, 8))

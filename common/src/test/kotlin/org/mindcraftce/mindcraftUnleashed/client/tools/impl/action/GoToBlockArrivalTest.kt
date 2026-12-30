@@ -44,6 +44,17 @@ class GoToBlockArrivalTest {
     }
 
     @Test
+    fun shortStopChoosesAnOpenNeighborWithoutRetryingTheObstruction() {
+        val goal = BlockPos(4, 64, 0)
+        val start = BlockPos(0, 64, 0)
+        assertEquals(BlockPos(3, 64, 0), GoToBlockTool.landing(start, goal) { it != goal })
+        assertEquals(null, GoToBlockTool.landing(start, goal) { it.x != 2 })
+        assertEquals(null, GoToBlockTool.landing(start, goal.above(3)) { true })
+        assertEquals(null, GoToBlockTool.landing(start, goal.east(8)) { true })
+        assertEquals(null, GoToBlockTool.landing(goal.west(), goal) { true })
+    }
+
+    @Test
     fun arrivesWhenAtAdjacent() {
         val t = BlockPos(10, 64, 10)
         assertEquals(ToolStatus.OK, GoToBlockTool.arrival(t, BlockPos.ZERO, t, false).status)

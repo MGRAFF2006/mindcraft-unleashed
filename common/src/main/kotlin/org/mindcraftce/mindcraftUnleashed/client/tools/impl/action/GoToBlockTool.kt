@@ -1,7 +1,15 @@
 package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
 import org.mindcraftce.mindcraftUnleashed.core.tools.coordsArg
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import net.minecraft.core.BlockPos
+import net.minecraft.world.entity.MobCategory
+import net.minecraft.world.level.block.Blocks
+import org.mindcraftce.mindcraftUnleashed.client.agent.SurvivalAssists
+import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
+import org.mindcraftce.mindcraftUnleashed.client.compat.currentScreen
+import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.HazardAbortGuard
@@ -63,12 +71,51 @@ object GoToBlockTool : TypedTool {
             else agent.navigation.failureResult(nav.result, "the $machine at ($x, $y, $z)", nav.cause).withCurrentHint(agent)
         }
 
-        val start = agent.client.player?.blockPosition()
+        val original = agent.client.player
+        val directive = agent.currentDirective
+        val goal = agent.goalManager.getActiveGoal()
+        val start = original?.blockPosition()
         val verifyFirst = onMainThread { agent.inventoryOps.privateSurvivalHelper() }
         val nav = agent.navigation.approachBlock(target, deferSuccess = verifyFirst)
         val result = nav.result
         val player = agent.client.player ?: return ToolResult.failed("Not connected", ToolCodes.NOT_CONNECTED)
-        val final = player.blockPosition()
+        var final = player.blockPosition()
+        if (verifyFirst && priorFails == 0 && result == PathResult.SUCCESS && player === original &&
+            directive != null && goal != null && !arrival(target, start ?: final, final, false).succeeded) {
+            val context = currentCoroutineContext()
+            val level = agent.client.level
+            fun current() = context.isActive && player === agent.client.player && level === agent.client.level &&
+                agent.currentDirective === directive && agent.goalManager.getActiveGoal() === goal &&
+                agent.activeSurvivalHelper() && agent.config.behavior.fastMacros && !agent.modeRunner.isRunning &&
+                !agent.assists.paused(SurvivalAssists.Feature.DETOUR) && agent.client.currentScreen() == null &&
+                player.containerMenu === player.inventoryMenu && player.inventoryMenu.carried.isEmpty &&
+                player.onGround() && !player.isInWater && !player.isOnFire && player.health >= 14 &&
+                !agent.navigation.isPathing && agent.navigation.recentBlockHazardAbort(target, final) == null
+            val alternate = onMainThread {
+                if (level == null || !current() || player.blockPosition() != final ||
+                    level.entitiesForRendering().any { it.isAlive && it.type.category == MobCategory.MONSTER &&
+                        it.distanceToSqr(player) <= 144.0 }) return@onMainThread null
+                landing(final, target) { pos ->
+                    if (!level.isLoaded(pos) || agent.navigation.recentFailCount(pos) != 0 ||
+                        agent.navigation.recentBlockHazardAbort(pos, final) != null) return@landing false
+                    val floor = pos.below()
+                    val state = level.getBlockState(floor)
+                    level.isEmptyBlock(pos) && level.isEmptyBlock(pos.above()) &&
+                        state.fluidState.isEmpty && !state.hasBlockEntity() && state.block != Blocks.MAGMA_BLOCK &&
+                        state.isCollisionShapeFullBlock(level, floor)
+                }
+            }
+            if (alternate != null) {
+                val retry = agent.navigation.finishApproach(alternate) { current() && player.blockPosition() == final }
+                if (retry.result == PathResult.CANCELLED || agent.client.player !== player || agent.client.level !== level) {
+                    if (retry.cause?.kind == StopKind.HAZARD)
+                        agent.navigation.recordBlockHazardAbort(target, player.blockPosition(), retry.cause)
+                    return ToolResult.cancelled("Alternate approach interrupted. Reassess the route.")
+                }
+                final = player.blockPosition()
+                BrainEventBus.emit("alternate_approach", mapOf("target" to target.toShortString(), "end" to final.toShortString()))
+            }
+        }
         val dist = final.distManhattan(target)
 
         if (result == PathResult.CANCELLED && nav.cause?.kind == StopKind.HAZARD) {
@@ -91,6 +138,17 @@ object GoToBlockTool : TypedTool {
             PathResult.NO_BARITONE -> if (dist <= 3) ToolResult.ok("Arrived at ($x, $y, $z)")
                 else ToolResult.failed("Stopped near ($x, $y, $z), distance: $dist (no Baritone)", ToolCodes.NO_BARITONE)
         }
+    }
+
+    // Only try a different standing cell within normal arrival tolerance. Require the entire
+    // short, level corridor to be clear, including the corner of a diagonal approach.
+    internal fun landing(from: BlockPos, goal: BlockPos, safe: (BlockPos) -> Boolean): BlockPos? {
+        if (abs(from.y - goal.y) > 1 || from.distManhattan(goal) !in 2..6 ||
+            arrival(goal, from, from, false).succeeded) return null
+        return (-1..1).flatMap { x -> (-1..1).map { z -> BlockPos(goal.x + x, from.y, goal.z + z) } }
+            .filter { it != goal && it.distManhattan(from) < goal.distManhattan(from) }
+            .sortedBy { it.distManhattan(from) }
+            .firstOrNull { end -> BlockPos.betweenClosed(from, end).all { safe(it.immutable()) } }
     }
 
     internal fun arrivalUpdate(report: ToolResult, deferred: Boolean): PathResult? = when {

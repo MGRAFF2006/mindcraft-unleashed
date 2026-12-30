@@ -8,6 +8,13 @@ import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.BuildTool
 import org.mindcraftce.mindcraftUnleashed.core.agent.TaskDirective
 
 class ExpeditionPrepTest {
+    @Test fun delayedOpenOnlyClosesTheMatchingEmptyScreen() {
+        assertTrue(TripMenu.matches(8, 8, true, true))
+        assertFalse(TripMenu.matches(8, 9, true, true))
+        assertFalse(TripMenu.matches(8, 8, false, true))
+        assertFalse(TripMenu.matches(8, 8, true, false))
+    }
+
     @Test fun guardOnlyLongDescentsAndAllowRecoveryTrips() {
         assertNull(ExpeditionPrep.descentBlocker(-50, 2, 4f, null))
         assertNull(ExpeditionPrep.descentBlocker(5, 6, 8f, null))

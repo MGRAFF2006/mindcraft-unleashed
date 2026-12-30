@@ -114,6 +114,7 @@ internal class ExpeditionBank {
         val lock = agent.inventoryOps.autoEquipLock
         if (!lock.tryLock()) return
         var opened: ChestMenu? = null
+        var attempted: BlockPos? = null
         try {
             // Finish identifying the chest even if Stop arrives between the click and its open packet.
             var before: List<ItemStack>? = null
@@ -150,7 +151,7 @@ internal class ExpeditionBank {
                     val prior = inv.selectedSlot
                     try {
                         inv.selectedSlot = hand
-                        game.useItemOn(player, InteractionHand.MAIN_HAND, hit)
+                        if (game.useItemOn(player, InteractionHand.MAIN_HAND, hit).consumesAction()) attempted = chest
                     } finally {
                         inv.selectedSlot = prior
                     }
@@ -213,6 +214,10 @@ internal class ExpeditionBank {
             }
         } finally {
             try {
+                val pos = attempted
+                if (pos != null && opened == null) TripMenu.closeLate(agent, player) {
+                    it is ChestMenu && it.slots.first().container === server.getLevel(world.dimension())?.getBlockEntity(pos)
+                }
                 opened?.let { menu -> cleanup { onMainThread {
                     if (ownsScreen(menu)) player.closeContainer()
                 } } }
