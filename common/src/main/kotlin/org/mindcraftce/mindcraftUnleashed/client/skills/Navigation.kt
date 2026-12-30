@@ -100,7 +100,11 @@ internal class TargetFailures {
 }
 
 // all baritone calls on the main thread (off thread can deadlock the client)
-class Navigation(private val client: Minecraft) {
+class Navigation @JvmOverloads constructor(
+    private val client: Minecraft,
+    private val fairPlay: () -> Boolean = { false },
+    internal val canTrack: (Entity) -> Boolean = { true }
+) {
     private val logger = LoggerFactory.getLogger("MindcraftNav")
 
     private var _baritone: IBaritone? = null
@@ -449,12 +453,14 @@ class Navigation(private val client: Minecraft) {
         mineMultipleOutcome(blockNames, count, timeoutMs).result
 
     suspend fun mineMultipleOutcome(blockNames: List<String>, count: Int, timeoutMs: Long = 300_000): PathOutcome {
+        // Baritone's mine process searches chunk data independently of WorldReader.
+        if (fairPlay()) return PathOutcome(PathResult.FAILED)
         val filter = blockLookup(blockNames) ?: return PathOutcome(PathResult.FAILED)
         return runProcessOutcome(timeoutMs, { b ->
             val held = client.player?.inventory?.nonEmptyStacks()
                 ?.filter { it.index < Inventory.INVENTORY_SIZE && filter.has(it.value) }
                 ?.sumOf { it.value.count } ?: 0
-            b.mineProcess.mine(mineQuantity(held, count), filter)
+            if (!fairPlay()) b.mineProcess.mine(mineQuantity(held, count), filter)
         }, { it.mineProcess.isActive }, leashed = true)
     }
 
@@ -481,7 +487,7 @@ class Navigation(private val client: Minecraft) {
     }
 
     suspend fun farm(radius: Int, timeoutMs: Long = 300_000): PathResult =
-        runProcess(timeoutMs, { it.farmProcess.farm(radius) }, { it.farmProcess.isActive })
+        if (fairPlay()) PathResult.FAILED else runProcess(timeoutMs, { if (!fairPlay()) it.farmProcess.farm(radius) }, { it.farmProcess.isActive })
 
     suspend fun buildSchematic(
         name: String,
@@ -585,7 +591,7 @@ class Navigation(private val client: Minecraft) {
     }
 
     suspend fun follow(entity: Entity, timeoutMs: Long = 300_000): PathResult =
-        runProcess(timeoutMs, { it.followProcess.follow { e -> e.id == entity.id } }, { it.followProcess.isActive })
+        runProcess(timeoutMs, { it.followProcess.follow { e -> e.id == entity.id && canTrack(e) } }, { it.followProcess.isActive })
 
     fun stopFollowing() {
         try { _baritone?.followProcess?.cancel() } catch (_: Exception) {}

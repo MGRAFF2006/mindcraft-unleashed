@@ -181,7 +181,7 @@ class Combat(
         var target = entity
         if (chase?.inReachOnly == true && !onMainThread { withinMeleeReach(player, target) })
             return@withCombatCleanup "Target out of reach or out of sight"
-        if (!onMainThread(canContinue)) return@withCombatCleanup "Combat interrupted"
+        if (!onMainThread { canContinue() && navigation.canTrack(target) }) return@withCombatCleanup "Combat interrupted"
         prepareToFight(target)
         if (target is Creeper) return@withCombatCleanup fightCreeper(target, canContinue)
 
@@ -615,6 +615,7 @@ class Combat(
                     delay(1300)
                     onMainThread { useKey.isDown = false }
                     delay(150)
+                    onMainThread { gone(entity) }?.let { return it }
                     onMainThread {
                         player.aimAt(aimPoint(entity))
                         useKey.isDown = true
@@ -622,6 +623,7 @@ class Combat(
                     delay(150)
                 } else {
                     delay(1200)
+                    onMainThread { gone(entity) }?.let { return it }
                     onMainThread { player.aimAt(aimPoint(entity)) }
                 }
                 onMainThread { useKey.isDown = false }
@@ -767,7 +769,7 @@ class Combat(
     private fun assessNearby(player: LocalPlayer): NearbyAssessment {
         val world = client.level ?: return NearbyAssessment(emptyList(), emptyList(), Threats.Response.Ignore)
         val near = world.entitiesForRendering().filterIsInstance<Monster>()
-            .filter { it.isAlive && !it.isDeadOrDying && it.distanceTo(player) <= Threats.RANGED_RADIUS }
+            .filter { it.isAlive && !it.isDeadOrDying && it.distanceTo(player) <= Threats.RANGED_RADIUS && navigation.canTrack(it) }
         val seen = near.map { m ->
             Threats.Seen(
                 type = EntityType.getKey(m.type).path,
@@ -798,6 +800,7 @@ class Combat(
     private fun gone(entity: Entity): String? = when {
         entity is LivingEntity && entity.isDeadOrDying -> "Target killed"
         entity.isRemoved -> "Target gone"
+        !navigation.canTrack(entity) -> "Lost sight of target"
         else -> null
     }
 
@@ -837,7 +840,7 @@ class Combat(
             return
         }
         onMainThread {
-            if (!canContinue()) return@onMainThread
+            if (!canContinue() || !navigation.canTrack(entity)) return@onMainThread
             val target = entity.blockPosition()
             val stale = approachGoal?.let { it.distSqr(target) > APPROACH_REPATH_SQ } ?: true
             if (!baritone.customGoalProcess.isActive || baritone.pathingBehavior.goal !is GoalNear || stale) {

@@ -122,7 +122,7 @@ internal class SurvivalMemory {
 
 // Main thread only. Inspect the local loaded area once a second and keep one exposed example per type.
 internal fun Agent.observeSurvival() {
-    val memory = memoryBank.survival
+    val memory = if (fairPlay) sightMemory else memoryBank.survival
     if (!activeSurvivalHelper(requireDirective = false)) return memory.suspendSampling()
     val goal = goalManager.getActiveGoal() ?: return memory.suspendSampling()
     val player = client.player ?: return memory.suspendSampling()
@@ -137,7 +137,7 @@ internal fun Agent.observeSurvival() {
     val inventory = if (sampling) InventorySnapshot.take(player).mapKeys { idString(it.key) } else null
     memory.observe(SurvivalMemory.Sample(goal.id, player.tickCount, pos, inventory), blocks) { site, id ->
         val p = BlockPos(site.x, site.y, site.z)
-        level.hasChunkAt(p) && idString(BuiltInRegistries.BLOCK.getKey(level.getBlockState(p).block)) != id
+        level.hasChunkAt(p) && worldReader.canSee(p) && idString(BuiltInRegistries.BLOCK.getKey(level.getBlockState(p).block)) != id
     }
 }
 
@@ -149,7 +149,7 @@ private fun Agent.nearbySites(feet: BlockPos, pos: WorldPos): Map<String, WorldP
         val state = level.getBlockState(p)
         if (state.isAir) continue
         val id = idString(BuiltInRegistries.BLOCK.getKey(state.block))
-        if (!SurvivalMemory.interesting(id)) continue
+        if (!SurvivalMemory.interesting(id) || !worldReader.canSee(p)) continue
         val found = WorldPos(p.x, p.y, p.z, pos.dimension)
         if (blocks[id]?.let { it.distSqr(pos) <= found.distSqr(pos) } == true) continue
         if (Direction.entries.any { face -> p.relative(face).let { level.hasChunkAt(it) && level.isEmptyBlock(it) } })
@@ -161,11 +161,21 @@ private fun Agent.nearbySites(feet: BlockPos, pos: WorldPos): Map<String, WorldP
 // Called for each dynamic worker state and coordinator pulse, independently of conversation history.
 internal fun Agent.promptMemory(compact: Boolean = true): String {
     val pos = currentWorldPos()
-    val saved = if (compact) memoryBank.toCompactText(pos) else memoryBank.toText(pos)
-    if (disconnected || pos == null || memoryBank.survival.isEmpty) return saved
+    val observations = if (fairPlay) sightMemory else memoryBank.survival
+    val notes = if (compact) memoryBank.toCompactText(pos) else memoryBank.toText(pos)
+    val saved = if (fairPlay) "$SIGHT_GUIDE\n$notes" else notes
+    if (disconnected || pos == null || observations.isEmpty) return saved
     val goal = goalManager.getActiveGoal() ?: return saved
     val query = listOfNotNull(currentDirective?.objective, goal.description).joinToString(" ")
     val dimension = client.level?.dimension()?.identifier() ?: return saved
-    val observed = memoryBank.survival.recall(goal.id, pos.copy(dimension = dimension.toString()), query)
+    val observed = observations.recall(goal.id, pos.copy(dimension = dimension.toString()), query)
     return listOf(saved, observed).filter { it.isNotBlank() }.joinToString("\n")
 }
+
+
+// Dynamic state, shared by worker and coordinator. These are search strategies, never ore coordinates.
+private const val SIGHT_GUIDE = "Fair play: scans only show what you can see within 32 blocks. " +
+    "No sighting means unknown. Change viewpoint or explore toward a shoreline for cane, grassland for animals, forest for logs. " +
+    "Bring food, torches and a spare pick. Try iron near Y=16, diamonds near -58 and lapis near 0. " +
+    "Mine follows visible ore or tries a short horizontal tunnel at depth. If empty, move sideways and try a parallel branch. " +
+    "Check actual drops. Never dig straight down."

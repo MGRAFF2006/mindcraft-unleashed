@@ -32,7 +32,6 @@ import org.mindcraftce.mindcraftUnleashed.client.skills.StopKind
 import org.mindcraftce.mindcraftUnleashed.client.skills.aimAt
 import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
 import org.mindcraftce.mindcraftUnleashed.client.skills.nonEmptyStacks
-import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
 import kotlin.math.abs
@@ -97,7 +96,7 @@ internal object SightMining {
         fun current() = context.isActive && agent.fairPlay && !agent.disconnected && agent.inventoryOps.privateSurvivalHelper() &&
             client.level === world && client.player === player && agent.currentDirective === directive &&
             agent.goalManager.getActiveGoal() === goal && player.isAlive && !client.isPaused &&
-            !BrainEventBus.isPaused.get() && client.currentScreen() == null &&
+            client.currentScreen() == null &&
             player.containerMenu === player.inventoryMenu && player.inventoryMenu.carried.isEmpty
         fun withinLeash(pos: BlockPos) = !Navigation.beyondLeash(origin, pos, agent.navigation.maxTravelBlocks)
         fun safe() = current() && agent.config.behavior.baritoneAllowBreak && settings.allowBreak.value &&

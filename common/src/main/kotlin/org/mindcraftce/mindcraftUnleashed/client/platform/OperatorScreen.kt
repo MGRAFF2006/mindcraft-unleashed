@@ -57,6 +57,7 @@ internal class OperatorScreen private constructor(
     private val bottom get() = top + panelHeight
 
     private var showHabits = false
+    private var showFairPlay = false
     private lateinit var editor: MultiLineEditBox
     private lateinit var review: Button
     private lateinit var run: Button
@@ -102,18 +103,38 @@ internal class OperatorScreen private constructor(
         }
         updateButtons()
 
+        showFairPlay = agent.inventoryOps.privateSurvivalHelper()
+        showHabits = agent.privateAssists()
+        val narrow = showFairPlay && innerWidth < 340
+        val hudWidth = if (narrow) 86 else 104
+        val habitsWidth = if (narrow) 92 else 124
+        if (showFairPlay) {
+            val width = innerWidth - hudWidth - 4 - if (showHabits) habitsWidth + 4 else 0
+            val toggle = CycleButton.builder<Boolean>({ Component.literal(if (it) "On" else "Off") }, agent.fairPlay)
+                .withValues(listOf(false, true))
+                .create(left, top + 8, minOf(122, width), 20, Component.literal("Fair play")) { control, enabled ->
+                    val refusal = if (agent !== ClientHooks.agent || agent.operator.scope != scope) "World changed."
+                        else agent.selectFairPlay(enabled)
+                    if (refusal != null) control.setValue(agent.fairPlay)
+                    feedback = refusal ?: if (enabled) "Search by sight for this session." else "Standard searches restored."
+                }
+            toggle.setTooltip(Tooltip.create(Component.literal(
+                "Find resources by sight and mine short tunnels. Switch between tasks. Movement and safety still use terrain."
+            )))
+            addRenderableWidget(toggle)
+        }
+
         addRenderableWidget(CycleButton.builder<HudMode>({ Component.literal(it.label) }, HudManager.display.mode)
             .withValues(HudMode.entries)
-            .create(left + innerWidth - 104, top + 8, 104, 20, Component.literal("HUD")) { _, mode ->
+            .create(left + innerWidth - hudWidth, top + 8, hudWidth, 20, Component.literal("HUD")) { _, mode ->
                 HudManager.display.mode = mode
             })
 
-        showHabits = agent.privateAssists()
         if (showHabits) {
             val habits = agent.playerHabits
             val toggle = CycleButton.builder<Boolean>({ Component.literal(if (it) "On" else "Off") }, habits.enabled)
                 .withValues(listOf(true, false))
-                .create(left + innerWidth - 238, top + 8, 130, 20, Component.literal("Player habits")) { control, enabled ->
+                .create(left + innerWidth - hudWidth - 4 - habitsWidth, top + 8, habitsWidth, 20, Component.literal(if (narrow) "Habits" else "Player habits")) { control, enabled ->
                     if (agent === ClientHooks.agent && agent.operator.scope == scope && agent.privateAssists()) {
                         habits.enabled = enabled
                     } else {
@@ -166,7 +187,7 @@ internal class OperatorScreen private constructor(
         val p = Painter(ctx, font, System.currentTimeMillis())
         val right = left + innerWidth
         p.fill(left - 10, top, right + 10, bottom, 0xFA151917.toInt())
-        if (!showHabits || innerWidth >= 304) p.text("Mindcraft", left, top + 14, HudTheme.FG0)
+        if (!showFairPlay && !showHabits) p.text("Mindcraft", left, top + 14, HudTheme.FG0)
 
         fun row(label: String, value: String, y: Int) {
             p.text(label, left, y, HudTheme.FG1)

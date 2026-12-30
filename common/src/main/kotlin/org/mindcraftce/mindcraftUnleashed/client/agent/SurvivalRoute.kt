@@ -89,7 +89,7 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
         val inventory: Map<String, Int>, val y: Int, val log: String? = null,
         val worn: Set<String> = emptySet(), val enchanted: Set<String> = emptySet(),
         val nearbyTable: String? = null, val level: Int = 0, val offhand: String? = null,
-        val prepareLight: Boolean = false, val freeSlots: Int = 0
+        val prepareLight: Boolean = false, val freeSlots: Int = 0, val fairPlay: Boolean = false
     ) {
         fun count(id: String) = inventory[id] ?: 0
         fun has(id: String) = count(id) > 0
@@ -113,6 +113,7 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
             val required = when {
                 step.args["y"] == -58 || block == "deepslate_diamond_ore" -> ironPicks
                 step.args["y"] == 16 || block == "iron_ore,deepslate_iron_ore" || block == "deepslate_lapis_ore" -> stonePicks
+                block == "lapis_ore,deepslate_lapis_ore" -> stonePicks
                 block == "stone" -> stonePicks + "wooden_pickaxe"
                 else -> emptySet()
             }
@@ -151,7 +152,7 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
                     "stone" -> "cobblestone"
                     "iron_ore,deepslate_iron_ore" -> "raw_iron"
                     "deepslate_diamond_ore" -> "diamond"
-                    "deepslate_lapis_ore" -> "lapis_lazuli"
+                    "lapis_ore,deepslate_lapis_ore", "deepslate_lapis_ore" -> "lapis_lazuli"
                     else -> drop
                 }
                 now.count(id) > before.count(id)
@@ -213,13 +214,18 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
             return mine("stone", n - s.count("cobblestone"))
         }
         if (needsIron) {
-            if (s.y !in 4..28) return depth(16)
+            if (s.y !in (if (s.fairPlay) 8..24 else 4..28)) return depth(16)
             return mine("iron_ore,deepslate_iron_ore", minOf(8, rawNeeded))
         }
         if (needDiamonds > 0) {
             // Let the miner follow nearby veins from deep caves instead of forcing a second descent.
             val assembling = fullSet && !pickNeeded && s.has("crafting_table") && s.freeSlots >= 3
-            if (s.y > (if (assembling) -32 else -40)) return depth(-58)
+            val ceiling = when {
+                s.fairPlay -> -51
+                assembling -> -32
+                else -> -40
+            }
+            if (s.y > ceiling) return depth(-58)
             // With a table and room, gather toward the next few pieces before setting up.
             val deficit = if (assembling) diamondsFor(missing.take(minOf(4, s.freeSlots - 1))) else needDiamonds
             return mine("deepslate_diamond_ore", minOf(if (assembling) 8 else 3, deficit - s.count("diamond")))
@@ -245,6 +251,7 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
             val diamonds = 2 - s.count("diamond")
             if (diamonds > 0) {
                 if (s.has("diamond_block")) needs += "diamonds from the held diamond_block"
+                else if (s.fairPlay && s.y in -50..-40) return Call("goToYLevel", mapOf("y" to -58))
                 else if (s.y <= -40) return mine("deepslate_diamond_ore", diamonds)
                 else needs += "$diamonds diamond"
             }
@@ -261,6 +268,8 @@ internal class SurvivalRoute private constructor(val target: String, val quantit
         val lapis = remaining.size - s.count("lapis_lazuli")
         if (lapis > 0) {
             if (s.has("lapis_block")) needs += "lapis_lazuli from the held lapis_block"
+            else if (s.fairPlay && s.y < -8) return Call("goToYLevel", mapOf("y" to 0))
+            else if (s.fairPlay && s.y in -8..8) return mine("lapis_ore,deepslate_lapis_ore", 1)
             else if (s.y < 0) return mine("deepslate_lapis_ore", minOf(3, lapis))
             else needs += "at least $lapis more lapis_lazuli"
         }

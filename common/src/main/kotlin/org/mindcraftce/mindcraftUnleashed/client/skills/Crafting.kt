@@ -697,7 +697,7 @@ class Crafting(
         val found = mutableListOf<Pair<BlockPos, Boolean>>()
         for (pos in BlockPos.betweenClosed(center.offset(-radius, -radius, -radius), center.offset(radius, radius, radius))) {
             val state = world.getBlockState(pos)
-            if (BuiltInRegistries.BLOCK.getKey(state.block) !in stations) continue
+            if (BuiltInRegistries.BLOCK.getKey(state.block) !in stations || !worldReader.canSee(pos)) continue
             found.add(pos.immutable() to (state.hasProperty(BlockStateProperties.LIT) && state.getValue(BlockStateProperties.LIT)))
         }
         return found.sortedWith(compareBy({ it.second }, { it.first.distSqr(center) })).take(limit).map { it.first }

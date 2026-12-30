@@ -271,4 +271,20 @@ class SurvivalRouteTest {
         }
         error("Spent the 13 calls remaining after the first seven tool upgrades and mining actions")
     }
+
+    @Test fun sightMiningUsesOreBandsRatherThanLookingThroughRock() {
+        val pick = mapOf("diamond_pickaxe" to 1)
+        val route = SurvivalRoute.parse(request)!!
+        assertEquals(Call("goToYLevel", mapOf("y" to -58)), route.next(State(pick, -42, fairPlay = true)))
+        assertEquals("deepslate_diamond_ore", (route.next(State(pick, -58, fairPlay = true)) as Call).args["block"])
+        val lapis = SurvivalRoute.parse(request)!!
+        val stocked = equipped.copy(inventory = gear + ("enchanting_table" to 1), y = -58, fairPlay = true)
+        assertEquals(Call("goToYLevel", mapOf("y" to 0)), lapis.next(stocked))
+        assertEquals(Call("mine", mapOf("block" to "lapis_ore,deepslate_lapis_ore", "count" to 1)),
+            lapis.next(stocked.copy(y = 0)))
+        val gained = stocked.copy(y = 0, inventory = stocked.inventory + ("lapis_lazuli" to 4))
+        assertEquals("enchant", (lapis.next(gained) as Call).name)
+        val iron = SurvivalRoute.parse("Get 3 raw_iron")!!
+        assertEquals(Call("goToYLevel", mapOf("y" to 16)), iron.next(State(pick, 26, fairPlay = true)))
+    }
 }
