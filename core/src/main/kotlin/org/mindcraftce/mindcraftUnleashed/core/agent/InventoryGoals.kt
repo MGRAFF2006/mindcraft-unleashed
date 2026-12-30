@@ -15,7 +15,7 @@ internal class InventoryGoals(
         val name = raw.trim().replace(' ', '_')
         if (name in generic) return null
         val number = amount.ifEmpty { "1" }.toIntOrNull()?.takeIf { it > 0 } ?: return null
-        val id = listOf(name, name.removeSuffix("s")).distinct().map { "minecraft:$it" }.firstOrNull(known)
+        val id = listOf(name, name.removeSuffix("s"), name.removeSuffix("es")).distinct().map { "minecraft:$it" }.firstOrNull(known)
             ?: return null
         return GoalTarget.InventoryItem(id, number)
     }
@@ -36,6 +36,7 @@ internal class InventoryGoals(
 internal class DeathHoldings(val root: Goal) {
     private val exposed = mutableSetOf<String>()
     private val before = mutableMapOf<String, Int>()
+    private val verifiedSets = mutableSetOf<String>()
 
     fun observe(items: InventoryGoals, counts: Map<String, Int>, gear: EnchantedGear?) {
         for ((id, count) in counts) before[id] = maxOf(before[id] ?: 0, count)
@@ -47,6 +48,7 @@ internal class DeathHoldings(val root: Goal) {
                 set != null -> set.missing(gear) == null
                 else -> false
             }
+            if (set != null && held) verifiedSets += goal.id
             if (held || goal.status == GoalStatus.ACTIVE) exposed += goal.id
             goal.subGoals.forEach(::visit)
         }
@@ -57,7 +59,8 @@ internal class DeathHoldings(val root: Goal) {
         if (goal.id !in exposed) return false
         fun decreased(id: String) = (before[id] ?: 0) > (counts[id] ?: 0)
         val set = EnchantedGearGoal.parse(goal.description)
-        if (set != null) return set.missing(gear) != null && before.keys.any { set.includes(it) && decreased(it) }
+        if (set != null) return set.missing(gear) != null &&
+            (goal.id in verifiedSets || before.keys.any { set.includes(it) && decreased(it) })
         val item = items.target(goal.description) ?: return false
         return decreased(item.itemId) && (counts[item.itemId] ?: 0) < item.count
     }

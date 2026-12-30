@@ -11,7 +11,7 @@ class InventoryGoalsTest {
     private val sword = "minecraft:diamond_sword"
     private var bag = mapOf(diamond to 3, sword to 1)
     private var gear = EnchantedGear(emptyMap(), emptySet(), true)
-    private val items = InventoryGoals({ it == diamond || it == sword || it == "minecraft:iron_ingot" || it == "minecraft:oak_log" }, { bag[it] ?: 0 })
+    private val items = InventoryGoals({ it == diamond || it == sword || it == "minecraft:iron_ingot" || it == "minecraft:oak_log" || it == "minecraft:torch" }, { bag[it] ?: 0 })
     private val goals = GoalManager({ gear }, items)
 
     @Test fun onlyExplicitPossessionRequestsAreCounted() {
@@ -101,11 +101,47 @@ class InventoryGoalsTest {
         assertEquals(GoalStatus.COMPLETED, delivery.status)
     }
 
-    @Test fun losingASpareAfterStoringTheEnchantedSetDoesNotFailTheSet() {
-        val delivery = goals.addGoal("Obtain full enchanted diamond equipment")
-        gear = EnchantedGear(listOf("helmet", "boots", "chestplate", "leggings").associateWith { "minecraft:diamond_$it" },
+    private fun fullSet() = EnchantedGear(listOf("helmet", "boots", "chestplate", "leggings").associateWith { "minecraft:diamond_$it" },
             setOf(sword, "minecraft:diamond_hoe", "minecraft:diamond_pickaxe", "minecraft:diamond_axe",
                 "minecraft:diamond_shovel"), true)
+
+    @Test fun plainReplacementCannotConcealALostEnchantment() {
+        val delivery = goals.addGoal("Obtain full enchanted diamond equipment")
+        gear = fullSet()
+        bag = (gear.worn.values + gear.carried).associateWith { 1 }
+        assertTrue(goals.completeCurrentGoal())
+        goals.beginDeathCheck(bag, gear)
+        gear = gear.copy(carried = gear.carried - sword)
+        goals.afterDeath(bag)
+        assertEquals(GoalStatus.FAILED, delivery.status)
+        goals.checkAutomaticGoals { true }
+        assertEquals(GoalStatus.FAILED, delivery.status)
+        gear = fullSet()
+        goals.checkAutomaticGoals { true }
+        assertEquals(GoalStatus.COMPLETED, delivery.status)
+    }
+
+    @Test fun nestedLossNeverMakesThePlayerRepeatTravel() {
+        val expedition = goals.addGoal("Prepare the kit")
+        val travel = goals.addSubGoal(expedition.id, "Reach Y=10")!!
+        val tool = goals.addSubGoal(travel.id, "Get a diamond sword")!!
+        assertTrue(goals.completeGoal(travel.id))
+        goals.beginDeathCheck(bag, gear)
+        bag = emptyMap()
+        goals.afterDeath(bag)
+        assertEquals(GoalStatus.COMPLETED, travel.status)
+        assertEquals(GoalStatus.FAILED, tool.status)
+        assertFalse(goals.completeCurrentGoal())
+        bag = mapOf(sword to 1)
+        assertEquals(listOf(tool.description), goals.checkAutomaticGoals { false })
+        assertEquals(GoalStatus.COMPLETED, travel.status)
+        assertEquals(GoalStatus.COMPLETED, tool.status)
+        assertEquals(GoalStatus.ACTIVE, expedition.status)
+    }
+
+    @Test fun losingASpareAfterStoringTheEnchantedSetDoesNotFailTheSet() {
+        val delivery = goals.addGoal("Obtain full enchanted diamond equipment")
+        gear = fullSet()
         assertTrue(goals.completeCurrentGoal())
         gear = EnchantedGear(emptyMap(), emptySet(), true)
         goals.beginDeathCheck(mapOf(sword to 1), gear)
@@ -126,6 +162,7 @@ class InventoryGoalsTest {
     @Test fun genericWoodAndSpentIngredientsDoNotBlockAnUnrelatedCompletedProject() {
         assertNull(items.target("gather wood"))
         assertNull(items.target("get logs"))
+        assertEquals(GoalTarget.InventoryItem("minecraft:torch", 8), items.target("get 8 torches"))
         assertEquals(GoalTarget.InventoryItem("minecraft:iron_ingot", 3), items.target("get 3 iron ingots"))
         val parent = goals.addGoal("Build a shelter")
         goals.addSubGoal(parent.id, "Gather 64 diamonds")

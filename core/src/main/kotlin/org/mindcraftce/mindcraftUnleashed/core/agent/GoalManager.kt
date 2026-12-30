@@ -84,8 +84,7 @@ class GoalManager {
                 goal.status = GoalStatus.FAILED
                 goal.waitingOn = REPLACEMENT
                 appendLog(goal, "Failed after death. Recover or replace the lost items.")
-            } else if (goal.status != GoalStatus.PAUSED) {
-                if (goal.status == GoalStatus.COMPLETED && goal !== root) goal.status = GoalStatus.ACTIVE
+            } else if (goal.status == GoalStatus.ACTIVE) {
                 appendLog(goal, "Items lost on death. Recheck inventory and recover or replace missing items.")
             }
             return true
@@ -319,25 +318,31 @@ class GoalManager {
     @Synchronized internal fun completeIfActive(parentId: String, id: String): Boolean {
         val active = getActiveGoal() ?: return false
         if (active.id != parentId) return false
-        if (id != active.id && active.subGoals.none { it.id == id && (it.status == GoalStatus.ACTIVE || it.lostItems()) })
-            return false
+        if (id != active.id && active.subGoals.none { it.id == id && it.status == GoalStatus.ACTIVE }) return false
         return completeGoal(id)
     }
 
     fun checkAutomaticGoals(isSatisfied: (GoalTarget) -> Boolean): List<String> {
-        // A pickup after the settling window can repair a failed delivery. Do not start a task.
-        synchronized(this) {
-            val last = delivered
-            if (last != null && last.lostItems() && getActiveGoal() == null && inventory?.enabled() == true &&
-                tryCompleteGoal(last.id) == null) {
-                appendLog(last, "Required items verified again after death.")
-            }
-        }
-        val snapshot = synchronized(this) { getActiveGoal()?.let(::deepCopyGoal) } ?: return emptyList()
         val completed = mutableListOf<String>()
+        val snapshot = synchronized(this) {
+            val active = getActiveGoal()
+            if (checking == null && inventory?.enabled() == true) {
+                // A failed item can be nested under a finished trip or crafting step.
+                // Repair only the failed proof, without rerunning its ancestors.
+                fun recover(goal: Goal) {
+                    if (goal.status == GoalStatus.PAUSED) return
+                    goal.subGoals.forEach(::recover)
+                    if (goal.lostItems() && tryCompleteGoal(goal.id) == null) {
+                        appendLog(goal, "Required items verified again after death.")
+                        if (active != null) completed.add(goal.description)
+                    }
+                }
+                (active ?: delivered)?.let(::recover)
+            }
+            active?.let(::deepCopyGoal)
+        } ?: return emptyList()
         for (goal in snapshot.subGoals + snapshot) {
-            val lost = goal.lostItems()
-            if (goal.status != GoalStatus.ACTIVE && !lost) continue
+            if (goal.status != GoalStatus.ACTIVE) continue
             val gearOnly = enchantedGear != null && EnchantedGearGoal.parse(goal.description)?.standalone == true
             val target = inventory?.takeIf { it.enabled() }?.target(goal.description) ?: parseTarget(goal.description)
             if (!gearOnly && target?.let(isSatisfied) != true) continue
