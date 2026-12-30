@@ -74,7 +74,7 @@ class SelfPrompter(private val agent: Agent) {
         sb.append("I should continue working on my goal: ${goal.description}")
 
         agent.inventoryProgress(goal.id)?.let { sb.append("\nCurrent inventory progress: $it") }
-        val failed = goal.subGoals.filter { it.status == GoalStatus.FAILED }
+        val failed = agent.goalManager.summarySteps(goal).filter { it.status == GoalStatus.FAILED }
         if (failed.isNotEmpty()) sb.append("\nRecheck failed steps: ${failed.joinToString { it.description }}")
         val activeSubs = goal.subGoals.filter { it.status == GoalStatus.ACTIVE }
         val completedSubs = goal.subGoals.filter { it.status == GoalStatus.COMPLETED }

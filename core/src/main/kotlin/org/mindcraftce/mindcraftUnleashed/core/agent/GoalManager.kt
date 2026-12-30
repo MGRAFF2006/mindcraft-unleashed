@@ -58,6 +58,21 @@ class GoalManager {
 
     private fun Goal.lostItems() = status == GoalStatus.FAILED && waitingOn == REPLACEMENT
 
+    // A completed trip can still contain a lost item. Surface that outstanding requirement
+    // alongside the direct steps without reparenting it or changing the saved hierarchy.
+    @Synchronized internal fun summarySteps(goal: Goal): List<Goal> = buildList {
+        fun nested(parent: Goal) {
+            for (child in parent.subGoals) {
+                if (child.lostItems()) add(child)
+                nested(child)
+            }
+        }
+        for (step in goal.subGoals) {
+            add(step)
+            nested(step)
+        }
+    }
+
     internal fun inventoryProgress(goal: Goal, owned: Set<String>): String? {
         val gear = EnchantedGearGoal.parse(goal.description)
         if (gear != null) return enchantedGear?.invoke()?.let { gear.progress(it, owned) }
@@ -249,7 +264,7 @@ class GoalManager {
                 appendLine("Active goals:")
                 for (goal in active) {
                     appendLine("  [${goal.id}] (priority ${goal.priority}) ${goal.description}")
-                    for (sub in goal.subGoals) {
+                    for (sub in summarySteps(goal)) {
                         val mark = when (sub.status) {
                             GoalStatus.COMPLETED -> "x"
                             GoalStatus.FAILED -> "!"
@@ -270,7 +285,7 @@ class GoalManager {
                 for (goal in paused) {
                     val wait = goal.waitingOn?.let { " [waiting on: $it]" }.orEmpty()
                     appendLine("  [${goal.id}] ${goal.description}$wait")
-                    for (sub in goal.subGoals) {
+                    for (sub in summarySteps(goal)) {
                         val mark = when (sub.status) {
                             GoalStatus.COMPLETED -> "x"
                             GoalStatus.FAILED -> "!"

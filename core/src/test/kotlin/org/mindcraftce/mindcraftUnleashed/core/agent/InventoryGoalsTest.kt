@@ -131,11 +131,15 @@ class InventoryGoalsTest {
         goals.afterDeath(bag)
         assertEquals(GoalStatus.COMPLETED, travel.status)
         assertEquals(GoalStatus.FAILED, tool.status)
+        assertEquals(listOf(travel.id, tool.id), goals.summarySteps(goals.getAllGoals().single()).map { it.id })
+        assertTrue("[!] Get a diamond sword" in goals.toText())
         assertFalse(goals.completeCurrentGoal())
         bag = mapOf(sword to 1)
         assertEquals(listOf(tool.description), goals.checkAutomaticGoals { false })
         assertEquals(GoalStatus.COMPLETED, travel.status)
         assertEquals(GoalStatus.COMPLETED, tool.status)
+        assertEquals(listOf(travel.id), goals.summarySteps(expedition).map { it.id })
+        assertFalse("[!] Get a diamond sword" in goals.toText())
         assertEquals(GoalStatus.ACTIVE, expedition.status)
     }
 

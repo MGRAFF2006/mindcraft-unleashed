@@ -113,7 +113,7 @@ object ApiRoutes {
             if (goal.status == GoalStatus.ACTIVE) agent.inventoryProgress(goal.id)?.let { put("inventoryProgress", it) }
             goal.waitingOn?.let { put("waitingOn", it) }
             putJsonArray("subGoals") {
-                for (sub in goal.subGoals) addJsonObject {
+                for (sub in agent.goalManager.summarySteps(goal)) addJsonObject {
                     put("id", sub.id)
                     put("description", sub.description)
                     put("status", sub.status.name)
