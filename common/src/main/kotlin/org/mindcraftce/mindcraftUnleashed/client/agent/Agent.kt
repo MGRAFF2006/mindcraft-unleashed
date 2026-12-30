@@ -562,6 +562,8 @@ class Agent(
     )
     override fun findBrainTool(name: String) = BrainToolRegistry.get(
         name,
+        includeModelParameter = hasMultipleTaskModels(),
+        includeFollowUp = privateAssists(),
         includeCaptureView = brainCanCaptureView(),
         includeQuickAction = brainIncludeQuickAction(),
         includeTrust = brainIncludeTrust()

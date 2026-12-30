@@ -61,6 +61,18 @@ class PreparedRecipeTest {
         assertTrue(smelt.supports(SurvivalRoute.parse("Get 24 iron_ingot")!!))
     }
 
+    @Test fun textCallsUseTheAdvertisedSlotWithAndWithoutModelSelection() {
+        for (multiple in listOf(false, true)) {
+            val model = if (multiple) "'worker'," else ""
+            val text = "!directTask('mine 24 raw_iron', '', '', '', ${model}'smelt 24 raw_iron')"
+            val call = org.mindcraftce.mindcraftUnleashed.core.tools.ToolParser.parse(text) {
+                BrainToolRegistry.get(it, includeModelParameter = multiple, includeFollowUp = true)
+            }.single()
+            assertEquals("smelt 24 raw_iron", call.args["then"])
+            assertEquals(if (multiple) "worker" else null, call.args["model"])
+        }
+    }
+
     @Test fun onlyExplicitRecipesAreAvailable() {
         for (text in listOf("smelt 0 raw_iron", "smelt 33 raw_iron", "craft stone_pickaxe and drop",
             "craft diamond_block", "mine diamond_ore", "smelt 1.5 raw_iron", "", "throwItem")) {

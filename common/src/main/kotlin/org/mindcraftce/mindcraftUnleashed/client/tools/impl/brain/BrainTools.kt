@@ -301,8 +301,11 @@ object BrainToolRegistry {
         name: String,
         includeCaptureView: Boolean = false,
         includeQuickAction: Boolean = true,
-        includeTrust: Boolean = true
+        includeTrust: Boolean = true,
+        includeModelParameter: Boolean = true,
+        includeFollowUp: Boolean = false
     ): Tool? = tools[name]?.takeIf { usable(it, includeCaptureView, includeQuickAction, includeTrust) }
+        ?.let { advertised(it, includeModelParameter, includeFollowUp) }
 
     fun all(
         includeCaptureView: Boolean = false,
@@ -350,12 +353,15 @@ object BrainToolRegistry {
         includeFollowUp: Boolean
     ): Collection<Tool> {
         val active = all(includeCaptureView, includeQuickAction, includeTrust)
-        if (includeModelParameter && includeFollowUp) return active
-        return active.map { tool ->
-            if (tool.name != DirectTaskTool.name) tool
-            else object : Tool by tool {
-                override val parameters: List<ToolParameter> =
-                    tool.parameters.filterNot { (!includeModelParameter && it.name == "model") || (!includeFollowUp && it.name == "then") }
+        return active.map { advertised(it, includeModelParameter, includeFollowUp) }
+    }
+
+    // Positional text calls must bind against the same ordered parameters as the prompt.
+    private fun advertised(tool: Tool, includeModelParameter: Boolean, includeFollowUp: Boolean): Tool {
+        if (tool !== DirectTaskTool || (includeModelParameter && includeFollowUp)) return tool
+        return object : Tool by tool {
+            override val parameters = tool.parameters.filterNot {
+                (!includeModelParameter && it.name == "model") || (!includeFollowUp && it.name == "then")
             }
         }
     }
