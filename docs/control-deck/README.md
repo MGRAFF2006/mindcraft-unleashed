@@ -14,7 +14,7 @@ With **Behavior → Torch placing** and block placement enabled, the client can 
 
 ### Night safety
 
-An exposed, poorly equipped Helper can take cover while the model is planning. This requires an active private survival goal, fast macros, night safety and permission to place blocks. It waits for idle hands and clear ground away from nearby hostiles. A bed or known shelter gets priority. The Helper checks what it can build with common blocks before interrupting the worker. On dry soil it can dig a short shelter and seal the roof. Fair play disables this automatic dig. Emergency responses take priority over construction.
+An exposed, poorly equipped Helper can take cover while the model is planning. This requires an active private survival goal, fast macros, night safety and permission to place blocks. It waits for idle hands and clear ground away from nearby hostiles. A bed or known shelter gets priority. Before interrupting the worker, the Helper checks that it already has enough common blocks in the hotbar or backpack to finish the enclosure. On dry soil it can dig a short shelter and seal the roof. Fair play disables this automatic dig. Emergency responses take priority over construction.
 
 During automatic retreats, short sprints check for room to pass, landing height and nearby enemies. A safe level route is preferred. The pathfinder still handles longer routes. The session log records retreats and night cover attempts.
 

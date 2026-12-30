@@ -34,12 +34,11 @@ class NightCoverTest {
 
     @Test fun twoPlanksCanSealAPocketButCannotBuildOpenGroundWalls() {
         val surface = { p: BlockPos -> if (p.y < feet.y) Cell.SOLID else Cell.AIR }
-        val pocket = ShelterPlanner.quick(feet, surface, 2, 0, -64, true) as ShelterPlanner.Plan.Pocket
+        val pocket = ShelterPlanner.quick(feet, surface, 2, -64, true) as ShelterPlanner.Plan.Pocket
         assertEquals(feet.below(2), pocket.stand)
         assertEquals(2, pocket.seal.size)
         assertEquals(feet, pocket.seal.last())
-        assertNull(ShelterPlanner.quick(feet, surface, 1, 0, -64, true))
-        assertTrue(ShelterPlanner.quick(feet, surface, 0, 2, -64, true) is ShelterPlanner.Plan.Pocket)
+        assertNull(ShelterPlanner.quick(feet, surface, 1, -64, true))
         assertNull(ShelterPlanner.plan(feet, surface, 2, allowDig = false))
         assertNull(ShelterPlanner.plan(feet, { if (it == feet.below(3)) Cell.FLUID else surface(it) }, 2))
         assertTrue(ShelterPlanner.plan(feet, surface, 0, drops = { true }) is ShelterPlanner.Plan.Pocket)
@@ -49,19 +48,22 @@ class NightCoverTest {
             assertFalse(ShelterTool.expendable(rare))
     }
 
-    @Test fun offhandAndOneFreeSlotCannotFundTwoDistinctDrops() {
+    @Test fun emptySlotsAndPartialOffhandStackCannotFundADig() {
         val dirt = net.minecraft.resources.Identifier.parse("minecraft:dirt")
-        assertFalse(ShelterTool.selectable(40, dirt))
-        assertTrue(ShelterTool.selectable(35, dirt))
-        val surface = { p: BlockPos -> if (p.y < feet.y) Cell.SOLID else Cell.AIR }
-        assertNull(ShelterPlanner.quick(feet, surface, 0, 0, -64, true))
-        assertNull(ShelterPlanner.quick(feet, surface, 0, 1, -64, true))
-        assertTrue(ShelterPlanner.quick(feet, surface, 1, 1, -64, true) is ShelterPlanner.Plan.Pocket)
+        // Empty hand and one other empty slot. Future drops can merge into the offhand.
+        val slots = mapOf(0 to 0, 35 to 0, 40 to 30)
+        fun stock(bag: Map<Int, Int>) =
+            bag.entries.sumOf { (slot, count) -> if (ShelterTool.selectable(slot, dirt)) count else 0 }
+        val soil = { p: BlockPos -> if (p.y < feet.y) Cell.SOLID else Cell.AIR }
+        assertEquals(0, stock(slots))
+        assertNull(ShelterPlanner.quick(feet, soil, stock(slots), -64, true))
+        assertNull(ShelterPlanner.quick(feet, soil, stock(slots + (35 to 1)), -64, true))
+        assertTrue(ShelterPlanner.quick(feet, soil, stock(slots + (35 to 2)), -64, true) is ShelterPlanner.Plan.Pocket)
     }
 
     @Test fun roofNeedsAnAnchorAndEveryStepHasSupport() {
         val surface = { p: BlockPos -> if (p.y < feet.y) Cell.HARD else Cell.AIR }
-        fun plan(n: Int) = ShelterPlanner.quick(feet, surface, n, 0, -64, false)
+        fun plan(n: Int) = ShelterPlanner.quick(feet, surface, n, -64, false)
         assertNull(plan(9))
         val walls = plan(10) as ShelterPlanner.Plan.Walls
         val placed = mutableSetOf<BlockPos>()

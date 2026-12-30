@@ -203,7 +203,7 @@ object ShelterTool : Tool {
         val stock = quickStock(agent)
         val dig = cfg.baritoneAllowBreak && !agent.fairPlay
         return ShelterPlanner.quick(player.blockPosition(), { classify(agent, it, true) }, stock,
-            freeSlots = (0..35).count { player.inventory.getItem(it).isEmpty }, minY = world.minY, dig = dig)
+            minY = world.minY, dig = dig)
     }
 
     private suspend fun build(agent: Agent, quick: QuickBuild?): String {
@@ -268,9 +268,6 @@ object ShelterTool : Tool {
         }
         if (plan.stand != feet && (quick == null || plan.kind == "hillside")) stepInto(agent, plan.stand, plan.seal, quick)
         if (player.blockPosition() != plan.stand) return Pocket(false, "could not get into the pocket")
-        if (quick != null) awaitUntil(850, 50) {
-            onMainThread { !quick.ready() || quickStock(agent) >= plan.seal.size }
-        }
         val placed = placeAll(agent, plan.seal, quick)
             ?: return Pocket(true, "Shelter failed: could not seal the ${plan.kind} pocket (no block placed)")
         return Pocket(true, "Dug a ${plan.kind} pocket and sealed it with $placed.")
