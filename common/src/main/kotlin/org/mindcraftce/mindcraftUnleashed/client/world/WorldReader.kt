@@ -87,8 +87,9 @@ class WorldReader @JvmOverloads constructor(
         return hit.blockPos.takeIf { hit.type == HitResult.Type.BLOCK }
     }
 
-    fun canSee(pos: BlockPos): Boolean {
-        if (!fairPlay()) return true
+    fun canSee(pos: BlockPos): Boolean = !fairPlay() || inSight(pos)
+
+    internal fun inSight(pos: BlockPos): Boolean {
         val player = client.player ?: return false
         val world = client.level ?: return false
         val eye = player.eyePosition

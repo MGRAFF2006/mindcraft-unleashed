@@ -550,7 +550,8 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         // The dashboard, grants, action manager and inventory delta checks are shared with model calls.
         val id = "routine_" + java.util.UUID.randomUUID().toString()
         val outcome = executeToolCallWithIntervention(
-            step.name, step.args, id, startEpoch = startEpoch, stillCurrent = ::current, recheck = { plan.recheck(step.name) }
+            step.name, step.args, id, startEpoch = startEpoch, stillCurrent = ::current,
+            dispatch = plan.dispatch, recheck = { plan.recheck(step.name) }
         )
         if (outcome == ToolOutcome.Aborted) {
             if (completed()) return superseded()
@@ -735,6 +736,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         pendingNudges: MutableList<String>? = null,
         startEpoch: Int = stopEpoch.get(),
         stillCurrent: () -> Boolean = { true },
+        dispatch: RoutineDispatch? = null,
         recheck: suspend () -> String? = { null }
     ): ToolOutcome {
         fun stopped() = stopRequested || stopEpoch.get() != startEpoch || !stillCurrent()
@@ -788,7 +790,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         val directiveBefore = turnDirective
 
         if (stopped()) return ToolOutcome.Aborted
-        val exec = executeToolCall(name, actualArgs, resolvedTool, isAction, startEpoch)
+        val exec = executeToolCall(name, actualArgs, resolvedTool, isAction, startEpoch, dispatch)
         val rawResult = exec.result
         val explicitGoalProgressed = exec.explicitGoalProgressed
         val (effectiveName, canonicalArgs) = effectiveCall(name, actualArgs)
@@ -928,7 +930,8 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         args: Map<String, Any?>,
         resolvedTool: T?,
         isAction: Boolean,
-        startEpoch: Int
+        startEpoch: Int,
+        dispatch: RoutineDispatch?
     ): ExecutionResult {
         val tool = resolvedTool
             ?: return ExecutionResult(ToolResult.failed(
@@ -962,7 +965,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         val goalId = agent.goalManager.getActiveGoal()?.id
         val goalProgressBefore = agent.goalManager.lastProgressAtMs
         return try {
-            val result = agent.runTaskTool(tool, args)
+            val result = dispatch?.invoke(tool, args) ?: agent.runTaskTool(tool, args)
             val explicitGoalProgressed = agent.goalManager.lastProgressAtMs > goalProgressBefore
             if (isAction && stopEpoch.get() == startEpoch && !stopRequested &&
                 goalId == agent.goalManager.getActiveGoal()?.id && directive === agent.currentDirective) {

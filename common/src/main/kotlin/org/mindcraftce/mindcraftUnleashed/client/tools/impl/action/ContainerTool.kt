@@ -8,6 +8,7 @@ import net.minecraft.world.inventory.AbstractContainerMenu
 import net.minecraft.world.inventory.ChestMenu
 import net.minecraft.world.inventory.ShulkerBoxMenu
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.agent.RecoveryChest
 import org.mindcraftce.mindcraftUnleashed.client.cleanup
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.MenuSlot
@@ -148,6 +149,17 @@ object ContainerTool : TypedTool {
     internal suspend fun heldMenu(agent: Agent): AbstractContainerMenu? {
         val h = held ?: return null
         return h.menu.takeIf { onMainThread { agent.client.player?.containerMenu === h.menu } }
+    }
+
+    // Only the private recovery routine uses this entry point. Confirm which server
+    // inventory actually opened before moving a stack, even after a delayed interaction.
+    internal suspend fun recoveryWithdrawal(
+        agent: Agent, pos: BlockPos, item: Identifier, count: Int, valid: () -> Boolean
+    ): ToolResult {
+        if (RecoveryChest.withdraw(agent, pos, item, count, valid))
+            return ToolResult.ok("Withdrew $count ${idString(item)} from chest at ${pos.text()}")
+        val reason = "Recovery chest changed or is no longer available."
+        return ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
     }
 
     internal suspend fun withdraw(agent: Agent, pos: BlockPos, item: Identifier, count: Int): ToolResult =
