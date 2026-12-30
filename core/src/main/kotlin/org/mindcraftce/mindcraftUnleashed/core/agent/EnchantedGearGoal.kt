@@ -12,6 +12,16 @@ internal class EnchantedGearGoal private constructor(
     val survival: Boolean,
     val standalone: Boolean
 ) {
+    private fun id(piece: String) = "minecraft:${material}_$piece"
+
+    fun includes(item: String) = (ARMOR + TOOLS).any { id(it) == item }
+
+    fun progress(gear: EnchantedGear, owned: Set<String>): String {
+        val held = (ARMOR + TOOLS).count { id(it) in owned }
+        val ready = ARMOR.count { gear.worn[it] == id(it) } + TOOLS.count { id(it) in gear.carried }
+        return "$held/9 held · $ready/9 enchanted & ready"
+    }
+
     fun missing(gear: EnchantedGear?): String? {
         if (gear == null) return "Cannot verify equipment without a live player."
         val armor = ARMOR.filter { gear.worn[it] != "minecraft:${material}_$it" }

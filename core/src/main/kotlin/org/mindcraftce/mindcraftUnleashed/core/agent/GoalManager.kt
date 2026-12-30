@@ -31,13 +31,85 @@ class GoalManager {
 
     internal constructor(readGear: () -> EnchantedGear?) { enchantedGear = readGear }
 
+    private var inventory: InventoryGoals? = null
+    internal constructor(readGear: () -> EnchantedGear?, items: InventoryGoals) : this(readGear) {
+        inventory = items
+    }
+
     private val goals = mutableListOf<Goal>()
+    // Only the last delivered goal of this session can lose its result. Never restart it.
+    private var delivered: Goal? = null
+
+    private val checking = mutableMapOf<String, DeathHoldings>()
+
+    @Synchronized internal fun beginDeathCheck(counts: Map<String, Int>, gear: EnchantedGear?): Boolean {
+        val items = inventory ?: return false
+        val goal = getActiveGoal() ?: delivered ?: return false
+        val proof = checking.getOrPut(goal.id) { DeathHoldings(goal) }
+        proof.observe(items, counts, gear)
+        return true
+    }
+
+    @Synchronized internal fun checkingInventory(goal: Goal) = checking[goal.id]?.root === goal
+
+    @Synchronized internal fun failedDelivery(): Goal? =
+        delivered?.takeIf { it.status == GoalStatus.FAILED && getActiveGoal() == null }?.let(::deepCopyGoal)
+
+    private fun Goal.lostItems() = status == GoalStatus.FAILED && waitingOn == REPLACEMENT
+
+    // A completed trip can still contain a lost item. Surface that outstanding requirement
+    // alongside the direct steps without reparenting it or changing the saved hierarchy.
+    @Synchronized internal fun summarySteps(goal: Goal): List<Goal> = buildList {
+        fun nested(parent: Goal) {
+            for (child in parent.subGoals) {
+                if (child.lostItems()) add(child)
+                nested(child)
+            }
+        }
+        for (step in goal.subGoals) {
+            add(step)
+            nested(step)
+        }
+    }
+
+    internal fun inventoryProgress(goal: Goal, owned: Set<String>): String? {
+        val gear = EnchantedGearGoal.parse(goal.description)
+        if (gear != null) return enchantedGear?.invoke()?.let { gear.progress(it, owned) }
+        val items = inventory ?: return null
+        return items.target(goal.description)?.let(items::progress)
+    }
+
+    /** Reconcile only items actually lost at this death. Spending ingredients or banking
+     * equipment before dying does not invalidate historical steps. No goal is resumed here. */
+    @Synchronized internal fun afterDeath(counts: Map<String, Int>) {
+        val items = inventory ?: return
+        val gear = enchantedGear?.invoke()
+        fun visit(proof: DeathHoldings, goal: Goal): Boolean {
+            val affected = proof.lost(goal, items, counts, gear)
+            var changed = affected
+            for (child in goal.subGoals) if (visit(proof, child)) changed = true
+            if (!changed) return false
+            if (goal.status == GoalStatus.COMPLETED && affected) {
+                goal.status = GoalStatus.FAILED
+                goal.waitingOn = REPLACEMENT
+                appendLog(goal, "Failed after death. Recover or replace the lost items.")
+            } else if (goal.status == GoalStatus.ACTIVE) {
+                appendLog(goal, "Items lost on death. Recheck inventory and recover or replace missing items.")
+            }
+            return true
+        }
+        for (proof in checking.values) {
+            if (getGoal(proof.root.id) === proof.root) visit(proof, proof.root)
+        }
+        checking.clear()
+    }
 
     @Volatile
     var lastProgressAtMs = 0L
         private set
 
     @Synchronized fun addGoal(description: String, priority: Int = 0): Goal {
+        delivered = null
         val goal = Goal(description = description, priority = priority)
         goals.add(goal)
         goals.sortByDescending { it.priority }
@@ -72,7 +144,12 @@ class GoalManager {
     // A parent also completes its unfinished descendants. Verify them before changing any status.
     private fun missingEquipment(goal: Goal): String? {
         if (enchantedGear == null) return null
-        if (goal.status == GoalStatus.ACTIVE || goal.status == GoalStatus.PAUSED) {
+        if (goal.status != GoalStatus.COMPLETED) {
+            val items = inventory
+            val target = items?.target(goal.description)
+            // An intermediate gathering task may have spent its ingredients already.
+            if (target != null && (goal.lostItems() || (items.enabled() && goals.any { it === goal })))
+                items.missing(target)?.let { return it }
             val requirement = EnchantedGearGoal.parse(goal.description)
             if (requirement != null) requirement.missing(enchantedGear())?.let { return it }
         }
@@ -82,12 +159,17 @@ class GoalManager {
     /** Returns the reason completion was refused, or null on success. */
     @Synchronized internal fun tryCompleteGoal(id: String): String? {
         val goal = getGoal(id) ?: return "Goal '$id' not found"
+        if (checking.values.any { proof -> proof.root === goal || findGoalRecursive(proof.root.subGoals, id) === goal })
+            return "Error: Rechecking inventory after death."
         missingEquipment(goal)?.let { return "Error: Goal incomplete. $it" }
+        if (goal === getActiveGoal()) {
+            delivered = goal.takeIf { inventory?.target(it.description) != null || EnchantedGearGoal.parse(it.description) != null }
+        }
         goal.status = GoalStatus.COMPLETED
         goal.waitingOn = null
         fun completeDescendants(children: List<Goal>) {
             for (child in children) {
-                if (child.status == GoalStatus.ACTIVE || child.status == GoalStatus.PAUSED) {
+                if (child.status == GoalStatus.ACTIVE || child.status == GoalStatus.PAUSED || child.lostItems()) {
                     child.status = GoalStatus.COMPLETED
                 }
                 child.waitingOn = null
@@ -116,6 +198,7 @@ class GoalManager {
     @Synchronized fun resumeGoal(id: String, note: String? = null): Boolean {
         val goal = getGoal(id) ?: return false
         if (goal.status != GoalStatus.PAUSED) return false
+        delivered = null
         goal.status = GoalStatus.ACTIVE
         goal.waitingOn = null
         note?.trim()?.takeIf { it.isNotEmpty() }?.let { appendLog(goal, it) }
@@ -178,7 +261,7 @@ class GoalManager {
                 appendLine("Active goals:")
                 for (goal in active) {
                     appendLine("  [${goal.id}] (priority ${goal.priority}) ${goal.description}")
-                    for (sub in goal.subGoals) {
+                    for (sub in summarySteps(goal)) {
                         val mark = when (sub.status) {
                             GoalStatus.COMPLETED -> "x"
                             GoalStatus.FAILED -> "!"
@@ -199,7 +282,7 @@ class GoalManager {
                 for (goal in paused) {
                     val wait = goal.waitingOn?.let { " [waiting on: $it]" }.orEmpty()
                     appendLine("  [${goal.id}] ${goal.description}$wait")
-                    for (sub in goal.subGoals) {
+                    for (sub in summarySteps(goal)) {
                         val mark = when (sub.status) {
                             GoalStatus.COMPLETED -> "x"
                             GoalStatus.FAILED -> "!"
@@ -220,11 +303,15 @@ class GoalManager {
     @Synchronized fun toSerializable(): List<Goal> = goals.map(::deepCopyGoal)
 
     @Synchronized fun clear() {
+        checking.clear()
+        delivered = null
         goals.clear()
         lastProgressAtMs = 0L
     }
 
     @Synchronized fun loadFrom(saved: List<Goal>) {
+        checking.clear()
+        delivered = null
         goals.clear()
         goals.addAll(saved.map(::deepCopyGoal))
         goals.sortByDescending { it.priority }
@@ -233,7 +320,8 @@ class GoalManager {
     // Standalone targets use the automatic check. Ask about compound goals only when
     // their equipment requirements are met, then recheck before applying the answer.
     internal fun needsModelCheck(goal: Goal): Boolean {
-        if (goal.status != GoalStatus.ACTIVE || parseTarget(goal.description) != null) return false
+        if (goal.status != GoalStatus.ACTIVE || parseTarget(goal.description) != null ||
+            inventory?.takeIf { it.enabled() }?.target(goal.description) != null) return false
         val gear = EnchantedGearGoal.parse(goal.description) ?: return true
         return enchantedGear == null || (!gear.standalone && gear.missing(enchantedGear()) == null)
     }
@@ -247,18 +335,36 @@ class GoalManager {
     }
 
     fun checkAutomaticGoals(isSatisfied: (GoalTarget) -> Boolean): List<String> {
-        val snapshot = synchronized(this) { getActiveGoal()?.let(::deepCopyGoal) } ?: return emptyList()
         val completed = mutableListOf<String>()
+        val snapshot = synchronized(this) {
+            val active = getActiveGoal()
+            if (checking.isEmpty() && inventory?.enabled() == true) {
+                // A failed item can be nested under a finished trip or crafting step.
+                // Repair only the failed proof, without rerunning its ancestors.
+                fun recover(goal: Goal) {
+                    if (goal.status == GoalStatus.PAUSED) return
+                    goal.subGoals.forEach(::recover)
+                    if (goal.lostItems() && tryCompleteGoal(goal.id) == null) {
+                        appendLog(goal, "Required items verified again after death.")
+                        if (active != null) completed.add(goal.description)
+                    }
+                }
+                (active ?: delivered)?.let(::recover)
+            }
+            active?.let(::deepCopyGoal)
+        } ?: return emptyList()
         for (goal in snapshot.subGoals + snapshot) {
             if (goal.status != GoalStatus.ACTIVE) continue
             val gearOnly = enchantedGear != null && EnchantedGearGoal.parse(goal.description)?.standalone == true
-            if (!gearOnly && parseTarget(goal.description)?.let(isSatisfied) != true) continue
+            val target = inventory?.takeIf { it.enabled() }?.target(goal.description) ?: parseTarget(goal.description)
+            if (!gearOnly && target?.let(isSatisfied) != true) continue
             if (completeIfActive(snapshot.id, goal.id)) completed.add(goal.description)
         }
         return completed
     }
 
     companion object {
+        private const val REPLACEMENT = "lost_items"
         private val WAIT_PREFIXES = setOf("gap", "question", "research", "mod")
 
         private fun splitWaitToken(raw: String): Pair<String?, String> {
