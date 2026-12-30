@@ -136,11 +136,11 @@ object ShelterTool : Tool {
         else -> null
     }
 
-    fun nearestHostile(agent: Agent, radius: Double = HOSTILE_CLEARANCE): Pair<String, Double>? {
+    fun nearestHostile(agent: Agent, radius: Double = HOSTILE_CLEARANCE, visibleOnly: Boolean = false): Pair<String, Double>? {
         val player = agent.client.player ?: return null
         val world = agent.client.level ?: return null
         return world.entitiesForRendering().asSequence().filterIsInstance<Monster>()
-            .filter { it.isAlive && it.distanceTo(player) <= radius }
+            .filter { it.isAlive && it.distanceTo(player) <= radius && (!visibleOnly || agent.worldReader.canSee(it)) }
             .map { EntityType.getKey(it.type).path to it.distanceTo(player).toDouble() }
             .filter { (type, d) -> Threats.threatens(Threats.Seen(type, d)) }
             .minByOrNull { it.second }

@@ -50,7 +50,7 @@ object FillAreaTool : Tool {
             return "Cleared ${r.broken} blocks from the region" +
                 if (r.spared > 0) "; left ${r.spared} blocks you placed yourself standing (breakPlaced=true breaks them)" else ""
         }
-        if (block.removePrefix("minecraft:").equals("farmland", ignoreCase = true)) return agent.building.tillArea(a, b) ?: tooLarge
+        if (block.removePrefix("minecraft:").equals("farmland", ignoreCase = true)) return agent.building.tillArea(a, b, visibleOnly = agent.fairPlay) ?: tooLarge
         if (agent.inventoryOps.findItem(Identifier.parse(block)) == null) return "No '$block' in inventory"
         val placed = agent.building.fillArea(Identifier.parse(block), a, b)
         return if (placed < 0) tooLarge else "Filled $placed air cells with $block"

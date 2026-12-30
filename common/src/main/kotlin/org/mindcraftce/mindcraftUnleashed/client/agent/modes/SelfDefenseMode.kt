@@ -290,20 +290,23 @@ class SelfDefenseMode : Mode {
         val mobs = scan.mobs
         val seen = scan.seen
         val player = agent.client.player ?: return
-        val nearestType = seen.minByOrNull { it.distance }?.type ?: "hostile"
-        BrainEventBus.emit("flee", mapOf("from" to nearestType, "reason" to reason))
+        val nearestType = if (agent.fairPlay) "hostile" else seen.minByOrNull { it.distance }?.type ?: "hostile"
+        val alert = if (agent.fairPlay) "Retreat to safety" else reason
+        BrainEventBus.emit("flee", mapOf("from" to nearestType, "reason" to alert))
         val context = currentCoroutineContext()
         val generation = agent.brain.currentGeneration()
         val (here, fleeVec) = onMainThread {
             if (!context.isActive || player !== agent.client.player || !player.isAlive) return@onMainThread null
+            // The retreat still accounts for every hazard. Only describe visible mobs to the Brain.
+            val report = if (agent.fairPlay) seen.filterIndexed { i, _ -> agent.worldReader.canSee(mobs[i]) } else seen
             val summary = "HP ${player.health.toInt()}/${player.maxHealth.toInt()}, armor ${player.armorValue}, " +
                 "food ${player.foodData.foodLevel}/20, weaponScore ${agent.inventoryOps.bestWeaponScore()}, " +
-                "threats: ${seen.joinToString { "${if (it.baby) "baby " else ""}${it.type} (${it.distance.toInt()}m)" }}"
+                "threats: ${report.joinToString { "${if (it.baby) "baby " else ""}${it.type} (${it.distance.toInt()}m)" }}"
             val vec = Threats.fleeVector(mobs.map { (it.x - player.x) to (it.z - player.z) })
             if (generation == agent.brain.currentGeneration()) {
                 val routine = agent.assistsActive() && agent.currentDirective != null && agent.isProcessing &&
                     agent.assists.noteOnly(player.health, player.foodData.foodLevel, seen, scan.isolatedAndUnarmed)
-                agent.onCombatAlert(reason, summary, routine)
+                agent.onCombatAlert(alert, summary, routine)
             }
             player.blockPosition() to vec
         } ?: return

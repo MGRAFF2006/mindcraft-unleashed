@@ -350,7 +350,7 @@ class Agent(
 
     // Change the rules only between jobs: an existing Baritone process already has its targets.
     internal fun selectFairPlay(enabled: Boolean): String? {
-        if (disconnected || !inventoryOps.privateSurvivalHelper()) return "Private survival Helper only."
+        if (disconnected || (enabled && !inventoryOps.privateSurvivalHelper())) return "Private survival Helper only."
         if (isProcessing || actionManager.currentAction != null || modeRunner.isRunning || navigation.isPathing ||
             brain.isThinking || currentDirective != null || recoveryInFlight)
             return "Finish or stop the task before switching Fair play."
@@ -358,7 +358,7 @@ class Agent(
         worldPulse = null
         memoryBank.survival.suspendSampling()
         sightMemory.suspendSampling()
-        navigation.forgetFailedTargets()
+        navigation.forgetFailedTargets(keepHazards = true)
         return null
     }
 
@@ -1249,6 +1249,7 @@ class Agent(
         history.clear()
         goalManager.clear()
         memoryBank.clear()
+        sightMemory.load(null)
         playstyle.reset()
         episodicMemory.clear()
         reflector.reset()

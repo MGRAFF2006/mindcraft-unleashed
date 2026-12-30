@@ -150,9 +150,9 @@ class Navigation @JvmOverloads constructor(
 
     fun recentFailCount(pos: BlockPos): Int = targetFailures.count(pos)
 
-    fun forgetFailedTargets() {
+    fun forgetFailedTargets(keepHazards: Boolean = false) {
         targetFailures.clear()
-        hazardAborts.clear()
+        if (!keepHazards) hazardAborts.clear()
     }
 
     fun recordYHazardAbort(targetY: Int, startY: Int, finalPos: BlockPos, cause: StopCause) {

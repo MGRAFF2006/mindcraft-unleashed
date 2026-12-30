@@ -237,7 +237,7 @@ class Building(
     }
 
     // null if the box is over MAX_AREA
-    suspend fun tillArea(a: BlockPos, b: BlockPos): String? {
+    suspend fun tillArea(a: BlockPos, b: BlockPos, visibleOnly: Boolean = false): String? {
         val world = client.level ?: return "Not connected"
         client.player ?: return "Not connected"
         val cells = boxCells(a, b) ?: return null
@@ -246,8 +246,12 @@ class Building(
         fun openAbove(p: BlockPos) = world.getBlockState(p.above()).let { it.isAir || (it.canBeReplaced() && it.fluidState.isEmpty) }
         val soil = cells.filter { idAt(it).toString() in TILLABLE && openAbove(it) }
         val already = cells.filter { idAt(it) == farmland }
+        // The caller verifies the visible box. Do not probe below it or choose a
+        // bucket location based on water behind the surface.
+        fun hydration(field: List<BlockPos>) = if (visibleOnly) "Check visible irrigation before planting." else hydrationNote(field)
         if (soil.isEmpty()) {
-            if (already.isNotEmpty()) return "All ${already.size} tillable cells of the box are farmland already. ${hydrationNote(already)}"
+            if (already.isNotEmpty()) return "All ${already.size} tillable cells of the box are farmland already. ${hydration(already)}"
+            if (visibleOnly) return "No exposed tillable soil in the selected layer."
             val cx = (a.x + b.x) / 2
             val cz = (a.z + b.z) / 2
             val top = (maxOf(a.y, b.y) + 2 downTo minOf(a.y, b.y) - 4).firstOrNull { y ->
@@ -261,7 +265,7 @@ class Building(
         var water: BlockPos? = null
         val field = soil + already
         val isWater = { p: BlockPos -> world.getFluidState(p).`is`(FluidTags.WATER) }
-        val dry = FieldHydration.dryCells(field, isWater)
+        val dry = if (visibleOnly) emptyList() else FieldHydration.dryCells(field, isWater)
         var waterNote = ""
         if (dry.isNotEmpty() && a.y == b.y) {
             val cell = FieldHydration.waterCell(soil, dry)
@@ -294,7 +298,7 @@ class Building(
         val y = soil.first().y
         return "Tilled $tilled of ${todo.size} grass/dirt cells to farmland at y=$y" +
             (if (already.isNotEmpty()) " (${already.size} were farmland already)" else "") + "." + waterNote + " " +
-            hydrationNote(now) + " Crops go on top (y=${y + 1}): plant seeds on each farmland block soon, " +
+            hydration(now) + " Crops go on top (y=${y + 1}): plant seeds on each farmland block soon, " +
             "since farmland with neither water nor a crop turns back to dirt."
     }
 

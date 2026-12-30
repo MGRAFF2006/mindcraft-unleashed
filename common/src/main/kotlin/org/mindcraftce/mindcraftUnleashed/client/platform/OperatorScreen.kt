@@ -103,7 +103,7 @@ internal class OperatorScreen private constructor(
         }
         updateButtons()
 
-        showFairPlay = agent.inventoryOps.privateSurvivalHelper()
+        showFairPlay = agent.fairPlay || agent.inventoryOps.privateSurvivalHelper()
         showHabits = agent.privateAssists()
         val narrow = showFairPlay && innerWidth < 340
         val hudWidth = if (narrow) 86 else 104
