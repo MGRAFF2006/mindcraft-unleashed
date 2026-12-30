@@ -255,6 +255,12 @@ object ContainerTool : TypedTool {
         else ToolResult.ok("Packed up from ${pos.text()}: $takenText. $remText")
     }
 
+    // A temporary sight failure is not evidence that a remembered chest is gone.
+    internal fun sightBlocker(): ToolResult {
+        val reason = "Move into sight of the container before opening it."
+        return ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
+    }
+
     private suspend fun withMenu(
         agent: Agent,
         pos: BlockPos,
@@ -271,7 +277,7 @@ object ContainerTool : TypedTool {
                 else -> {}
             }
             if (!onMainThread { agent.worldReader.canSee(pos) })
-                return ToolResult.failed("Move into sight of the container before opening it.", ToolCodes.UNREACHABLE)
+                return sightBlocker()
             agent.blockInteraction.interactAndAwait(pos)
                 ?: return ToolResult.failed("Failed to open the ${blockName(agent, pos).lowercase()} at ${pos.text()} " +
                     "(no screen opened: not a container, or out of reach)", ToolCodes.OPEN_FAILED)
