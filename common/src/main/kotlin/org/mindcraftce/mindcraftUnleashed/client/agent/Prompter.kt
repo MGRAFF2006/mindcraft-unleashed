@@ -39,7 +39,10 @@ class Prompter(private val agent: Agent) {
             .filter { it !in coreTools }
             .mapNotNull { ToolRegistry.get(it) }
             .sortedBy { it.name }
-        return formatDirectiveMessage(d, extraTools)
+        val message = formatDirectiveMessage(d, extraTools)
+        if ("build" !in coreTools) return message
+        return message + "\nFor a floor, walls or shell, use build(shape, material, width, height, length, x, y, z) once. " +
+            "Reuse that origin for unfinished work. Reserve placeBlock for individual details."
     }
 
     private fun buildLegacyPrompt(llmConfig: LlmConfig): String {

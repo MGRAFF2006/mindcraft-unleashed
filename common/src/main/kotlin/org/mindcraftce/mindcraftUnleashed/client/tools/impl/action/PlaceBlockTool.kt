@@ -112,6 +112,21 @@ object PlaceBlockTool : TypedTool {
         return ToolResult.ok("A torch already lights the shelter at (${feet.x}, ${feet.y}, ${feet.z}). No block changed.")
     }
 
+    internal fun existingPlacement(
+        pos: BlockPos, requested: Identifier, actual: Identifier, storage: Boolean, own: Boolean, breakPlaced: Boolean,
+    ): ToolResult? {
+        val at = "(${pos.x}, ${pos.y}, ${pos.z})"
+        val bulk = "For floors, walls or shells use build with shape, material, width, height, length and the NW bottom x/y/z."
+        return when {
+            requested == actual -> ToolResult.ok("Already $requested at $at. No block changed. $bulk")
+            storage || own && !breakPlaced -> ToolResult.failed(
+                "Preserved ${if (storage) "storage or station access" else "your $actual"} at $at. Pick an empty spot. $bulk",
+                if (own) ToolCodes.OWN_BUILD else ToolCodes.PLACE_FAILED
+            )
+            else -> null
+        }
+    }
+
     // vanilla reach is ~4.5, placeBlock() enforces manhattan <= 5
     private const val REACH = 5
 
@@ -140,8 +155,25 @@ object PlaceBlockTool : TypedTool {
             }?.let { return it }
         }
 
+        val assisted = coords != null && onMainThread { agent.buildAssistActive() }
+        suspend fun checkTarget(pos: BlockPos): ToolResult? {
+            if (!assisted) return null
+            return onMainThread {
+                if (agent.client.level !== world || agent.client.player !== player || !agent.buildAssistActive())
+                    return@onMainThread ToolResult.cancelled("Placement interrupted.")
+                if (!world.isLoaded(pos)) return@onMainThread null
+                val state = world.getBlockState(pos)
+                val storage = state.hasBlockEntity() || SurvivalBuild.blocksAccess(world, pos)
+                if (state.isAir && !storage) return@onMainThread null
+                existingPlacement(pos, blockId, BuiltInRegistries.BLOCK.getKey(state.block),
+                    storage, agent.blockInteraction.isOwnBlock(pos),
+                    args.boolArg("breakPlaced"))
+            }
+        }
+
         if (coords != null) {
             val pos = BlockPos(coords.first, coords.second, coords.third)
+            checkTarget(pos)?.let { return it }
             if (PlacementCells.overlapsAny(pos, listOf(player.boundingBox))) {
                 val feet = player.blockPosition()
                 return ToolResult.failed("Can't place $blockName at (${pos.x}, ${pos.y}, ${pos.z}): that is where you are standing " +
@@ -200,6 +232,8 @@ object PlaceBlockTool : TypedTool {
             })
         }
 
+        // Walking can load the target chunk or change its occupant.
+        checkTarget(pos)?.let { return it }
         val isStation = StationPlacementGuard.isStation(blockId)
 
         // clear what's in the target, a station can still use a neighbor if it won't clear
@@ -258,7 +292,7 @@ object PlaceBlockTool : TypedTool {
             "or you couldn't aim at a clickable surface. Move directly adjacent to the spot and retry.", ToolCodes.PLACE_FAILED)
     }
 
-    private fun rememberPlacement(agent: Agent, blockId: Identifier, pos: BlockPos) {
+    private suspend fun rememberPlacement(agent: Agent, blockId: Identifier, pos: BlockPos) {
         if (!StationPlacementGuard.isMemorable(blockId)) return
         val type = blockId.path
         val dim = agent.currentDimension()
@@ -274,6 +308,9 @@ object PlaceBlockTool : TypedTool {
                 ownership = ContainerOwnership.OWN,
                 freeSlots = 27
             )
+            if (blockId.toString() == "minecraft:chest") onMainThread {
+                agent.expeditionBank.noteOwnership(agent, pos, ContainerOwnership.OWN)
+            }
         }
         agent.memoryBank.world.noteStationNearHome(type, worldPos)
         val grade = if (nearHome || type in setOf("chest", "barrel", "respawn_anchor", "lodestone")) {
