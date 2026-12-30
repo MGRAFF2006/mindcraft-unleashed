@@ -66,19 +66,14 @@ internal object EquipmentBatch {
         val lock = ops.autoEquipLock
         if (!lock.tryLock()) return blocked("Inventory busy. Recheck equipment.")
         try {
-            val deficit = onMainThread {
-                if (!idle() || ids.any { ops.countItem(it) > 0 } ||
-                    usable(diamond) < SurvivalRoute.diamondsFor(items) ||
-                    usable(table) == 0 || usable(table) != ops.countItem(table) ||
-                    (0..35).count { player.inventory.getItem(it).isEmpty } <= items.size ||
-                    (1..4).any { player.inventoryMenu.slots[it].hasItem() }) return@onMainThread null
-                need - usable(stick)
-            } ?: return blocked("Equipment or supplies changed. Recheck inventory before crafting.")
-            if (deficit > 0) {
-                val made = agent.crafting.craft(stick, deficit)
-                if (!made.success) return blocked(made.message)
+            val supplied = onMainThread {
+                idle() && ids.none { ops.countItem(it) > 0 } &&
+                    usable(diamond) >= SurvivalRoute.diamondsFor(items) && usable(stick) >= need &&
+                    usable(table) > 0 && usable(table) == ops.countItem(table) &&
+                    (0..35).count { player.inventory.getItem(it).isEmpty } > items.size &&
+                    (1..4).none { player.inventoryMenu.slots[it].hasItem() }
             }
-            if (!onMainThread { idle() && usable(stick) >= need && usable(table) > 0 }) return blocked("Cannot start the equipment batch.")
+            if (!supplied) return blocked("Recheck inventory and prepare $need sticks before the equipment batch.")
             return agent.crafting.withEquipmentTable(::idle) { pos ->
                 fun expected(menu: AbstractContainerMenu): Boolean {
                     if (menu !is CraftingMenu || menu !is CraftingMenuAccess) return false
@@ -87,11 +82,14 @@ internal object EquipmentBatch {
                     }, false)
                 }
                 var opened: CraftingMenu? = null
+                var attempted = false
                 try {
                     val sentOpen = onMainThread {
                         if (!idle() || player.isSecondaryUseActive) return@onMainThread false
                         val hit = agent.blockInteraction.clipBucket(Vec3.atCenterOf(pos), ClipContext.Fluid.NONE)
-                        hit?.blockPos == pos && client.gameMode?.useItemOn(player, InteractionHand.MAIN_HAND, hit)?.consumesAction() == true
+                        if (hit?.blockPos != pos) return@onMainThread false
+                        attempted = client.gameMode?.useItemOn(player, InteractionHand.MAIN_HAND, hit)?.consumesAction() == true
+                        attempted
                     }
                     if (!sentOpen) return@withEquipmentTable blocked("Cannot safely open the table.")
                     awaitUntil(1500) { onMainThread { player.containerMenu !== player.inventoryMenu } }
@@ -150,8 +148,8 @@ internal object EquipmentBatch {
                     else blocked("$message. Recheck inventory and obtain ${items[crafted.size]} separately.")
                 } finally {
                     val grid = opened
-                    if (grid == null) TripMenu.closeLate(agent, player, ::expected)
-                    else cleanup { onMainThread {
+                    if (attempted && grid == null) TripMenu.closeLate(agent, player, ::expected)
+                    if (grid != null) cleanup { onMainThread {
                         if (client.player === player && client.level === world && player.containerMenu === grid &&
                             (client.currentScreen() as? AbstractContainerScreen<*>)?.menu === grid && grid.carried.isEmpty)
                             player.closeContainer()
