@@ -15,12 +15,7 @@ import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
 import org.mindcraftce.mindcraftUnleashed.core.agent.Goal
 import org.mindcraftce.mindcraftUnleashed.core.agent.GoalStatus
 import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
-import org.mindcraftce.mindcraftUnleashed.core.config.AgentMode
 import org.mindcraftce.mindcraftUnleashed.core.config.BehaviorConfig
-
-// Eligibility for the old mode must not depend on the very switches that turn lighting off.
-internal fun Agent.privateHelperWorld() =
-    client.singleplayerServer?.isPublished == false && config.behavior.agentMode == AgentMode.HELPER
 
 /** Operator switch for this connection. The individual behavior settings still apply. */
 internal class PlayerHabits {
@@ -61,10 +56,7 @@ internal class PlayerHabits {
         val game = client.gameMode ?: return
         val tick = player.tickCount
         val behavior = agent.config.behavior
-        if (!lightingEnabled(behavior) || !agent.activeSurvivalHelper()) {
-            bindTrail(null)
-            return
-        }
+        if (!lightingEnabled(behavior) || !agent.activeSurvivalHelper()) return
         bindTrail(player)
         if (tick % behavior.modeCheckIntervalTicks.coerceAtLeast(1) != 0 || tick < nextTick) return
         val feet = player.blockPosition()
