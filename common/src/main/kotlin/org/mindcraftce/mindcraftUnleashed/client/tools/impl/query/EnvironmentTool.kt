@@ -89,6 +89,7 @@ object EnvironmentTool : Tool {
     private fun bot(agent: Agent): String = buildString {
         val c = agent.config
         appendLine("== You ==")
+        if (agent.fairPlay) appendLine("Fair play is on. Searches show what you can see. Explore to discover more.")
         appendLine("Brain: ${agent.llmConfig.provider}/${agent.llmConfig.model}" + (if (!c.behavior.brainEnabled) " (off)" else "") +
             " | Task: ${agent.taskModelLabelFor(agent.currentDirective)} | Chat: ${agent.rpLlmConfig.provider}/${agent.rpLlmConfig.model}")
         appendLine("Voice: " + if (!c.voice.enabled) "off" else agent.voice.status().let { s ->
