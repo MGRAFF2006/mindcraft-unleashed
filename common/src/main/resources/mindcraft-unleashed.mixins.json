@@ -3,6 +3,6 @@
   "minVersion": "0.8",
   "package": "org.mindcraftce.mindcraftUnleashed.mixin",
   "compatibilityLevel": "JAVA_21",
-  "client": ["ConnectionMixin", "MinecraftMixin", "CraftingMenuAccess"],
+  "client": ["ConnectionMixin", "MinecraftMixin", "CraftingMenuAccess", "RecoveryScrollMixin"],
   "injectors": { "defaultRequire": 1 }
 }

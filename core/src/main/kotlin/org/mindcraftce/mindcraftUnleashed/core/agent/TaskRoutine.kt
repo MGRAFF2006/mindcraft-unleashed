@@ -1,6 +1,9 @@
 package org.mindcraftce.mindcraftUnleashed.core.agent
 
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolSpec
+
+internal typealias RoutineDispatch = suspend (ToolSpec, Map<String, Any?>) -> ToolResult
 
 /** A short, state-checked run of ordinary worker tools. Never a source of tool grants. */
 internal class TaskRoutine(
@@ -12,6 +15,8 @@ internal class TaskRoutine(
     val verify: (suspend () -> String?)? = null,
     val recheck: suspend (String) -> String? = { null },
     val canContinue: (ToolResult) -> Boolean = { false },
+    // Carry the originating guard through intervention and tool resolution, even if Stop retires this routine.
+    val dispatch: RoutineDispatch? = null,
     val next: suspend () -> RoutineStep
 ) {
     fun withAdvice(message: String): String {

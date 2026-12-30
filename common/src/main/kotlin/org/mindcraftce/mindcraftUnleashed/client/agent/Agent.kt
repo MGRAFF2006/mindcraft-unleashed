@@ -1482,10 +1482,7 @@ class Agent(
         return SavedActionTool.decorateResult(rawResult, updated)
     }
 
-    override suspend fun runTaskTool(tool: Tool, args: Map<String, Any?>): ToolResult {
-        val trip = deathWatcher.activeTrip()
-        return runTool(trip?.guard(tool) ?: tool, args)
-    }
+    override suspend fun runTaskTool(tool: Tool, args: Map<String, Any?>): ToolResult = runTool(tool, args)
 
     fun requestTools(names: List<String>, reason: String): String {
         val d = taskLoop.turnDirective ?: currentDirective

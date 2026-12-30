@@ -94,11 +94,18 @@ internal class RecoveryWindow(private val generation: Int, private val deadline:
     fun current(activeGeneration: Int, now: Long) = !closed && generation == activeGeneration && now < deadline
 }
 
+internal object RecoveryScroll {
+    @Volatile var token = Any()
+        private set
+    @JvmStatic fun changed() { token = Any() }
+}
+
 /** A short private survival route. Only the normal task tools may act. */
 internal class RecoveryTrip(
     private val agent: Agent, private val goal: Goal, private val death: DeathRecord,
     private val deadline: Long, private val risk: ReturnRisk
 ) {
+    private val scroll = RecoveryScroll.token
     private val player = requireNotNull(agent.client.player)
     private val world = requireNotNull(agent.client.level)
     private val generation = agent.brain.currentGeneration()
@@ -121,6 +128,7 @@ internal class RecoveryTrip(
     private fun night() = !RecoveryPolicy.isDay(agent.worldReader.getTimeOfDay()) || world.isThundering
 
     private fun unsafe(): String? = when {
+        scroll !== RecoveryScroll.token -> "Manual hotbar change during recovery."
         !agent.privateAssists() || agent.brain.currentGeneration() != generation ||
             agent.client.level !== world || agent.client.player !== player || !player.isAlive ||
             agent.goalManager.getActiveGoal() !== goal || agent.llmPaused || agent.taskLoop.stopRequested ||
@@ -180,7 +188,7 @@ internal class RecoveryTrip(
 
     // Run after the action lock and safety wait. Preserve the regular task pipeline,
     // including dashboard intervention, inventory deltas and cancellation.
-    fun guard(delegate: Tool): Tool = object : Tool by delegate {
+    private fun guard(delegate: Tool): Tool = object : Tool by delegate {
         override suspend fun perform(agent: Agent, args: Map<String, Any?>): ToolResult {
             val reason = onMainThread {
                 if (agent.deathWatcher.activeTrip() !== this@RecoveryTrip) "Recovery was replaced."
@@ -309,6 +317,10 @@ internal class RecoveryTrip(
 
     fun bind(directive: TaskDirective) = TaskRoutine(directive, goal.id, close = {
         if (leftSpawn) window.retire(System.currentTimeMillis(), interrupted = true)
+    }, dispatch = { tool, args ->
+        if (tool !is Tool || agent.deathWatcher.activeTrip() !== this)
+            ToolResult.cancelled("Recovery was replaced.")
+        else agent.runTool(guard(tool), args)
     }, recheck = { action ->
         onMainThread { beforeAction(action, previous?.args.orEmpty()) }
     }) {
