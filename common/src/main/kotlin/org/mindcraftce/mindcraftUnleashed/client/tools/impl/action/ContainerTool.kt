@@ -1,5 +1,7 @@
 package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.withContext
 import org.mindcraftce.mindcraftUnleashed.client.skills.ItemNames
 import net.minecraft.core.BlockPos
 import net.minecraft.core.registries.BuiltInRegistries
@@ -148,6 +150,29 @@ object ContainerTool : TypedTool {
     internal suspend fun heldMenu(agent: Agent): AbstractContainerMenu? {
         val h = held ?: return null
         return h.menu.takeIf { onMainThread { agent.client.player?.containerMenu === h.menu } }
+    }
+
+    // Only the private recovery routine uses this entry point. Confirm which server
+    // inventory actually opened before moving a stack, even after a delayed interaction.
+    internal suspend fun recoveryWithdrawal(
+        agent: Agent, pos: BlockPos, item: Identifier, count: Int, valid: () -> Boolean
+    ): ToolResult {
+        val reason = "Recovery chest changed or is no longer available."
+        val blocked = ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
+        val server = agent.client.singleplayerServer ?: return blocked
+        val player = agent.client.player ?: return blocked
+        val world = agent.client.level ?: return blocked
+        return withMenu(agent, pos, false) { menu ->
+            if (menu !is ChestMenu || menu.rowCount != 3) return@withMenu blocked
+            val matched = withContext(server.asCoroutineDispatcher()) {
+                val remote = server.playerList.getPlayer(player.uuid)?.containerMenu as? ChestMenu
+                remote != null && remote.containerId == menu.containerId && remote.carried.isEmpty &&
+                    remote.slots.first().container === server.getLevel(world.dimension())?.getBlockEntity(pos)
+            }
+            if (!matched || !onMainThread { valid() && player.containerMenu === menu && menu.carried.isEmpty })
+                return@withMenu blocked
+            withdrawFrom(agent, pos, menu, item, count, null)
+        }
     }
 
     internal suspend fun withdraw(agent: Agent, pos: BlockPos, item: Identifier, count: Int): ToolResult =

@@ -43,6 +43,18 @@ internal class ExpeditionBank {
         confirmed && record.ownership == ContainerOwnership.OWN && record.blockType == "chest" &&
             here.sameDimension(record.pos) && here.distSqr(record.pos) <= 16
 
+    // Main thread. Checking the live block entity also rejects a replacement at the same position.
+    internal fun confirmedChest(agent: Agent, record: ContainerRecord): Boolean {
+        val here = agent.currentWorldPos() ?: return false
+        val world = agent.client.level ?: return false
+        val pos = BlockPos(record.pos.x, record.pos.y, record.pos.z)
+        if (!world.isLoaded(pos)) return false
+        val chest = world.getBlockEntity(pos) ?: return false
+        val state = world.getBlockState(pos)
+        return eligible(record, here, chest in owned) && state.block === Blocks.CHEST &&
+            state.getValue(BlockStateProperties.CHEST_TYPE) == ChestType.SINGLE
+    }
+
     internal data class Stack(val slot: Int, val item: String, val count: Int)
     internal data class Deposit(val source: Stack, val keep: Int)
 
@@ -99,15 +111,7 @@ internal class ExpeditionBank {
             if (goal.subGoals.isNotEmpty() || !jobs.all(::recognized)) return null
             return agent.goalManager.toText() + " " + jobs.joinToString(" ")
         }
-        fun available(record: ContainerRecord): Boolean {
-            val here = agent.currentWorldPos() ?: return false
-            val pos = BlockPos(record.pos.x, record.pos.y, record.pos.z)
-            if (!world.hasChunkAt(pos)) return false
-            val chest = world.getBlockEntity(pos) ?: return false
-            val state = world.getBlockState(pos)
-            return eligible(record, here, chest in owned) && state.block === Blocks.CHEST &&
-                state.getValue(BlockStateProperties.CHEST_TYPE) == ChestType.SINGLE
-        }
+        fun available(record: ContainerRecord) = client.level === world && confirmedChest(agent, record)
 
         fun ownsScreen(menu: ChestMenu) = client.player === player && player.containerMenu === menu &&
             (client.currentScreen() as? AbstractContainerScreen<*>)?.menu === menu && menu.carried.isEmpty

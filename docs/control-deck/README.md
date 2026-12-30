@@ -36,7 +36,7 @@ For discussion, open the configured dashboard URL in a modern browser. All dashb
 
 In private singleplayer survival, Helper mode can recover items without waiting for the model. This needs an active goal, auto-respawn, the coordinator and fast macros. For a safe return the player approaches the recorded site and checks for visible drops. A mob death or nighttime return requires a held stone-or-better sword or axe and either an equipped shield or eight armor points. Deep returns also require a stone-or-better pickaxe.
 
-Keep a spare kit in a visible chest within four blocks of respawn, previously opened and marked as your own. The player can withdraw inexpensive replacements and craft from available materials with a nearby table. If gear or time is short it asks the coordinator to prepare safely. A second death during recovery, a repeat death in the area, a dimension change or a lethal site such as lava stops the automatic trip. The five-minute window is an estimate. A missing drop is never assumed to be back in inventory.
+Keep a spare kit in a visible single chest within four blocks of respawn. Open it with the container tool and mark it as your own. The same loaded chest must still have that explicit confirmation. Being near home is insufficient. The player can withdraw inexpensive replacements and craft from available materials with a nearby table. If gear or time is short it asks the coordinator to prepare safely. A second death during recovery, a repeat death in the area, a dimension change or a lethal site such as lava stops the automatic trip. The five-minute window is an estimate. A missing drop is never assumed to be back in inventory.
 
 ### Planning the next recipe
 

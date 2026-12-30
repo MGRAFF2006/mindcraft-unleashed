@@ -12,6 +12,9 @@ import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
 import org.mindcraftce.mindcraftUnleashed.client.skills.nonEmptyStacks
 import org.mindcraftce.mindcraftUnleashed.client.tools.Tool
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.DropPickup
+import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.ContainerTool
+import org.mindcraftce.mindcraftUnleashed.client.world.idString
+import org.mindcraftce.mindcraftUnleashed.client.awaitUntil
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.ShelterTool
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
@@ -33,9 +36,10 @@ internal data class ReturnRisk(val combat: Boolean, val digging: Boolean, val av
             val cause = "$key ${death.cause}".lowercase()
             val depth = spawn.y - death.y
             val avoid = listOf("lava", "infire", "onfire", "outofworld", "fell out of", "burned", "drown",
-                "explosion", "blew up", "fell into the void").any { it in cause }
+                "fell into the void").any { it in cause }
             val trapped = "inwall" in cause || "suffocat" in cause || "cramming" in cause
-            return ReturnRisk(death.killedByMob || night || death.killer != null || depth >= 24,
+            val blast = "explosion" in cause || "blew up" in cause
+            return ReturnRisk(blast || death.killedByMob || night || death.killer != null || depth >= 24,
                 trapped || abs(depth) >= 12, avoid)
         }
 
@@ -45,15 +49,44 @@ internal data class ReturnRisk(val combat: Boolean, val digging: Boolean, val av
         fun timeLeft(distance: Double, now: Long, deadline: Long): Boolean =
             deadline - now >= RecoveryPolicy.PICKUP_MARGIN_MS + (distance / RecoveryPolicy.TRAVEL_BLOCKS_PER_S * 1000).toLong()
 
-        fun recovered(lost: Map<String, Int>, before: Map<String, Int>, after: Map<String, Int>) =
-            lost.mapValues { (id, count) ->
-                (after.getOrDefault(id, 0) - before.getOrDefault(id, 0)).coerceIn(0, count)
-            }.filterValues { it > 0 }
-
-        fun usableCache(entry: ContainerMemory.Entry, here: WorldPos): Boolean =
-            entry.ownership == ContainerOwnership.OWN && entry.dimension == here.dimension &&
+        fun usableCache(entry: ContainerMemory.Entry, here: WorldPos, confirmed: Boolean): Boolean =
+            confirmed && entry.ownership == ContainerOwnership.OWN && entry.dimension == here.dimension &&
                 entry.pos.distSqr(BlockPos(here.x, here.y, here.z)) <= 16.0
     }
+}
+
+/** A path may itself produce cobblestone or ore. Only credit gains after seeing a matching
+ * drop, capped at both the observed stack counts and the number originally lost. */
+internal class RecoveryReceipts(private val lost: Map<String, Int>) {
+    private val seen = mutableSetOf<Int>()
+    private val initial = mutableMapOf<String, Int>()
+    private val amounts = mutableMapOf<String, Int>()
+
+    fun observe(entity: Int, id: String, count: Int, held: Int) {
+        if (id !in lost || !seen.add(entity)) return
+        initial.putIfAbsent(id, held)
+        amounts[id] = amounts.getOrDefault(id, 0) + count
+    }
+
+    fun gains(now: Map<String, Int>) = initial.mapValues { (id, before) ->
+        (now.getOrDefault(id, 0) - before).coerceIn(0, minOf(lost.getValue(id), amounts.getValue(id)))
+    }.filterValues { it > 0 }
+}
+
+/** Travel restrictions expire with their assignment. A recent interruption can
+ * still identify a fatal return trip when the worker has already handed back. */
+internal class RecoveryWindow(private val generation: Int, private val deadline: Long) {
+    @Volatile private var closed = false
+    @Volatile private var interruptedAt: Long? = null
+
+    fun retire(now: Long, interrupted: Boolean) {
+        if (closed) return
+        if (interrupted && interruptedAt == null) interruptedAt = now
+        closed = true
+    }
+
+    fun recentlyInterrupted(now: Long) = interruptedAt?.let { now - it in 0..30_000L && now < deadline } == true
+    fun current(activeGeneration: Int, now: Long) = !closed && generation == activeGeneration && now < deadline
 }
 
 /** A short private survival route. Only the normal task tools may act. */
@@ -68,10 +101,14 @@ internal class RecoveryTrip(
     private val lost = death.itemsLost
     private var preparations = 0
     private var previous: Call? = null
-    private var beforePickup: Map<String, Int>? = null
+    private val receipts = RecoveryReceipts(lost)
     private var sweeps = 0
     private var lastPickup: Map<String, Int>? = null
-    private var leftSpawn = false
+    @Volatile private var leftSpawn = false
+    val window = RecoveryWindow(generation, deadline)
+    fun stillRelevant() = window.current(agent.brain.currentGeneration(), System.currentTimeMillis()) &&
+        agent.goalManager.getActiveGoal() === goal && agent.client.level === world && agent.client.player === player
+
     @Volatile var status = "Checking the route and available equipment."
         private set
 
@@ -85,7 +122,7 @@ internal class RecoveryTrip(
             agent.currentDimension() != death.dimension -> "Recovery context changed."
         risk.avoid -> "The death site may still be lethal. Stay clear and replace the gear."
         player.health < 14 || player.foodData.foodLevel < 8 || player.isInLava || player.isOnFire ||
-            player.isInWater || player.isInWall || agent.modeRunner.isRunning ||
+            player.isUnderWater || player.isInWall ||
             ShelterTool.nearestHostile(agent, 10.0) != null -> "Get clear of danger and restore health and food first."
         !leftSpawn && !ReturnRisk.timeLeft(distance(), System.currentTimeMillis(), deadline) ->
             "Too little time for a safe trip. Replace missing gear."
@@ -95,8 +132,13 @@ internal class RecoveryTrip(
 
     private fun cache(): ContainerMemory.Entry? {
         val here = agent.currentWorldPos() ?: return null
-        return agent.containerMemory.snapshot().asSequence().filter {
-            ReturnRisk.usableCache(it, here) && agent.worldReader.inSight(it.pos)
+        if (agent.assists.paused(SurvivalAssists.Feature.BANK)) return null
+        return agent.containerMemory.snapshot().asSequence().filter { entry ->
+            val p = entry.pos
+            if (p.distSqr(player.blockPosition()) > 16.0 || entry.dimension != here.dimension) return@filter false
+            val record = agent.memoryBank.world.containerAt(WorldPos(p.x, p.y, p.z, here.dimension)) ?: return@filter false
+            ReturnRisk.usableCache(entry, here, agent.expeditionBank.confirmedChest(agent, record)) &&
+                agent.worldReader.inSight(p)
         }.minByOrNull { it.pos.distSqr(player.blockPosition()) }
     }
 
@@ -132,8 +174,7 @@ internal class RecoveryTrip(
 
     // A replacement worker may retry the coordinates after a failed preparation.
     fun travelRefusal(target: BlockPos): String? {
-        if (agent.client.level !== world || goal !== agent.goalManager.getActiveGoal() ||
-            target.distSqr(site) > 16.0 || System.currentTimeMillis() >= deadline) return null
+        if (!stillRelevant() || target.distSqr(site) > 16.0 || distance() <= 4.0) return null
         unsafe()?.let { return it }
         return if (kit(null) != null) "Equip the recovery kit before returning to the death site." else null
     }
@@ -147,6 +188,13 @@ internal class RecoveryTrip(
                 else beforeAction(delegate.name, args)
             }
             if (reason != null) return ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
+            if (delegate.name == "container") {
+                val pos = BlockPos(args["x"] as Int, args["y"] as Int, args["z"] as Int)
+                val item = Identifier.parse(args["item"] as String)
+                return ContainerTool.recoveryWithdrawal(agent, pos, item, args["count"] as Int) {
+                    agent.deathWatcher.activeTrip() === this@RecoveryTrip && unsafe() == null && cache()?.pos == pos
+                }
+            }
             if (delegate.name != "collect") return delegate.perform(agent, args)
             return DropPickup.sweep(agent, 8.0, match = ::wantedDrop).result
         }
@@ -173,7 +221,7 @@ internal class RecoveryTrip(
 
     fun tick() {
         if (!leftSpawn || agent.actionManager.currentAction !in setOf("goToBlock", "collect")) return
-        if (beforePickup == null && distance() <= 10.0) beforePickup = InventorySnapshot.takeByPath(player)
+        if (distance() <= 10.0 && player.tickCount % 3 == 0) observeDrops()
         val reason = unsafe() ?: if (!risk.combat && night() && kit(null) != null)
             "Conditions changed. Equip protection before continuing." else return
         status = reason
@@ -182,47 +230,61 @@ internal class RecoveryTrip(
 
     private fun wantedDrop(item: ItemEntity) = !item.isRemoved && item.distanceToSqr(player) <= 64 &&
         item.blockPosition().distSqr(site) <= 64 && player.hasLineOfSight(item) &&
-        agent.worldReader.canSee(item) && item.item.itemId.path in lost &&
+        agent.worldReader.canSee(item) && idString(item.item.itemId) in lost &&
         !Hazards.isBurnHazard(world, item.blockPosition()) && !Hazards.isBurnHazard(world, item.blockPosition().below())
 
-    private fun visibleDrops(): Boolean = world.entitiesForRendering().filterIsInstance<ItemEntity>().any(::wantedDrop)
+    private fun observeDrops(): Boolean {
+        var visible = false
+        for (item in world.entitiesForRendering()) {
+            if (item !is ItemEntity || !wantedDrop(item)) continue
+            val id = item.item.itemId
+            receipts.observe(item.id, idString(id), item.item.count, agent.inventoryOps.countItem(id))
+            visible = true
+        }
+        return visible
+    }
 
     private fun next(): RoutineStep {
         unsafe()?.let { return RoutineStep.Blocked(it) }
         val near = distance() <= (if (sweeps > 0) 9.0 else 5.0)
         if (leftSpawn && !near) return RoutineStep.Blocked("Did not reach the drops. Do not retry the same route.")
-        if (!leftSpawn) {
-            val prep = kit(cache())
-            if (prep != null) {
-                if (prep == previous || ++preparations > 8)
-                    return RoutineStep.Blocked("Recovery kit is incomplete. Prepare safely before returning.")
-                return prep
-            }
-            leftSpawn = true
-            if (!near) return Call("goToBlock", coords(site))
+        // Mining on the way can select a pickaxe. Restore the weapon at the site
+        // before collecting, without opening storage or crafting away from spawn.
+        val prep = kit(if (leftSpawn) null else cache())
+        if (prep != null) {
+            if (prep is RoutineStep.Blocked) return prep
+            if (prep == previous || ++preparations > 14 || (leftSpawn && (prep as? Call)?.name != "equip"))
+                return RoutineStep.Blocked("Recovery kit is incomplete. Prepare safely before returning.")
+            return prep
         }
+        leftSpawn = true
+        if (!near) return Call("goToBlock", coords(site))
 
         // Do not count the kit, mined blocks en route or items already kept on death as loot.
-        val now = InventorySnapshot.takeByPath(player)
-        if (beforePickup == null) beforePickup = now
-        val gained = ReturnRisk.recovered(lost, requireNotNull(beforePickup), now)
-        if (sweeps >= 2 || !visibleDrops() || lastPickup == now) {
+        val now = InventorySnapshot.take(player).mapKeys { idString(it.key) }
+        val visible = observeDrops()
+        val gained = receipts.gains(now)
+        if (sweeps >= 2 || !visible || lastPickup == now) {
             if (gained.isEmpty()) return RoutineStep.Blocked("No confirmed pickups at the site. Check live inventory before replacing gear.")
             val missing = lost.mapValues { (id, n) -> n - gained.getOrDefault(id, 0) }.filterValues { it > 0 }
             return RoutineStep.Done("Recovered ${DeathRecord.formatItems(gained)}. " +
                 if (missing.isEmpty()) "All lost counts accounted for." else "Still unverified: ${DeathRecord.formatItems(missing)}.")
         }
-        leftSpawn = true
         lastPickup = now
         sweeps++
         return Call("collect", mapOf("radius" to 8))
     }
 
-    fun bind(directive: TaskDirective) = TaskRoutine(directive, goal.id, recheck = { action ->
+    fun bind(directive: TaskDirective) = TaskRoutine(directive, goal.id, close = {
+        if (leftSpawn) window.retire(System.currentTimeMillis(), interrupted = true)
+    }, recheck = { action ->
         onMainThread { beforeAction(action, previous?.args.orEmpty()) }
     }) {
+        // Let ordinary equipment and food actions finish, then inspect the resulting kit.
+        awaitUntil(4_000L, 50L) { !agent.modeRunner.isRunning }
         onMainThread {
-            val step = next()
+            val step = if (agent.modeRunner.isRunning) RoutineStep.Blocked("Wait for safety actions to finish.") else next()
+            if (step is RoutineStep.Done) window.retire(System.currentTimeMillis(), interrupted = false)
             previous = step as? Call
             status = when (step) {
                 is Call -> when (step.name) {

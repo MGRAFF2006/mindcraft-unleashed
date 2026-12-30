@@ -18,6 +18,7 @@ import org.mindcraftce.mindcraftUnleashed.client.compat.showScreen
 import org.mindcraftce.mindcraftUnleashed.client.config.MindcraftConfig
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.InventorySnapshot
+import org.mindcraftce.mindcraftUnleashed.client.world.idString
 import org.slf4j.LoggerFactory
 import org.mindcraftce.mindcraftUnleashed.core.agent.Goal
 import org.mindcraftce.mindcraftUnleashed.core.agent.TaskDirective
@@ -97,11 +98,12 @@ class DeathWatcher(private val agent: Agent) {
             dead && !wasDead && !respawning -> {
                 wasDead = true
                 respawning = true
-                val local = agent.privateAssists()
-                val goal = agent.goalManager.getActiveGoal()?.takeUnless {
-                    agent.taskLoop.stopRequested || agent.selfPrompterDormant || BrainEventBus.isPaused.get()
-                }
-                val previous = recovery?.takeIf { it.inFlight() }?.death
+                val paused = agent.taskLoop.stopRequested || agent.selfPrompterDormant || BrainEventBus.isPaused.get()
+                val goal = agent.goalManager.getActiveGoal()
+                val local = privateDeath(agent.privateAssists(), goal != null, paused)
+                val previous = recovery?.takeIf {
+                    it.inFlight() || trip?.window?.recentlyInterrupted(System.currentTimeMillis()) == true
+                }?.death
                 val doing = agent.currentDirective?.objective ?: agent.actionManager.currentAction
                 if (local) {
                     agent.brain.invalidateAutomaticDecision()
@@ -116,7 +118,7 @@ class DeathWatcher(private val agent: Agent) {
                     dimension = client.level?.dimension()?.identifier()?.path ?: "unknown",
                     timeOfDay = agent.worldReader.getTimeOfDay(),
                     doing = doing, inventory = aliveInventory, recovering = previous,
-                    local = local, goal = goal, token = request, generation = agent.brain.currentGeneration(),
+                    local = local, goal = goal.takeUnless { paused }, token = request, generation = agent.brain.currentGeneration(),
                 )
                 scope.launch { handleDeath(death) }
             }
@@ -125,7 +127,7 @@ class DeathWatcher(private val agent: Agent) {
                 activeTrip()?.tick()
                 if (++snapshotTicks >= 10) {
                     snapshotTicks = 0
-                    aliveInventory = InventorySnapshot.takeByPath(player)
+                    aliveInventory = InventorySnapshot.take(player).mapKeys { idString(it.key) }
                 }
             }
         }
@@ -187,7 +189,7 @@ class DeathWatcher(private val agent: Agent) {
             }
             delay(1_500) // let spawn load
 
-            val now = client.player?.let { InventorySnapshot.takeByPath(it) }.orEmpty()
+            val now = onMainThread { client.player?.let { InventorySnapshot.take(it).mapKeys { e -> idString(e.key) } }.orEmpty() }
             val lost = death.inventory.mapValues { (item, n) -> n - (now[item] ?: 0) }.filterValues { it > 0 }
             val record = record(death, parsed, players, lost)
             val earlier = agent.memoryBank.recentDeaths()
@@ -369,8 +371,8 @@ class DeathWatcher(private val agent: Agent) {
     fun recoveryStatus(): String? {
         val r = recovery?.forLatestDeath(agent.memoryBank.recentDeaths().lastOrNull()) ?: return null
         val local = trip
-        if (local != null && agent.privateAssists()) {
-            val state = if (r.inFlight()) local.status else r.scanNote ?: "Recovery stopped or ended. Check current inventory."
+        if (local != null && local.stillRelevant() && agent.privateAssists()) {
+            val state = if (r.inFlight()) local.status else r.scanNote ?: "Recovery stopped. Last status: ${local.status}"
             return "$state Only live inventory proves you have gear. If your pickaxe is missing, rebuild from wood before mining."
         }
         if (!r.inFlight()) return r.scanNote?.takeIf {
@@ -429,6 +431,11 @@ class DeathWatcher(private val agent: Agent) {
 
     companion object {
         private const val CAUSE_WINDOW_MS = 2_000L
+
+        // Preserve the ordinary recovery path for goal-less tasks. A deliberate pause
+        // is handled privately so the ordinary model-driven path cannot restart it.
+        internal fun privateDeath(helper: Boolean, hasGoal: Boolean, paused: Boolean) =
+            helper && (hasGoal || paused)
 
         internal fun busyRecovering(
             assigned: TaskDirective, current: TaskDirective?, processing: Boolean, health: Float, food: Int
