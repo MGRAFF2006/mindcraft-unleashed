@@ -12,13 +12,13 @@ With **Behavior → Torch placing** and block placement enabled, the client can 
 
 ### Fair play
 
-In private singleplayer survival Helper mode, use **F7 → Fair play** between jobs. The switch is independent of Player habits and starts off on each connection. Turn it on before giving the goal so the worker starts with fresh observations.
+In private singleplayer survival Helper mode, use **F7 → Fair play** between jobs. The switch is independent of Player habits and starts off on each connection. Turn it on before giving the goal so the worker starts with fresh observations. If you switch out of Helper or open the world to LAN, finish or stop the task and switch Fair play off to resume ordinary mining.
 
 The player looks around from eye height, sampling the first block hit in each direction out to 32 blocks. This approximates turning to look around. It can miss small or distant objects. Searches, scans, automatic observations, fluid discovery and targeting use sight. The worker keeps separate automatic observations for this session. It can still use existing named waypoints, instructions and past conversations. The dashboard maps remain available to the human operator.
 
-Mining looks for visible faces and checks again after digging. Near a suitable ore depth it can open a two-block-high branch up to 16 blocks long in the current direction. If a branch comes up empty, move sideways and start another. The route uses iron near Y=16, diamonds near Y=-58 and lapis near Y=0. Bring food and a spare pick. On the surface, **explore** can look for trees, shore plants or animals along a route.
+Mining looks for visible faces and checks again after digging. Near a suitable ore depth it can open a two-block-high branch up to 16 blocks long in the current direction. On the automatic route a small vein counts toward the next request. After a full empty tunnel the routine can try up to two more stretches before handing back. For a blocked branch, move sideways and face along a new line. The route uses iron near Y=16, diamonds near Y=-58 and lapis near Y=0. Bring food and a spare pick. On the surface, **explore** can look for trees, shore plants or animals along a route.
 
-Baritone still uses terrain for movement, and safety checks can veto digging beside a hazard. The automatic mine and farm scanners are excluded. Use **mine** on visible crops. The Java bridge for pack actions is unavailable while Fair play is enabled. This mode limits bot discovery and does not change Minecraft’s rendering, server rules or other mods.
+Baritone still uses terrain for movement, and safety checks can veto digging beside a hazard. The automatic mine and farm scanners are excluded. Use **mine** on visible mature crops and replant manually. Area tilling skips automatic irrigation. Model vision uses a filtered raycast even when the dashboard shows screenshots. The Java bridge for pack actions is unavailable while Fair play is enabled. This mode limits bot discovery and does not change Minecraft’s rendering, server rules or other mods.
 
 ### Dashboard
 
