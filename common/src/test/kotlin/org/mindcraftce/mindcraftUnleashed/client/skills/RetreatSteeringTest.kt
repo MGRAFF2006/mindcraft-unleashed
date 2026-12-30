@@ -66,6 +66,7 @@ class RetreatSteeringTest {
             "ceiling" to mapOf(65 to Cell.SUPPORT),
             "liquid" to mapOf(63 to Cell.BLOCKED),
             "fire" to mapOf(64 to Cell.BLOCKED),
+            "magma" to mapOf(63 to Cell.HAZARDOUS_SUPPORT),
             "cliff" to mapOf(63 to Cell.OPEN, 62 to Cell.OPEN),
             "unsafe landing" to mapOf(63 to Cell.OPEN, 62 to Cell.BLOCKED),
         )
@@ -83,14 +84,14 @@ class RetreatSteeringTest {
 
     @Test fun escapesFromTheMiddleOfAnExistingHazardDuringAFuse() {
         val fuse = listOf(Threat(-2.0, 0.0, fusing = true))
-        for (height in listOf(63, 64)) {
+        for ((height, hazard) in listOf(63 to Cell.HAZARDOUS_SUPPORT, 64 to Cell.BLOCKED)) {
             val escape = choose(mobs = fuse) { pos ->
-                if (pos == BlockPos(0, height, 0)) Cell.BLOCKED else flat(pos)
+                if (pos == BlockPos(0, height, 0)) hazard else flat(pos)
             }
             assertEquals(1.0 to 0.0, escape)
         }
         val diagonal = requireNotNull(choose(mobs = listOf(Threat(2.0, 2.0, fusing = true))) { pos ->
-            if (pos == BlockPos(0, 63, 0)) Cell.BLOCKED else flat(pos)
+            if (pos == BlockPos(0, 63, 0)) Cell.HAZARDOUS_SUPPORT else flat(pos)
         })
         assertTrue(diagonal.first < -0.6 && diagonal.second < -0.6)
     }
@@ -100,7 +101,8 @@ class RetreatSteeringTest {
             0.5, 64.0, 0.5, 0.3, listOf(Threat(-2.0, 0.0, fusing = true))
         ) { pos ->
             when {
-                pos.z != 0 || pos == BlockPos(0, 63, 0) -> Cell.BLOCKED
+                pos.z != 0 -> Cell.BLOCKED
+                pos == BlockPos(0, 63, 0) -> Cell.HAZARDOUS_SUPPORT
                 lowRoof && pos == BlockPos(0, 66, 0) -> Cell.SUPPORT
                 pos.x > 0 && pos.y == 64 -> Cell.SUPPORT
                 else -> flat(pos)
@@ -113,7 +115,11 @@ class RetreatSteeringTest {
     @Test fun leavingAHazardCannotCrossAnotherHazardOrAnOverlappedCliff() {
         val fuse = listOf(Threat(-2.0, 0.0, fusing = true))
         assertNull(choose(mobs = fuse) { pos ->
-            if (pos.z != 0 || (pos.x in 0..1 && pos.y == 63)) Cell.BLOCKED else flat(pos)
+            when {
+                pos.z != 0 -> Cell.BLOCKED
+                pos.x in 0..1 && pos.y == 63 -> Cell.HAZARDOUS_SUPPORT
+                else -> flat(pos)
+            }
         })
         // A shoulder over the edge is not permission to run through the hole.
         assertNull(RetreatSteering.choose(0.85, 64.0, 0.5, 0.3, fuse) { pos ->
@@ -123,6 +129,44 @@ class RetreatSteeringTest {
                 else -> flat(pos)
             }
         })
+    }
+
+    @Test fun centreOverACliffNeedsRealFootingEvenWhenStillGrounded() {
+        for (alongX in listOf(true, false)) for (sign in listOf(-1, 1)) {
+            for (overhang in listOf(0.0, 0.1, 0.29)) {
+                val centre = if (sign > 0) 1.0 + overhang else -overhang
+                fun escape(direction: Int) = RetreatSteering.choose(
+                    if (alongX) centre else 0.5, 64.0, if (alongX) 0.5 else centre, 0.3,
+                    listOf(if (alongX) Threat(-2.0 * direction, 0.0, true) else Threat(0.0, -2.0 * direction, true)),
+                ) { pos ->
+                    when {
+                        (if (alongX) pos.z else pos.x) != 0 -> Cell.BLOCKED
+                        (if (alongX) pos.x else pos.z) == sign -> Cell.OPEN
+                        else -> flat(pos)
+                    }
+                }
+                assertNull(escape(sign), "Cannot sprint across the hole from $centre")
+                val back = requireNotNull(escape(-sign)).direction
+                assertEquals(-sign.toDouble(), if (alongX) back.first else back.second, 1e-6)
+            }
+        }
+    }
+
+    @Test fun airborneEscapeNeedsSupportAtTheNextSample() {
+        for (floor in listOf(Cell.OPEN, Cell.BLOCKED)) {
+            fun escape(x: Double) = RetreatSteering.choose(
+                x, 64.0, 0.5, 0.3, listOf(Threat(-2.0, 0.0, true)), onGround = false,
+            ) { pos ->
+                when {
+                    pos.z != 0 -> Cell.BLOCKED
+                    pos.x == 0 && pos.y < 64 -> floor
+                    else -> flat(pos)
+                }
+            }
+            assertNull(escape(0.31))
+            // Still steer onto the bank when the next footprint reaches it.
+            assertEquals(1.0 to 0.0, requireNotNull(escape(0.5)).direction)
+        }
     }
 
     @Test fun canStillLeaveAnEdgeAlreadyUnderOneShoulder() {

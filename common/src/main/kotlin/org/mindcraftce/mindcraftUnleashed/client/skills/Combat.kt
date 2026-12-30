@@ -977,6 +977,7 @@ class Combat(
             if (!level.isLoaded(pos)) return@choose Cell.BLOCKED
             val state = level.getBlockState(pos)
             when {
+                state.block == Blocks.MAGMA_BLOCK -> Cell.HAZARDOUS_SUPPORT
                 !state.fluidState.isEmpty || state.block in RETREAT_HAZARDS -> Cell.BLOCKED
                 state.isAir || state.getCollisionShape(level, pos).isEmpty -> Cell.OPEN
                 state.block == Blocks.DIRT_PATH || state.block == Blocks.FARMLAND -> Cell.PATH
@@ -1074,7 +1075,7 @@ class Combat(
     private companion object {
         val SHIELD: Identifier = Identifier.parse("shield")
         val RETREAT_HAZARDS = setOf(
-            Blocks.FIRE, Blocks.SOUL_FIRE, Blocks.CAMPFIRE, Blocks.SOUL_CAMPFIRE, Blocks.MAGMA_BLOCK,
+            Blocks.FIRE, Blocks.SOUL_FIRE, Blocks.CAMPFIRE, Blocks.SOUL_CAMPFIRE,
             Blocks.CACTUS, Blocks.SWEET_BERRY_BUSH, Blocks.WITHER_ROSE, Blocks.POWDER_SNOW,
             Blocks.COBWEB, Blocks.POINTED_DRIPSTONE,
         )

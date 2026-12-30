@@ -10,7 +10,7 @@ import kotlin.math.sin
 
 internal object RetreatSteering {
     enum class Cell(val height: Double = 0.0) {
-        OPEN, SUPPORT(1.0), PATH(15.0 / 16), BOTTOM_SLAB(0.5), BLOCKED
+        OPEN, SUPPORT(1.0), PATH(15.0 / 16), BOTTOM_SLAB(0.5), HAZARDOUS_SUPPORT(1.0), BLOCKED
     }
 
     data class Threat(val dx: Double, val dz: Double, val fusing: Boolean = false)
@@ -87,7 +87,7 @@ internal object RetreatSteering {
                 val pos = feet.above(offset)
                 val surface = cell(pos)
                 if (surface == Cell.OPEN) continue
-                if (surface == Cell.BLOCKED) return@getOrPut blocked
+                if (surface == Cell.BLOCKED || surface == Cell.HAZARDOUS_SUPPORT) return@getOrPut blocked
                 val top = pos.y + surface.height
                 if (abs(top - feetY) > 2.0) return@getOrPut blocked
                 return@getOrPut Column(top, ceilingAbove(pos))
@@ -99,12 +99,20 @@ internal object RetreatSteering {
             bx < px + halfWidth && bx + 1 > px - halfWidth &&
                 bz < pz + halfWidth && bz + 1 > pz - halfWidth
 
-        // A straight sweep can only leave an occupied column once. Do not let
-        // a shoulder already over a cliff turn into a route across the cliff.
-        fun leaving(bx: Int, bz: Int, dx: Double, dz: Double): Boolean {
-            if (!overlaps(bx, bz, x, z)) return false
-            if ((x < bx && dx > 0) || (x >= bx + 1 && dx < 0)) return false
-            if ((z < bz && dz > 0) || (z >= bz + 1 && dz < 0)) return false
+        // A fire can obscure a solid floor. Magma itself supports the player.
+        // Neither a liquid nor missing terrain counts as footing.
+        fun supportsStart(feet: BlockPos): Boolean {
+            val floor = if (feetY == baseY.toDouble()) feet.below() else feet
+            val height = cell(floor).height
+            return height > 0.0 && floor.y + height == feetY
+        }
+
+        // At a cliff the centre can already be over air. Never increase the
+        // unsupported part of the footprint, even before the last toe slips off.
+        fun leaving(bx: Int, bz: Int, dx: Double, dz: Double, supported: Boolean): Boolean {
+            val margin = if (supported) 0.0 else halfWidth
+            if ((x - margin < bx && dx > 0) || (x + margin >= bx + 1 && dx < 0)) return false
+            if ((z - margin < bz && dz > 0) || (z + margin >= bz + 1 && dz < 0)) return false
             return true
         }
 
@@ -136,10 +144,15 @@ internal object RetreatSteering {
                     val ground = column(feet)
                     if (ground === blocked || abs(ground.top - landing) > 1.0) {
                         // Allow the whole footprint to clear its starting hazard, including diagonally.
-                        if (leaving(bx, bz, dx, dz)) {
+                        val occupied = overlaps(bx, bz, x, z)
+                        val supported = occupied && supportsStart(feet)
+                        if (occupied && leaving(bx, bz, dx, dz, supported)) {
                             // Blocked columns have no cached ceiling. Keep the takeoff headroom check.
                             if (clear == 0.0) ceiling = minOf(ceiling, ceilingAbove(feet.above()))
-                            if (overlaps(bx, bz, nx, nz)) partial = true
+                            if (overlaps(bx, bz, nx, nz)) {
+                                partial = true
+                                if (supported) support = maxOf(support, feetY)
+                            }
                             continue
                         }
                         return if (clear >= 1.5 && !lower && highest <= feetY + WALK_UP) Lane.SHORT else Lane.BLOCKED
@@ -154,7 +167,7 @@ internal object RetreatSteering {
                         lowest = minOf(lowest, ground.top)
                     }
                 }
-                if (highest + PLAYER_HEIGHT > ceiling) return Lane.BLOCKED
+                if (!support.isFinite() || highest + PLAYER_HEIGHT > ceiling) return Lane.BLOCKED
                 // Only a dry landing under the entire footprint can authorize another step.
                 // Keep rejecting a dip that immediately climbs back out on the far side.
                 if (descended && (support >= feetY - 0.5 || support > landing + 0.5)) return Lane.BLOCKED
