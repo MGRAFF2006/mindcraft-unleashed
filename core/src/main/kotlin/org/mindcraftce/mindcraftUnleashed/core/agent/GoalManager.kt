@@ -40,18 +40,17 @@ class GoalManager {
     // Only the last delivered goal of this session can lose its result. Never restart it.
     private var delivered: Goal? = null
 
-    private var checking: DeathHoldings? = null
+    private val checking = mutableMapOf<String, DeathHoldings>()
 
     @Synchronized internal fun beginDeathCheck(counts: Map<String, Int>, gear: EnchantedGear?): Boolean {
         val items = inventory ?: return false
         val goal = getActiveGoal() ?: delivered ?: return false
-        val proof = checking?.takeIf { it.root === goal } ?: DeathHoldings(goal)
+        val proof = checking.getOrPut(goal.id) { DeathHoldings(goal) }
         proof.observe(items, counts, gear)
-        checking = proof
         return true
     }
 
-    @Synchronized internal fun checkingInventory(goal: Goal) = checking?.root === goal
+    @Synchronized internal fun checkingInventory(goal: Goal) = checking[goal.id]?.root === goal
 
     @Synchronized internal fun failedDelivery(): Goal? =
         delivered?.takeIf { it.status == GoalStatus.FAILED && getActiveGoal() == null }?.let(::deepCopyGoal)
@@ -83,16 +82,12 @@ class GoalManager {
     /** Reconcile only items actually lost at this death. Spending ingredients or banking
      * equipment before dying does not invalidate historical steps. No goal is resumed here. */
     @Synchronized internal fun afterDeath(counts: Map<String, Int>) {
-        val proof = checking ?: return
-        checking = null
         val items = inventory ?: return
-        val root = proof.root
-        if (getGoal(root.id) !== root) return
         val gear = enchantedGear?.invoke()
-        fun visit(goal: Goal): Boolean {
+        fun visit(proof: DeathHoldings, goal: Goal): Boolean {
             val affected = proof.lost(goal, items, counts, gear)
             var changed = affected
-            for (child in goal.subGoals) if (visit(child)) changed = true
+            for (child in goal.subGoals) if (visit(proof, child)) changed = true
             if (!changed) return false
             if (goal.status == GoalStatus.COMPLETED && affected) {
                 goal.status = GoalStatus.FAILED
@@ -103,7 +98,10 @@ class GoalManager {
             }
             return true
         }
-        visit(root)
+        for (proof in checking.values) {
+            if (getGoal(proof.root.id) === proof.root) visit(proof, proof.root)
+        }
+        checking.clear()
     }
 
     @Volatile
@@ -161,7 +159,7 @@ class GoalManager {
     /** Returns the reason completion was refused, or null on success. */
     @Synchronized internal fun tryCompleteGoal(id: String): String? {
         val goal = getGoal(id) ?: return "Goal '$id' not found"
-        if (checking != null && checking?.root === (getActiveGoal() ?: delivered))
+        if (checking.values.any { proof -> proof.root === goal || findGoalRecursive(proof.root.subGoals, id) === goal })
             return "Error: Rechecking inventory after death."
         missingEquipment(goal)?.let { return "Error: Goal incomplete. $it" }
         if (goal === getActiveGoal()) {
@@ -305,14 +303,14 @@ class GoalManager {
     @Synchronized fun toSerializable(): List<Goal> = goals.map(::deepCopyGoal)
 
     @Synchronized fun clear() {
-        checking = null
+        checking.clear()
         delivered = null
         goals.clear()
         lastProgressAtMs = 0L
     }
 
     @Synchronized fun loadFrom(saved: List<Goal>) {
-        checking = null
+        checking.clear()
         delivered = null
         goals.clear()
         goals.addAll(saved.map(::deepCopyGoal))
@@ -340,7 +338,7 @@ class GoalManager {
         val completed = mutableListOf<String>()
         val snapshot = synchronized(this) {
             val active = getActiveGoal()
-            if (checking == null && inventory?.enabled() == true) {
+            if (checking.isEmpty() && inventory?.enabled() == true) {
                 // A failed item can be nested under a finished trip or crafting step.
                 // Repair only the failed proof, without rerunning its ancestors.
                 fun recover(goal: Goal) {

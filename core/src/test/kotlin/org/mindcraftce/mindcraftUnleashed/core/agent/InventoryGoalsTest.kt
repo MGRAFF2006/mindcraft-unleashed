@@ -205,6 +205,29 @@ class InventoryGoalsTest {
         assertTrue(goals.completeCurrentGoal())
     }
 
+    @Test fun aSecondDeathDuringAnotherGoalKeepsBothInventoryChecks() {
+        val expedition = goals.addGoal("Prepare the kit")
+        val tool = goals.addSubGoal(expedition.id, "Get a diamond sword")!!
+        assertTrue(goals.completeGoal(tool.id))
+        goals.beginDeathCheck(bag, gear)
+        goals.pauseGoal(expedition.id)
+        val next = goals.addGoal("Prepare for the night")
+        val supplies = goals.addSubGoal(next.id, "Get 3 diamonds")!!
+        bag = mapOf(diamond to 3)
+        assertTrue(goals.completeGoal(supplies.id))
+        goals.beginDeathCheck(bag, gear)
+        assertTrue(goals.checkingInventory(expedition))
+        assertTrue(goals.checkingInventory(next))
+        bag = emptyMap()
+        goals.afterDeath(bag)
+        assertEquals(GoalStatus.FAILED, supplies.status)
+        assertEquals(GoalStatus.FAILED, tool.status)
+        assertEquals(GoalStatus.PAUSED, expedition.status)
+        goals.pauseGoal(next.id)
+        goals.resumeGoal(expedition.id)
+        assertFalse(goals.completeCurrentGoal())
+    }
+
     @Test fun delayedLossPreservesPauseAndDoesNotTouchReplacementGoals() {
         val root = goals.addGoal("Prepare the kit")
         val step = goals.addSubGoal(root.id, "Collect 3 diamonds")!!
