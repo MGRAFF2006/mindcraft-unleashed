@@ -235,12 +235,16 @@ class NightSafetyMode : Mode {
         agent.navigation.canBreakOut(),
     ) && !agent.assists.paused(SurvivalAssists.Feature.BUILD)
 
+    // Restored goals have not yet been accepted for this connection. Leave their
+    // pending coordinator decision and inventory alone.
+    private fun ownsActiveGoal(agent: Agent) = !agent.selfPrompterDormant &&
+        agent.activeSurvivalHelper(requireDirective = false) && agent.config.behavior.fastMacros &&
+        isEnabled(agent.config.behavior) && !agent.assists.paused(SurvivalAssists.Feature.BUILD)
+
     private fun quickCover(agent: Agent, ctx: NightContext): Cover? {
         val player = agent.client.player ?: return null
         val world = agent.client.level ?: return null
-        if (!agent.config.behavior.fastMacros || !agent.activeSurvivalHelper(requireDirective = false) ||
-            !isEnabled(agent.config.behavior) || agent.assists.paused(SurvivalAssists.Feature.BUILD) ||
-            agent.client.currentScreen() != null || player.containerMenu !== player.inventoryMenu ||
+        if (!ownsActiveGoal(agent) || agent.client.currentScreen() != null || player.containerMenu !== player.inventoryMenu ||
             !player.inventoryMenu.carried.isEmpty || player.isUsingItem || player.isPassenger ||
             !player.onGround() || player.isInWater || player.isInLava || player.isOnFire || player.hurtTime > 0 ||
             agent.navigation.isPathing || agent.inventoryOps.autoEquipLock.isLocked ||
@@ -266,9 +270,7 @@ class NightSafetyMode : Mode {
         val world = agent.client.level
         fun current() = context.isActive && agent.client.level === world && agent.client.player === cover.site.player &&
             agent.brain.currentGeneration() == cover.generation && agent.goalManager.getActiveGoal()?.id == cover.goalId &&
-            cover.scroll === RecoveryScroll.token && agent.activeSurvivalHelper(requireDirective = false) &&
-            agent.config.behavior.fastMacros && isEnabled(agent.config.behavior) &&
-            !agent.assists.paused(SurvivalAssists.Feature.BUILD) && agent.client.currentScreen() == null &&
+            cover.scroll === RecoveryScroll.token && ownsActiveGoal(agent) && agent.client.currentScreen() == null &&
             player.containerMenu === player.inventoryMenu && player.inventoryMenu.carried.isEmpty &&
             !player.isUsingItem && !agent.physicalInput() && canEnclose(agent) &&
             (cover.plan !is ShelterPlanner.Plan.Pocket || !agent.fairPlay)
