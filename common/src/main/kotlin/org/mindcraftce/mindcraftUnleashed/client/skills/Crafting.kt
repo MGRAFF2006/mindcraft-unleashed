@@ -20,6 +20,8 @@ import net.minecraft.resources.Identifier
 import net.minecraft.core.BlockPos
 import kotlin.math.sqrt
 import org.mindcraftce.mindcraftUnleashed.core.fixed
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
+import org.mindcraftce.mindcraftUnleashed.core.tools.ToolResult
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.world.WorldReader
 import org.mindcraftce.mindcraftUnleashed.client.world.idString
@@ -395,9 +397,27 @@ class Crafting(
         return true
     }
 
-    private suspend fun cleanupTable(player: LocalPlayer, pos: BlockPos) {
+    internal suspend fun withEquipmentTable(idle: () -> Boolean, work: suspend (BlockPos) -> ToolResult): ToolResult {
+        val player = client.player ?: return ToolResult.failed("No player", ToolCodes.NOT_CONNECTED)
+        val station = when (val result = ensureCraftingTable(player)) {
+            is StationResult.Failed -> return ToolResult.failed(result.failure.message, ToolCodes.CRAFT_FAILED)
+            is StationResult.Ready -> result.station
+        }
+        try {
+            if (!navigation.isWithinReach(station.pos) && onMainThread { idle() })
+                navigation.goToGetBlock(station.pos)
+            if (!onMainThread { idle() && navigation.isWithinReach(station.pos) &&
+                    client.level?.getBlockState(station.pos)?.block == Blocks.CRAFTING_TABLE })
+                return ToolResult.failed("Cannot safely use the equipment table.", ToolCodes.CRAFT_FAILED)
+            return work(station.pos)
+        } finally {
+            if (station.placed && onMainThread { idle() }) cleanupTable(player, station.pos, idle)
+        }
+    }
+
+    private suspend fun cleanupTable(player: LocalPlayer, pos: BlockPos, allowed: () -> Boolean = { true }) {
         val world = client.level ?: return
-        fun canCollect() = client.player === player && client.level === world && player.isAlive &&
+        fun canCollect() = allowed() && client.player === player && client.level === world && player.isAlive &&
             world.getBlockState(pos).block == Blocks.CRAFTING_TABLE &&
             (!inventoryOps.privateSurvivalHelper() ||
                 PickupRoutes.hasRoom(player, Blocks.CRAFTING_TABLE.asItem().defaultInstance))

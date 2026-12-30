@@ -9,6 +9,8 @@ import net.minecraft.resources.Identifier
 import net.minecraft.world.level.GameType
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.agent.EquipmentBatch
+import org.mindcraftce.mindcraftUnleashed.client.agent.SurvivalRoute
 import org.mindcraftce.mindcraftUnleashed.client.agent.activeSurvivalHelper
 import org.mindcraftce.mindcraftUnleashed.core.config.AgentMode
 import org.mindcraftce.mindcraftUnleashed.client.skills.AcquisitionRegistry
@@ -55,6 +57,11 @@ object ObtainTool : TypedTool {
     override suspend fun perform(agent: Agent, args: Map<String, Any?>): ToolResult {
         val itemName = args.stringArg("item") ?: return ToolResult.failed("No item specified", ToolCodes.BAD_ARGS)
         val count = (args.intArg("count") ?: 1).coerceAtLeast(1)
+        if (',' in itemName && !args.boolArg("plan")) {
+            val items = SurvivalRoute.equipmentList(itemName, count)
+                ?: return ToolResult.failed("Use one item ID and the total wanted.", ToolCodes.BAD_ARGS)
+            return EquipmentBatch.obtain(agent, items)
+        }
         val target = ItemNames.resolve(itemName) ?: return ToolResult.failed("Invalid item id '$itemName'", ToolCodes.BAD_ARGS)
         if (args.boolArg("plan")) return ToolResult.ok(describePlan(agent, target, count))
         return obtain(agent, target, count, depth = 0)

@@ -193,4 +193,72 @@ class SurvivalRouteTest {
             assertEquals("enchant", (route.next(equipped.copy(inventory = crafted)) as Call).name)
         }
     }
+
+    @Test fun sixConsecutiveCraftsCanUseOneTableAndOnlyNeedSevenSticks() {
+        val route = SurvivalRoute.parse(request)!!
+        val held = mapOf("diamond_pickaxe" to 1, "diamond_chestplate" to 1, "diamond_leggings" to 1,
+            "diamond" to 20, "crafting_table" to 1, "stick" to 2, "mangrove_log" to 11)
+        val state = State(held, -37, freeSlots = 10)
+        val wanted = "diamond_helmet,diamond_boots,diamond_sword,diamond_axe,diamond_shovel,diamond_hoe"
+        assertEquals(Call("obtain", mapOf("item" to wanted, "count" to 6)), route.next(state))
+        val batch = SurvivalRoute.equipmentList(wanted, 6)!!
+        assertEquals(17, SurvivalRoute.diamondsFor(batch))
+        assertEquals(7, SurvivalRoute.sticksFor(batch))
+        val complete = state.copy(inventory = held + batch.associateWith { 1 } + ("diamond" to 3), worn = armor)
+        assertEquals("deepslate_lapis_ore", (route.next(complete) as Call).args["block"])
+    }
+
+    @Test fun aPartialBatchCannotClaimProgressForTheWholeSet() {
+        val route = SurvivalRoute.parse(request)!!
+        val held = mapOf("diamond_pickaxe" to 1, "diamond" to 15, "crafting_table" to 1)
+        val state = State(held, -40, freeSlots = 3)
+        assertEquals("diamond_chestplate,diamond_leggings", (route.next(state) as Call).args["item"])
+        assertTrue(route.next(state.copy(inventory = held + ("diamond_chestplate" to 1))) is RoutineStep.Blocked)
+    }
+
+    @Test fun previewReservesSpaceAndCannotBroadenSingleOrMalformedRequests() {
+        val held = mapOf("diamond_pickaxe" to 1, "diamond" to 32, "crafting_table" to 1)
+        val state = State(held, -40, freeSlots = 3)
+        fun next(s: State) = (SurvivalRoute.parse(request)!!.next(s) as Call).args["item"]
+        assertEquals("diamond_chestplate,diamond_leggings", next(state))
+        assertEquals("diamond_chestplate", next(state.copy(freeSlots = 2)))
+        assertEquals("diamond_chestplate", next(state.copy(inventory = held - "crafting_table")))
+        assertEquals("diamond_helmet", (SurvivalRoute.parse("Get diamond_helmet")!!.next(state) as Call).args["item"])
+        for (invalid in listOf("diamond_axe,diamond_axe", "diamond_axe,iron_sword", "diamond_hoe,", "other:diamond_hoe,diamond_axe"))
+            assertNull(SurvivalRoute.equipmentList(invalid, 2))
+        assertNull(SurvivalRoute.equipmentList("diamond_axe,diamond_hoe", 1))
+    }
+
+    @Test fun deepTunnelLookaheadUsesRemainingCostsAndCanFinishWithinTheTwentyCallBudget() {
+        val route = SurvivalRoute.parse(request)!!
+        val held = mutableMapOf("diamond_pickaxe" to 1, "crafting_table" to 1, "stick" to 8, "diamond" to 0)
+        var visits = 0
+        repeat(13) {
+            val call = route.next(State(held.toMap(), -37, worn = armor.intersect(held.keys), freeSlots = 10)) as Call
+            when (call.name) {
+                "mine" -> {
+                    if (call.args["block"] == "deepslate_lapis_ore") {
+                        assertEquals(0, held["diamond"])
+                        assertTrue(held.keys.containsAll(gear.keys))
+                        assertTrue(visits < 8)
+                        return
+                    }
+                    assertEquals("deepslate_diamond_ore", call.args["block"])
+                    val n = call.args["count"] as Int
+                    assertTrue(n in 1..8)
+                    held["diamond"] = held.getValue("diamond") + n
+                }
+                "obtain" -> {
+                    val items = (call.args["item"] as String).split(',')
+                    visits++
+                    for (id in items) assertNull(held.put(id, 1))
+                    held["diamond"] = held.getValue("diamond") - SurvivalRoute.diamondsFor(items)
+                    held["stick"] = held.getValue("stick") - SurvivalRoute.sticksFor(items)
+                    assertTrue(held.getValue("diamond") >= 0 && held.getValue("stick") >= 0)
+                }
+                else -> error("Unnecessary detour ${call.name}")
+            }
+        }
+        error("Spent the 13 calls remaining after the first seven tool upgrades and mining actions")
+    }
 }
