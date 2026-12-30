@@ -41,7 +41,9 @@ object GoToBlockTypeTool : TypedTool {
         if (targets.isEmpty()) {
             val station = if (StationPlacementGuard.isStation(target))
                 " For a station, smelt/craft place their own, or craft and placeBlock one here." else ""
-            return ToolResult.failed("No '$blockType' within $radius blocks.$station", ToolCodes.NOT_FOUND)
+            val missing = if (agent.fairPlay) "No '$blockType' in sight. Explore in a new direction."
+                else "No '$blockType' within $radius blocks."
+            return ToolResult.failed(missing + station, ToolCodes.NOT_FOUND)
         }
 
         var last = PathResult.FAILED

@@ -732,7 +732,7 @@ object ApiRoutes {
             val maxAgeMs = (ex.query("maxAgeMs")?.toLongOrNull() ?: 2000L).coerceIn(0L, 60_000L)
             agent.vision.noteConsumed()
             // http worker thread not main, so blocking on render is fine
-            val frame = runBlocking { agent.vision.captureNow(maxAgeMs) } ?: return@route sendError(ex, 404, "vision disabled or no world")
+            val frame = runBlocking { agent.vision.captureForDisplay(maxAgeMs) } ?: return@route sendError(ex, 404, "vision disabled or no world")
             ex.responseHeaders.add("Content-Type", "image/jpeg")
             ex.responseHeaders.add("Cache-Control", "no-store")
             ex.responseHeaders.add("Access-Control-Allow-Origin", "*")

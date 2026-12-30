@@ -79,6 +79,8 @@ object UseItemOnBlockTool : TypedTool {
         val isEmptyBucket = resolvedItem === Items.BUCKET
         val isWaterBucket = resolvedItem === Items.WATER_BUCKET
 
+        if (!onMainThread { agent.worldReader.canSee(pos) })
+            return ToolResult.failed("Move into sight of the block first.", ToolCodes.UNREACHABLE)
         if (!agent.inventoryOps.equip(itemId)) {
             val emptyHint = if (isBucket && !isEmptyBucket && agent.inventoryOps.countItem(EMPTY_BUCKET_ID) > 0)
                 " (you only have an empty 'bucket'; fill it from a fluid source first, or call obtain(\"$itemName\"))"
@@ -101,14 +103,18 @@ object UseItemOnBlockTool : TypedTool {
         val world = agent.client.level ?: return ToolResult.failed("Not connected", ToolCodes.NOT_CONNECTED)
         val player = agent.client.player ?: return ToolResult.failed("Not connected", ToolCodes.NOT_CONNECTED)
         val beside = pos.relative(face)
+        fun observed(cell: BlockPos) =
+            if (agent.worldReader.canSee(cell)) BlockStates.read(world, cell).describe() else "out of sight"
         val pre = onMainThread {
+            if (!agent.worldReader.canSee(pos)) return@onMainThread null
             val posState = world.getBlockState(pos)
             val besideState = world.getBlockState(beside)
-            val lavaNearby = Hazards.isLava(world, pos) || Hazards.isLava(world, beside) ||
-                Direction.entries.any { Hazards.isLava(world, beside.relative(it)) }
+            fun visibleLava(cell: BlockPos) = Hazards.isLava(world, cell) && agent.worldReader.canSee(cell)
+            val lavaNearby = visibleLava(pos) || visibleLava(beside) ||
+                Direction.entries.any { visibleLava(beside.relative(it)) }
             PreUse(
-                posDesc = BlockStates.read(world, pos).describe(),
-                besideDesc = BlockStates.read(world, beside).describe(),
+                posDesc = observed(pos),
+                besideDesc = observed(beside),
                 posState = posState,
                 besideState = besideState,
                 posIsAir = posState.isAir,
@@ -122,7 +128,7 @@ object UseItemOnBlockTool : TypedTool {
                 waterBefore = agent.inventoryOps.countItem(WATER_BUCKET_ID),
                 lavaBefore = agent.inventoryOps.countItem(LAVA_BUCKET_ID),
             )
-        }
+        } ?: return ToolResult.failed("The block is no longer visible.", ToolCodes.UNREACHABLE)
 
         if (isBucket) {
             bucketPreCheck(itemName, pos, pre.posDesc, isEmptyBucket, isWaterBucket, pre.posIsAir, pre.posIsFluid, pre.posIsLava, pre.posCanScoop)
@@ -155,8 +161,8 @@ object UseItemOnBlockTool : TypedTool {
                 else -> "empty hand"
             }
             PostUse(
-                posDesc = BlockStates.read(world, pos).describe(),
-                besideDesc = BlockStates.read(world, beside).describe(),
+                posDesc = observed(pos),
+                besideDesc = observed(beside),
                 bucketChanged = changed,
                 acquiredLabel = acquired,
             )

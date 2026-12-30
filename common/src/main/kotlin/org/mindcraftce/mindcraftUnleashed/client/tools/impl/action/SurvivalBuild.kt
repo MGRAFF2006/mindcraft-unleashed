@@ -84,7 +84,8 @@ internal object SurvivalBuild {
                     if (it.isAir) air else BuiltInRegistries.BLOCK.getKey(it.block)
                 }
             },
-            blocksAccess = { blocksAccess(world, it) }
+            blocksAccess = { blocksAccess(world, it) },
+            visible = { agent.worldReader.canSee(it) }
         )
         if (BaritoneAPI.getSettings().buildOnlySelection.value || state.block in BaritoneAPI.getSettings().buildSkipBlocks.value)
             return "Blocker: Baritone selection or skip settings restrict this build."

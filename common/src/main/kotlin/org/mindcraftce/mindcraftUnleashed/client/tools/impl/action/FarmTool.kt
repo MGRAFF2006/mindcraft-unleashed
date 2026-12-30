@@ -17,6 +17,7 @@ object FarmTool : Tool {
 
     override suspend fun execute(agent: Agent, args: Map<String, Any?>): String {
         val radius = args.intArg("radius") ?: 32
+        if (agent.fairPlay) return "Blocker: Automatic farming searches unseen crops. In player sight, explore for a field and harvest visible mature crops with mine."
         if (!agent.navigation.isAvailable) return "Farming requires Baritone"
 
         return when (agent.navigation.farm(radius)) {

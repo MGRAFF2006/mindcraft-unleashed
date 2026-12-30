@@ -43,6 +43,11 @@ object MiningOutcome {
 
     private fun expectedDrops(blockName: String): Set<Identifier> {
         val norm = blockName.removePrefix("minecraft:")
+        // For these crops asItem() returns the seeds, which can drop before maturity.
+        when (norm) {
+            "wheat" -> return setOf(Identifier.parse("wheat"))
+            "beetroots" -> return setOf(Identifier.parse("beetroot"))
+        }
         val blockId = runCatching { Identifier.parse(norm) }.getOrNull() ?: return emptySet()
         val block = BuiltInRegistries.BLOCK.getValue(blockId)
         if (block === Blocks.AIR && norm != "air") return emptySet()

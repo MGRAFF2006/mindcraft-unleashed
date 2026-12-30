@@ -40,6 +40,20 @@ import org.mindcraftce.mindcraftUnleashed.core.vision.VisionFrame
 import org.mindcraftce.mindcraftUnleashed.core.vision.VisionScene
 import org.mindcraftce.mindcraftUnleashed.core.vision.computeSceneEnv
 
+// A screenshot can contain the operator's mob radar. Only the dashboard may use it in Fair play.
+internal data class VisionCapture(val fairPlay: Boolean, val source: String) {
+    companion object {
+        fun request(fairPlay: Boolean, source: String, forDisplay: Boolean): VisionCapture =
+            VisionCapture(fairPlay, if (fairPlay && !forDisplay) "raycast" else source)
+    }
+
+    fun renderEntities(renderer: Raycaster) = renderer.renderEntities(showOccludedLabels = !fairPlay)
+}
+
+internal class CachedFrame(val capture: VisionCapture, val frame: VisionFrame) {
+    fun forRequest(request: VisionCapture): VisionFrame? = frame.takeIf { request == capture }
+}
+
 // first person jpeg frames for dashboard, api and vision models (screenshot or cpu raycaster fallback)
 class VisionService(private val agent: Agent) {
     private val logger = LoggerFactory.getLogger("MindcraftVision")
@@ -50,7 +64,7 @@ class VisionService(private val agent: Agent) {
     private val blockPalette by lazy { BlockPalette(agent.client, agent.scope, textures) }
     private val cache by lazy { SectionCache(agent.client, blockPalette) }
     private val entityMeshes by lazy { EntityMeshes(agent.client, textures) }
-    private val frameRef = AtomicReference<VisionFrame?>(null)
+    private val frameRef = AtomicReference<CachedFrame?>(null)
     private val seqCounter = AtomicLong(0)
     private val lastConsumedAt = AtomicLong(0)
     private val renderMutex = Mutex()
@@ -72,13 +86,15 @@ class VisionService(private val agent: Agent) {
         lastConsumedAt.set(System.currentTimeMillis())
     }
 
-    fun latestFrame(): VisionFrame? = frameRef.get()
+    private fun request(forDisplay: Boolean) = VisionCapture.request(agent.fairPlay, cfg.source, forDisplay)
+
+    fun latestFrame(): VisionFrame? = frameRef.get()?.forRequest(request(forDisplay = true))
 
     fun activeSource(): String = when {
         cfg.source == "raycast" -> "raycast"
         screenshotUnavailable.get() -> "raycast"
         cfg.source == "screenshot" -> "screenshot"
-        else -> frameRef.get()?.source ?: "auto"
+        else -> latestFrame()?.source ?: "auto"
     }
 
     fun tick() {
@@ -90,22 +106,27 @@ class VisionService(private val agent: Agent) {
     }
 
     private fun usingRaycast(): Boolean =
-        cfg.source == "raycast" || (cfg.source == "auto" && screenshotUnavailable.get())
+        agent.fairPlay || cfg.source == "raycast" || (cfg.source == "auto" && screenshotUnavailable.get())
 
     // callers share one render, do not call on main thread
-    suspend fun captureNow(maxAgeMs: Long): VisionFrame? {
+    suspend fun captureNow(maxAgeMs: Long): VisionFrame? = capture(maxAgeMs, forDisplay = false)
+
+    suspend fun captureForDisplay(maxAgeMs: Long): VisionFrame? = capture(maxAgeMs, forDisplay = true)
+
+    private suspend fun capture(maxAgeMs: Long, forDisplay: Boolean): VisionFrame? {
         if (!cfg.enabled) return null
         if (agent.client.player == null || agent.client.level == null) return null
-        fresh(maxAgeMs)?.let { return it }
-        return renderMutex.withLock {
-            fresh(maxAgeMs)?.let { return it }
-            withContext(Dispatchers.Default) { renderFrame() }
+        fun fresh(request: VisionCapture): VisionFrame? {
+            if (maxAgeMs <= 0) return null
+            return frameRef.get()?.forRequest(request)?.takeIf { System.currentTimeMillis() - it.atMs <= maxAgeMs }
         }
-    }
-
-    private fun fresh(maxAgeMs: Long): VisionFrame? {
-        if (maxAgeMs <= 0) return null
-        return frameRef.get()?.takeIf { System.currentTimeMillis() - it.atMs <= maxAgeMs }
+        fresh(request(forDisplay))?.let { return it }
+        return renderMutex.withLock {
+            val capture = request(forDisplay)
+            fresh(capture)?.let { return it }
+            withContext(Dispatchers.Default) { renderFrame(capture) }
+                ?.takeIf { capture == request(forDisplay) }
+        }
     }
 
     suspend fun attachmentForLlm(llmConfig: LlmConfig): ImageAttachment? {
@@ -128,7 +149,8 @@ class VisionService(private val agent: Agent) {
             if (agent.client.player == null || agent.client.level == null) continue
             if (System.currentTimeMillis() - lastConsumedAt.get() > cfg.idlePauseMs) continue
             try {
-                captureNow(maxAgeMs = interval / 2)
+                // Keep refreshing the last consumer's source while the dashboard is open.
+                capture(maxAgeMs = interval / 2, forDisplay = latestFrame() != null)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -137,11 +159,11 @@ class VisionService(private val agent: Agent) {
         }
     }
 
-    private suspend fun renderFrame(): VisionFrame? {
+    private suspend fun renderFrame(capture: VisionCapture): VisionFrame? {
         val started = System.currentTimeMillis()
         val (w, h) = dims()
 
-        if (cfg.source != "raycast" && !screenshotUnavailable.get()) {
+        if (capture.source != "raycast" && !screenshotUnavailable.get()) {
             // A private frame is temporary, not a graphics failure. Keep the configured source.
             val generation = OperatorScreen.draftGeneration
             if (OperatorScreen.privateFrame) return null
@@ -150,9 +172,9 @@ class VisionService(private val agent: Agent) {
             if (shot != null) {
                 val jpeg = FrameComposer.encodeJpeg(ScreenshotSource.scaleTo(shot, w, h), cfg.jpegQuality)
                 if (agent.config.training.capture) frameParts.put(jpeg, FrameParts("screenshot", null, emptyList()))
-                return publish(jpeg, w, h, started, "screenshot")
+                return publish(capture, jpeg, w, h, started, "screenshot")
             }
-            if (cfg.source == "screenshot") {
+            if (capture.source == "screenshot") {
                 logger.warn("vision: source=screenshot but the framebuffer capture produced nothing (headless?)")
                 return null
             }
@@ -160,7 +182,10 @@ class VisionService(private val agent: Agent) {
             logger.info("vision: GL screenshot unavailable, falling back to the CPU raycaster for this session")
         }
 
-        val built = onMainThread { buildScene() } ?: return null
+        val built = onMainThread {
+            // Sight is evaluated on the client thread. A queued render may outlive a mode switch.
+            if (capture.fairPlay == agent.fairPlay) buildScene() else null
+        } ?: return null
         val (scene, statusLines) = built
         val rc = Raycaster(scene, w, h, cfg.fovDegrees)
         val threads = cfg.threads.coerceIn(1, 8)
@@ -176,7 +201,7 @@ class VisionService(private val agent: Agent) {
                 }
             }
         }
-        val labels = rc.renderEntities()
+        val labels = capture.renderEntities(rc)
         val img = FrameComposer.compose(rc.pixels, w, h, labels, statusLines)
         val jpeg = FrameComposer.encodeJpeg(img, cfg.jpegQuality)
         // training traces keep a labelless base frame so player names can be redrawn
@@ -184,7 +209,7 @@ class VisionService(private val agent: Agent) {
             val base = FrameComposer.encodeJpeg(FrameComposer.compose(rc.pixels, w, h, emptyList(), statusLines), cfg.jpegQuality)
             frameParts.put(jpeg, FrameParts("raycast", base, labels))
         }
-        return publish(jpeg, w, h, started, "raycast")
+        return publish(capture, jpeg, w, h, started, "raycast")
     }
 
     private fun buildScene(): Pair<VisionScene, List<String>>? {
@@ -219,6 +244,7 @@ class VisionService(private val agent: Agent) {
             .map { it to sqrt(it.distanceToSqr(player.position())) }
             .filter { it.second <= entityRange }
             .sortedBy { it.second }
+            .filter { (entity, _) -> agent.worldReader.canSee(entity) }
             .take(40)
             .map { (e, dist) ->
                 val box = e.boundingBox
@@ -266,10 +292,13 @@ class VisionService(private val agent: Agent) {
         return scene to statusLines
     }
 
-    private fun publish(jpeg: ByteArray, w: Int, h: Int, startedMs: Long, source: String): VisionFrame {
+    private fun publish(
+        capture: VisionCapture, jpeg: ByteArray, w: Int, h: Int, startedMs: Long, source: String
+    ): VisionFrame? {
+        if (capture.fairPlay != agent.fairPlay) return null
         val now = System.currentTimeMillis()
         val frame = VisionFrame(jpeg, w, h, seqCounter.incrementAndGet(), now, now - startedMs, source)
-        frameRef.set(frame)
+        frameRef.set(CachedFrame(capture, frame))
         // metadata only and not replayed so frames don't push out dashboard history
         BrainEventBus.emit("vision_frame", replay = false, data = mapOf(
             "seq" to frame.seq.toString(),

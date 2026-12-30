@@ -123,6 +123,7 @@ object ScanAreaTool : Tool {
             val player = agent.client.player ?: return@onMainThread null
             val level = agent.client.level ?: return@onMainThread null
             val origin = player.blockPosition()
+            val visible = if (agent.fairPlay) agent.worldReader.visibleBlocks() else null
             val facing = player.direction.name.lowercase(Locale.ROOT)
             val blocks = mutableListOf<ScannedBlock>()
             val pos = BlockPos.MutableBlockPos()
@@ -148,7 +149,7 @@ object ScanAreaTool : Tool {
                         for (z in zFrom..zTo) {
                             for (y in yStart..yEnd) {
                                 pos.set(x, y, z)
-                                val state = chunk.getBlockState(pos)
+                                val state = if (visible == null) chunk.getBlockState(pos) else visible[pos] ?: continue
                                 if (state.isAir) continue
                                 val block = state.block
                                 val idStr = idCache.getOrPut(block) { idString(BuiltInRegistries.BLOCK.getKey(block)) }
@@ -196,6 +197,7 @@ object ScanAreaTool : Tool {
             fun blockLabelAt(x: Int, y: Int, z: Int): String {
                 if (y < minY) return "void"
                 pos.set(x, y, z)
+                if (!agent.worldReader.canSee(pos)) return "out of sight"
                 if (!level.isLoaded(pos)) return "unloaded"
                 val st = level.getBlockState(pos)
                 if (st.isAir) return "air"
@@ -206,7 +208,7 @@ object ScanAreaTool : Tool {
             val overheadCheckTop = radius.coerceAtLeast(6)
             for (dy in 2..overheadCheckTop) {
                 pos.set(origin.x, origin.y + dy, origin.z)
-                if (!level.isLoaded(pos)) break
+                if (!agent.worldReader.canSee(pos) || !level.isLoaded(pos)) break
                 val st = level.getBlockState(pos)
                 if (st.isAir || (st.fluidState.isEmpty && st.getCollisionShape(level, pos).isEmpty)) overheadAir++
                 else break
@@ -232,7 +234,7 @@ object ScanAreaTool : Tool {
                         break
                     }
                     pos.set(nx, ny, nz)
-                    if (!level.isLoaded(pos)) break
+                    if (!agent.worldReader.canSee(pos) || !level.isLoaded(pos)) break
                     val st = level.getBlockState(pos)
                     val path = BuiltInRegistries.BLOCK.getKey(st.block).path
                     if (path == "lava") {
@@ -269,7 +271,8 @@ object ScanAreaTool : Tool {
         val (coords, facing, data) = snapshot
         val (ox, oy, oz) = coords
         val (clearance, blocks) = data
-        return formatScan(ox, oy, oz, facing, radius, filter, blocks, clearance)
+        val scan = formatScan(ox, oy, oz, facing, radius, filter, blocks, clearance)
+        return if (agent.fairPlay) "Visible blocks only. $scan" else scan
     }
 
     internal fun classifyBlock(id: String, hasBlockEntity: Boolean, isFluid: Boolean = false): BlockCategory {

@@ -28,6 +28,7 @@ import org.graalvm.polyglot.proxy.ProxyArray
 import org.graalvm.polyglot.proxy.ProxyExecutable
 import org.graalvm.polyglot.proxy.ProxyObject
 import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
+import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.MineTool
 import org.mindcraftce.mindcraftUnleashed.client.cleanup
 import org.mindcraftce.mindcraftUnleashed.client.compat.currentScreen
 import org.mindcraftce.mindcraftUnleashed.client.platform.OperatorScreen
@@ -130,7 +131,7 @@ object ScriptApi {
             val guard = p.id.takeIf { it.endsWith(ModPack.AUTO_SUFFIX) || it.endsWith(ModPack.STAGING_SUFFIX) }
                 ?.removeSuffix(ModPack.AUTO_SUFFIX)?.removeSuffix(ModPack.STAGING_SUFFIX)
                 ?.let { mod -> BotLayerGuard(mod, PackTrust.readAuto()[mod]) }
-            bindings.putMember("host", HostBinding(p.javaAccess, p.id, guard))
+            if (!rt.agent.fairPlay) bindings.putMember("host", HostBinding(p.javaAccess, p.id, guard))
         }
         put("obtain", ProxyExecutable { a -> SkillsBinding(rt).obtain(a.getOrNull(0)?.asString() ?: "", a.getOrNull(1)?.takeIf { it.fitsInInt() }?.asInt() ?: 1) })
         rt.pack?.let { p ->
@@ -312,8 +313,10 @@ object ScriptApi {
         fun getBlockAt(x: Int, y: Int, z: Int): Any? {
             val level = agent.client.level ?: return null
             val pos = BlockPos(x, y, z)
-            if (level.getBlockState(pos).isAir) return null
-            val info = runBlocking { onMainThread { BlockStates.read(level, pos) } }
+            val info = runBlocking { onMainThread {
+                if (agent.client.level !== level || !agent.worldReader.canSee(pos) || level.getBlockState(pos).isAir) null
+                else BlockStates.read(level, pos)
+            } } ?: return null
             return guest(mapOf("name" to idString(info.id), "x" to x, "y" to y, "z" to z,
                 "properties" to info.properties, "blockEntity" to info.blockEntity?.let { idString(it) }))
         }
@@ -395,12 +398,14 @@ object ScriptApi {
 
         @ScriptAccessible
         fun mine(block: String, count: Int): String = action("skills.mine") {
-            describePath(rt.agent.navigation.mine(block, count), "$count $block")
+            if (rt.agent.fairPlay) MineTool.perform(rt.agent, mapOf("block" to block, "count" to count)).text
+            else describePath(rt.agent.navigation.mine(block, count), "$count $block")
         }
 
         @ScriptAccessible
         fun place(block: String, x: Int, y: Int, z: Int): String = action("skills.place") {
-            if (!rt.agent.inventoryOps.equip(Identifier.parse(block))) "No $block to place"
+            if (!rt.agent.worldReader.canSee(BlockPos(x, y, z))) "Location out of sight"
+            else if (!rt.agent.inventoryOps.equip(Identifier.parse(block))) "No $block to place"
             else if (rt.agent.blockInteraction.placeBlock(BlockPos(x, y, z))) "Placed $block at ($x, $y, $z)"
             else "Couldn't place $block at ($x, $y, $z)"
         }

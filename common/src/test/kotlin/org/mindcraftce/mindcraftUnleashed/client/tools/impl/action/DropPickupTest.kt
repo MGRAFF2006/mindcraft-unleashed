@@ -17,6 +17,13 @@ class DropPickupTest {
     private val pile = BlockPos(4, 65, 6)
 
     @Test
+    fun lostSightSuggestsMovingInsteadOfClaimingTheEntireAreaIsEmpty() {
+        val result = DropPickup.noDrops(64, sightOnly = true)
+        assertEquals(ToolCodes.NOT_FOUND, result.code)
+        assertTrue("in sight" in result.text && "64" !in result.text)
+    }
+
+    @Test
     fun emptyRadiusAndFailedWalkCountAsFailures() {
         val empty = DropPickup.noDrops(1)
         assertFalse(empty.succeeded)

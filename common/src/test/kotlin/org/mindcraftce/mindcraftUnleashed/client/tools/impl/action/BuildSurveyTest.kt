@@ -51,6 +51,18 @@ class BuildSurveyTest {
     }
 
     @Test
+    fun aBuildCannotBeUsedToProbeAnUnseenCell() {
+        val hidden = corner.east()
+        val plan = BuildSurvey(floor, oak, 4,
+            blockAt = { if (it == hidden) error("queried hidden cell") else air },
+            blocksAccess = { false },
+            visible = { it != hidden })
+        assertFalse(plan.ready)
+        assertTrue("out of sight" in plan.report("floor", corner))
+        assertTrue(hidden !in plan.missing && hidden !in plan.conflicts)
+    }
+
+    @Test
     fun unloadedCellsMustNeverCountAsAir() {
         val plan = BuildSurvey(floor, oak, 4, { if (it == corner) null else air }, { false })
         assertFalse(plan.ready)

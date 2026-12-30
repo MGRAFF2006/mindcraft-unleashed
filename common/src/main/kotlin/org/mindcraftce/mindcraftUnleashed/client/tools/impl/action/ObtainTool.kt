@@ -519,6 +519,7 @@ object ObtainTool : TypedTool {
         strategy: AcquisitionStrategy.Farm,
         log: MutableList<String>
     ): String? {
+        if (agent.fairPlay) return "Explore for a field and harvest visible mature ${strategy.blocks.joinToString("/")} crops with mine before retrying."
         if (!agent.navigation.isAvailable) return "farming ${id.path} requires Baritone"
         val planted = strategy.blocks.any {
             agent.worldReader.findBlocksFast(Identifier.parse(it), 1, FARM_SCAN_RADIUS).isNotEmpty()

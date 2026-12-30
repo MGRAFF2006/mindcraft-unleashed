@@ -123,10 +123,12 @@ object InspectNetworkTool : Tool {
         val walk = onMainThread {
             val level = agent.client.level ?: return@onMainThread null
             val pos = BlockPos.MutableBlockPos()
-            if (!level.isLoaded(pos.set(x, y, z))) return@onMainThread "unloaded"
+            pos.set(x, y, z)
+            if (!agent.worldReader.canSee(pos)) return@onMainThread "hidden"
+            if (!level.isLoaded(pos)) return@onMainThread "unloaded"
             walkNetwork(x, y, z, maxNodes, sameModOnly) { cx, cy, cz ->
                 pos.set(cx, cy, cz)
-                if (!level.isLoaded(pos)) return@walkNetwork null
+                if (!agent.worldReader.canSee(pos) || !level.isLoaded(pos)) return@walkNetwork null
                 val state = level.getBlockState(pos)
                 if (state.isAir) return@walkNetwork NetworkCell("air", isAir = true)
                 val id = idString(BuiltInRegistries.BLOCK.getKey(state.block))
@@ -135,6 +137,7 @@ object InspectNetworkTool : Tool {
             }
         } ?: return "Not connected"
 
+        if (walk == "hidden") return "($x, $y, $z) is out of sight"
         if (walk == "unloaded") return "($x, $y, $z) is not loaded"
         return formatNetwork(walk as NetworkWalkResult)
     }

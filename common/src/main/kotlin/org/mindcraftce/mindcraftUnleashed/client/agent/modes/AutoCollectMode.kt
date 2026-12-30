@@ -18,7 +18,7 @@ class AutoCollectMode : Mode {
         val player = agent.client.player ?: return false
         val world = agent.client.level ?: return false
         return world.entitiesForRendering().any {
-            it is ItemEntity && !it.isRemoved && it.distanceToSqr(player) <= 25.0 &&
+            it is ItemEntity && !it.isRemoved && it.distanceToSqr(player) <= 25.0 && agent.worldReader.canSee(it) &&
                 !agent.pickups.recentDump(it.blockPosition(), idString(it.item.itemId)) &&
                 agent.pickups.canApproach(it.blockPosition()) && PickupRoutes.hasRoom(player, it.item)
         }

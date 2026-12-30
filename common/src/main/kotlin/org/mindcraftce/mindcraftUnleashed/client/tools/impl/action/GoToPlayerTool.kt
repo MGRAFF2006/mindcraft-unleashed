@@ -24,7 +24,7 @@ object GoToPlayerTool : TypedTool {
         val world = agent.client.level ?: return ToolResult.failed("Not connected", ToolCodes.NOT_CONNECTED)
 
         val targetPlayer = world.players().find {
-            it.name.string.equals(playerName, ignoreCase = true)
+            it.name.string.equals(playerName, ignoreCase = true) && agent.worldReader.canSee(it)
         } ?: return ToolResult.failed("Player '$playerName' not found nearby", ToolCodes.NOT_FOUND)
 
         val target = targetPlayer.blockPosition()

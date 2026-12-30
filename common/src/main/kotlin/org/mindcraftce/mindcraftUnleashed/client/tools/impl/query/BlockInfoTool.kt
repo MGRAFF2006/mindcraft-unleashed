@@ -21,9 +21,12 @@ object BlockInfoTool : Tool {
 
     override suspend fun execute(agent: Agent, args: Map<String, Any?>): String {
         val (x, y, z) = args.coordsArg() ?: return "Invalid coordinates (need integer x, y, z)"
-        val level = agent.client.level ?: return "Not connected"
-        val pos = BlockPos(x, y, z)
-        if (!level.isLoaded(pos)) return "($x, $y, $z) is not loaded"
-        return "($x, $y, $z): " + onMainThread { BlockStates.read(level, pos) }.describe()
+        return onMainThread {
+            val level = agent.client.level ?: return@onMainThread "Not connected"
+            val pos = BlockPos(x, y, z)
+            if (!agent.worldReader.canSee(pos)) return@onMainThread "($x, $y, $z) is out of sight"
+            if (!level.isLoaded(pos)) return@onMainThread "($x, $y, $z) is not loaded"
+            "($x, $y, $z): " + BlockStates.read(level, pos).describe()
+        }
     }
 }

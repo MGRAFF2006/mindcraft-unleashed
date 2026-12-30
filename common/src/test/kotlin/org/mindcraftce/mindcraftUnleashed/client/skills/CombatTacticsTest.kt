@@ -9,6 +9,30 @@ import org.junit.jupiter.api.Test
 import org.mindcraftce.mindcraftUnleashed.client.skills.CombatTactics.Move
 
 class CombatTacticsTest {
+    @Test fun lostSightCancelsDrawWithoutReleasingAnArrow() {
+        val actions = mutableListOf<String>()
+        fun finish(seen: Boolean) = CombatTactics.finishDraw(seen, { actions += "cancel" }, { actions += "shoot" })
+        finish(false)
+        assertEquals(listOf("cancel"), actions)
+        finish(true)
+        assertEquals(listOf("cancel", "shoot"), actions)
+    }
+
+    @Test
+    fun queuedAimAndUseRequireSightWhenTheClientExecutesThem() {
+        val visible = mutableSetOf("zombie")
+        var actions = 0
+        fun queue(target: String?) = CombatTactics.trackedAction(target, visible::contains) { actions++ }
+        val pending = queue("zombie")
+        visible.clear()
+        assertFalse(pending())
+        assertEquals(0, actions)
+        assertTrue(queue(null)(), "An untargeted throw still works")
+        visible += "zombie"
+        assertTrue(queue("zombie")())
+        assertEquals(2, actions)
+    }
+
     @Test
     fun stationaryMeleeStopsOnLostSightOrReachEvenDuringCooldown() {
         assertEquals(CombatTactics.Stationary.STOP, CombatTactics.stationaryStep(6.0, 2.95, true, 1f))

@@ -1,5 +1,6 @@
 package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
+import kotlinx.coroutines.delay
 import org.mindcraftce.mindcraftUnleashed.core.tools.boolArg
 import org.mindcraftce.mindcraftUnleashed.core.tools.intArg
 import org.mindcraftce.mindcraftUnleashed.core.tools.stringArg
@@ -20,6 +21,7 @@ import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.Combat
 import org.mindcraftce.mindcraftUnleashed.client.skills.FoodPolicy
 import org.mindcraftce.mindcraftUnleashed.client.skills.InventorySnapshot
+import org.mindcraftce.mindcraftUnleashed.client.skills.LOST_SIGHT
 import org.mindcraftce.mindcraftUnleashed.client.skills.PathResult
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolParameter
@@ -104,10 +106,12 @@ object HuntEntityTool : TypedTool {
         return undergroundStop(listOf(entityType), y, surfaceY, progress)
     }
 
-    internal fun undergroundStop(types: List<String>, y: Int, surfaceY: Int, progress: String?): ToolResult? {
-        if (surfaceY - y <= SEARCH_RADIUS || types.isEmpty() ||
+    internal fun undergroundStop(types: List<String>, y: Int, surfaceY: Int?, progress: String?): ToolResult? {
+        // With player sight, use sea level as a rough guide, never query the terrain overhead.
+        if ((surfaceY ?: 63) - y <= SEARCH_RADIUS || types.isEmpty() ||
             types.any { it.lowercase().removePrefix("minecraft:") !in surfaceAnimals }) return null
-        val reason = "No ${types.joinToString("/")} in range at Y=$y. The surface above you is near Y=$surfaceY. " +
+        val hint = if (surfaceY == null) "Look for daylight and open ground." else "The surface above you is near Y=$surfaceY."
+        val reason = "No ${types.joinToString("/")} in range at Y=$y. $hint " +
             "If safe, ascend in stages with goToYLevel and check for open ground before hunting again."
         return if (progress != null) ToolResult.partial("$progress $reason", ToolCodes.INCOMPLETE)
         else ToolResult.blocked(reason, reason, ToolCodes.NOT_FOUND)
@@ -120,7 +124,7 @@ object HuntEntityTool : TypedTool {
             if (agent.client.singleplayerServer?.isPublished != false || world.dimension() != Level.OVERWORLD ||
                 agent.client.gameMode?.playerMode != GameType.SURVIVAL) return@onMainThread null
             val feet = player.blockPosition()
-            val surfaceY = world.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, feet.x, feet.z)
+            val surfaceY = if (agent.fairPlay) null else world.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, feet.x, feet.z)
             undergroundStop(types, feet.y, surfaceY, progress)
         }
 
@@ -147,6 +151,27 @@ object HuntEntityTool : TypedTool {
             "For food, look for livestock in daylight or fish from a safe bank if you have a rod."
         return if (progress == null) ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
         else ToolResult.partial("$progress $reason", ToolCodes.BLOCKED)
+    }
+
+    internal class HuntAttempts {
+        val done = HashSet<Int>()
+        private var lost = 0
+        private var rescanUntilMs = 0L
+
+        // Once combat releases its controls, wait briefly for a fresh sighting before walking on.
+        // Count repeated disappearances even when the same animal keeps coming back into view.
+        fun retryAfterLoss(id: Int, outcome: String, elapsedMs: Long): Boolean {
+            rescanUntilMs = 0
+            if (outcome == LOST_SIGHT) {
+                if (++lost > MAX_LOST) return false
+                rescanUntilMs = elapsedMs + 2_000
+                return true
+            }
+            done += id
+            return outcome.startsWith("Target gone") && ++lost <= MAX_LOST
+        }
+
+        fun waitingForSight(elapsedMs: Long) = elapsedMs < rescanUntilMs
     }
 
     override suspend fun perform(agent: Agent, args: Map<String, Any?>): ToolResult {
@@ -176,8 +201,7 @@ object HuntEntityTool : TypedTool {
         val startPos = player.blockPosition()
         var killed = 0
         var leg = 0
-        val done = HashSet<Int>()
-        var lost = 0
+        val attempts = HuntAttempts()
         val drops = LinkedHashMap<Identifier, Int>()
         fun killedText() = "Hunted $entityType: killed $killed/$count." + dropSummary(drops)
 
@@ -201,27 +225,29 @@ object HuntEntityTool : TypedTool {
                 agent.inventoryOps.bestWeaponScore(), if (killed > 0) killedText() else null)
         }
 
-        fun scan() = huntTarget(agent, entityType, livestock, SEARCH_RADIUS, done, adultsOnly = attack)
+        fun scan() = huntTarget(agent, entityType, livestock, SEARCH_RADIUS, attempts.done, adultsOnly = attack)
         while (true) {
-            val (stop, target) = onMainThread {
+            val (stop, target, approach) = onMainThread {
                 val reason = searchStop()
                 if (reason == null) {
                     val prey = scan()
-                    return@onMainThread (if (prey == null) budgetStop() else null) to prey
+                    // Snapshot the destination in the same tick as the visibility check.
+                    return@onMainThread Triple(if (prey == null) budgetStop() else null, prey,
+                        if (attack) null else prey?.blockPosition())
                 }
                 // Reuse the livestock scan even for a single name so a named or modded mob cannot qualify.
                 val prey = if (reason.code == ToolCodes.BLOCKED) {
                     val species = types.map { it.lowercase().removePrefix("minecraft:") }
-                    huntTarget(agent, entityType, species, SEARCH_RADIUS, done, adultsOnly = true, inReachOnly = true)
+                    huntTarget(agent, entityType, species, SEARCH_RADIUS, attempts.done, adultsOnly = true, inReachOnly = true)
                 } else null
                 val allow = emergencyMeal(reason, player.foodData.foodLevel, prey != null) &&
                     ShelterTool.nearestHostile(agent, LOOT_HOSTILE_CLEARANCE) == null
-                reason to prey.takeIf { allow }
+                Triple(reason, prey.takeIf { allow }, null)
             }
             if (stop != null && target == null) return stop
             if (target != null) {
                 if (!attack) {
-                    val tp = target.blockPosition()
+                    val tp = requireNotNull(approach)
                     val route = agent.navigation.goNearOutcome(tp, 2)
                     if (livestock != null && route.result == PathResult.CANCELLED)
                         return agent.navigation.failureResult(route.result, entityType, route.cause)
@@ -240,7 +266,6 @@ object HuntEntityTool : TypedTool {
                     if (!onMainThread { canSearch() && !target.hasCustomName() })
                         return ToolResult.cancelled("Livestock search interrupted.")
                 }
-                done += target.id
                 val res = if (ranged) {
                     rangedEngage(agent, target, weapon)
                 } else {
@@ -252,10 +277,12 @@ object HuntEntityTool : TypedTool {
                             agent.navigation.maxTravelBlocks)
                     }
                     val outcome = agent.combat.attackUntilDead(target, chase)
-                    if (chase.inReachOnly && (outcome.startsWith("Target out of reach") || outcome == "Attack timed out"))
+                    if (chase.inReachOnly && (outcome.startsWith("Target out of reach") ||
+                            outcome == "Attack timed out" || outcome == LOST_SIGHT))
                         return stop ?: fishStop(outcome, if (killed > 0) killedText() else null)
                     outcome
                 }
+                if (attempts.retryAfterLoss(target.id, res, started.elapsedNow().inWholeMilliseconds)) continue
                 if (res.startsWith("Target killed")) {
                     killed++
                     val hostileClose = onMainThread { ShelterTool.nearestHostile(agent, LOOT_HOSTILE_CLEARANCE) != null }
@@ -277,13 +304,16 @@ object HuntEntityTool : TypedTool {
                     }
                     continue
                 }
-                if (res.startsWith("Target gone") && ++lost <= MAX_LOST) continue
                 val text = "Found $entityType but couldn't kill it ($res)." +
                     (if (killed > 0) " Killed $killed/$count before this." else "") +
                     " It may be unreachable, fleeing, or you need a better weapon."
                 return if (killed > 0) ToolResult.partial(text, ToolCodes.ENGAGE_FAILED) else ToolResult.failed(text, ToolCodes.ENGAGE_FAILED)
             }
 
+            if (attempts.waitingForSight(started.elapsedNow().inWholeMilliseconds)) {
+                delay(100)
+                continue
+            }
             if (leg >= maxLegs) break
             if (!agent.navigation.isAvailable)
                 return ToolResult.failed("No $entityType nearby and searching for more requires Baritone.", ToolCodes.NOT_FOUND)
@@ -339,7 +369,8 @@ object HuntEntityTool : TypedTool {
             .filter { !(adultsOnly && it is Animal && it.isBaby) }
             .filter {
                 if (livestock == null) agent.worldReader.matchesEntity(it, entityType)
-                else it is Animal && livestockDrop(livestock, EntityType.getKey(it.type), it.hasCustomName()) != null
+                else it is Animal && agent.worldReader.canSee(it) &&
+                    livestockDrop(livestock, EntityType.getKey(it.type), it.hasCustomName()) != null
             }
             .filter { !inReachOnly || agent.combat.withinMeleeReach(player, it) }
             .minByOrNull { it.distanceToSqr(player) }

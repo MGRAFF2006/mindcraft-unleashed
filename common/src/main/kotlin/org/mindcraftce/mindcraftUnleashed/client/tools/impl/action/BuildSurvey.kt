@@ -11,16 +11,22 @@ internal class BuildSurvey(
     val have: Int,
     blockAt: (BlockPos) -> Identifier?,
     blocksAccess: (BlockPos) -> Boolean,
+    visible: (BlockPos) -> Boolean = { true },
 ) {
     val missing = linkedSetOf<BlockPos>()
     val conflicts = linkedMapOf<BlockPos, String>()
     var unloaded: BlockPos? = null
         private set
+    private var outOfSight = false
     var matched = 0
         private set
 
     init {
         for (pos in cells) {
+            if (!visible(pos)) {
+                outOfSight = true
+                break
+            }
             when (val id = blockAt(pos)) {
                 null -> unloaded = pos
                 material -> matched++
@@ -30,9 +36,10 @@ internal class BuildSurvey(
         }
     }
 
-    val ready get() = unloaded == null && missing.isNotEmpty() && have >= missing.size
+    val ready get() = !outOfSight && unloaded == null && missing.isNotEmpty() && have >= missing.size
 
     fun report(shape: String, origin: BlockPos): String {
+        if (outOfSight) return "Blocker: Some build cells are out of sight. Move closer or work in smaller sections."
         val name = idString(material)
         val summary = "Verified $matched/${cells.size} $name for $shape at ${origin.xyz()}."
         if (matched == cells.size) return summary

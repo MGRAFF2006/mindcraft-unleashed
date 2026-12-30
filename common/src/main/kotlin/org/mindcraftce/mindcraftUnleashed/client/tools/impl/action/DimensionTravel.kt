@@ -159,7 +159,7 @@ object DimensionTravel {
         val unlit = onMainThread {
             PortalProtection.findUnlitPortal(
                 candidates = nearby,
-                isObsidian = { world.getBlockState(it).`is`(Blocks.OBSIDIAN) },
+                isObsidian = { world.getBlockState(it).`is`(Blocks.OBSIDIAN) && agent.worldReader.canSee(it) },
                 isAir = { world.getBlockState(it).isAir },
             )
         } ?: return null

@@ -47,7 +47,10 @@ internal object ReachableLog {
                 state.block !in settings.blocksToDisallowBreaking.value && state.block !in settings.blocksToAvoidBreaking.value &&
                 world.getBlockState(pos.above()).block !is FallingBlock &&
                 Direction.entries.none { Hazards.isBurnHazard(world, pos.relative(it)) } &&
-                Direction.entries.any { world.getBlockState(pos.relative(it)).`is`(BlockTags.LEAVES) } &&
+                Direction.entries.any {
+                    val leaf = pos.relative(it)
+                    world.getBlockState(leaf).`is`(BlockTags.LEAVES) && agent.worldReader.canSee(leaf)
+                } &&
                 (player.inventory.freeSlot >= 0 || player.inventory.getSlotWithRemainingSpace(state.block.asItem().defaultInstance) >= 0)
         }
         fun visible(pos: BlockPos, face: Face): Boolean {
