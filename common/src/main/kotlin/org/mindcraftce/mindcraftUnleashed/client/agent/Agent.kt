@@ -306,7 +306,7 @@ class Agent(
         override fun deliver(batch: List<Transcript>) = batch.forEach(::onVoiceMessage)
         override fun event(type: String, data: Map<String, Any?>) = onVoiceEvent(type, data)
     })
-    internal val taskLoop = TaskLoop(this)
+    internal val taskLoop = TaskLoop(this).also { it.onWorkerFailure = brain::discardStepFor }
     // start() runs on every join, only tell about saved goals on the first one
     private val firstStart = AtomicBoolean(true)
 
@@ -1353,8 +1353,6 @@ class Agent(
         vision.noteConsumed()
         return vision.toAttachment(frame)
     }
-
-    override fun onWorkerFailure(owner: TaskDirective?) = brain.discardStepFor(owner)
 
     override fun signalTaskComplete(summary: String?) {
         noteActivity()

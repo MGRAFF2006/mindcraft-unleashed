@@ -57,7 +57,7 @@ class TaskLoopTest {
         override val decisions: DecisionService = DecisionService(DecisionConfig(), null, events),
         var directive: TaskDirective? = TaskDirective("collect oak logs")
     ) : TaskHost<ToolSpec> {
-        val loop = TaskLoop(this)
+        val loop = TaskLoop(this).also { it.onWorkerFailure = { owner -> revoked += owner } }
         var script: (Int) -> LlmResponse = { LlmResponse("idle", null, "stop", null) }
         var onTool: (String, Map<String, Any?>) -> String = { name, _ -> "ok: $name" }
         var onTypedTool: ((String, Map<String, Any?>) -> ToolResult)? = null
@@ -72,7 +72,6 @@ class TaskLoopTest {
         val ran = mutableListOf<Pair<String, Map<String, Any?>>>()
         val chats = mutableListOf<String>()
         val revoked = mutableListOf<TaskDirective?>()
-        override fun onWorkerFailure(owner: TaskDirective?) { revoked += owner }
         var completed: String? = null
         var blocker: String? = null
 

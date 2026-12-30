@@ -34,6 +34,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
     private val logger = LoggerFactory.getLogger("MindcraftAgent")
     private val processing = AtomicBoolean(false)
     private val routine = AtomicReference<TaskRoutine?>()
+    internal var onWorkerFailure: (TaskDirective?) -> Unit = {}
 
     internal fun setRoutine(value: TaskRoutine?) {
         routine.getAndSet(value)?.close?.invoke()
@@ -473,7 +474,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
                 else -> "pause"
             }
             // An old turn can finish after a replacement has already staged its own recipe.
-            if (end != "done" && !(end == "budget" && progress)) agent.onWorkerFailure(turnDirective)
+            if (end != "done" && !(end == "budget" && progress)) onWorkerFailure(turnDirective)
             agent.events.emit("turn_end", mapOf(
                 "commands_run" to commandsRun.toString(),
                 "budget" to budget.toString(),
@@ -485,7 +486,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            agent.onWorkerFailure(turnDirective)
+            onWorkerFailure(turnDirective)
             logger.error("Error handling message", e)
             agent.events.emit("error", mapOf(
                 "message" to (e.message ?: "Unknown error"),
@@ -902,7 +903,7 @@ class TaskLoop<T : ToolSpec>(private val agent: TaskHost<T>) {
     private data class ExecutionResult(val result: ToolResult, val explicitGoalProgressed: Boolean = false)
 
     private fun emitToolResult(name: String, result: ToolResult, toolCallId: String?) {
-        if (result.status != ToolStatus.OK) agent.onWorkerFailure(turnDirective)
+        if (result.status != ToolStatus.OK) onWorkerFailure(turnDirective)
         agent.events.emit("tool_result", mapOf(
             "tool_name" to name,
             "result" to result.text,
