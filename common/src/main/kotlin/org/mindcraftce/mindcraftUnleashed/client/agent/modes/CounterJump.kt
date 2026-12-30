@@ -14,6 +14,11 @@ internal class CounterJump {
     private var afterHit = false
     private var launchTick: Int? = null
     private var origin: Vec3? = null
+    private var selected = -1
+    private var weapon: Any? = null
+
+    // Swapping away is manual takeover, not evidence that the landing spot is dangerous.
+    fun stillArmed(slot: Int, item: Any): Boolean = slot == selected && item === weapon
 
     fun struck(grounded: Boolean, targetGrounded: Boolean, levelDifference: Double) {
         afterHit = grounded && targetGrounded && abs(levelDifference) <= 0.25
@@ -34,7 +39,9 @@ internal class CounterJump {
             distance in 1.7..2.9 && level
     }
 
-    fun launched(tick: Int, pos: Vec3) {
+    fun launched(tick: Int, pos: Vec3, slot: Int, item: Any) {
+        selected = slot
+        weapon = item
         origin = pos
         launchTick = tick
         afterHit = false
@@ -53,12 +60,14 @@ internal class CounterJump {
     }
 }
 
-internal fun LocalPlayer.canJumpAttack(): Boolean =
+internal fun LocalPlayer.safeJumpMotion(): Boolean =
     !isPassenger && !isMobilityRestricted && !onClimbable() &&
         !isInWater && !isInLava && !isOnFire && !isFallFlying && !abilities.flying &&
         !hasEffect(MobEffects.JUMP_BOOST) && !hasEffect(MobEffects.LEVITATION) &&
-        !hasEffect(MobEffects.SLOW_FALLING) && hurtTime == 0 &&
-        (mainHandItem.`is`(ItemTags.SWORDS) || mainHandItem.`is`(ItemTags.AXES))
+        !hasEffect(MobEffects.SLOW_FALLING) && hurtTime == 0
+
+internal fun LocalPlayer.jumpWeapon() =
+    mainHandItem.`is`(ItemTags.SWORDS) || mainHandItem.`is`(ItemTags.AXES)
 
 internal fun clearLanding(safeColumn: (Int, Int) -> Boolean): Boolean {
     for (dx in -1..1) for (dz in -1..1) if (!safeColumn(dx, dz)) return false

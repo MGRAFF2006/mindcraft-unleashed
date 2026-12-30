@@ -223,7 +223,7 @@ class SelfDefenseMode : Mode {
     private fun safeCounter(
         player: LocalPlayer, world: ClientLevel, target: Mob, unarmed: Boolean, launch: Vec3?,
     ): Boolean {
-        if (!player.onGround() && (launch == null || !player.canJumpAttack() || !world.clearCounterSpace(launch)))
+        if (!player.onGround() && (launch == null || !player.safeJumpMotion() || !world.clearCounterSpace(launch)))
             return false
         if (target.hasCustomName() || target.isOnFire || abs(target.y - player.y) > 1.5 ||
             player.isInWater || player.isOnFire || player.isInLava || Hazards.unsafeAhead(
@@ -269,12 +269,14 @@ class SelfDefenseMode : Mode {
                     !keys.keyUse.isDown && !keys.keyAttack.isDown && !keys.keyUp.isDown && !keys.keyDown.isDown &&
                     !keys.keyLeft.isDown && !keys.keyRight.isDown && !keys.keyJump.isDown &&
                     !keys.keyShift.isDown && !keys.keySprint.isDown && !player.isShiftKeyDown &&
-                    (launch == null || (agent.playerHabits.enabled && !player.isSprinting))
+                    (launch == null || (agent.playerHabits.enabled && !player.isSprinting && player.jumpWeapon() &&
+                        jump.stillArmed(player.inventory.selectedSlot, player.mainHandItem.item)))
                 val lock = agent.inventoryOps.autoEquipLock
                 if (ready() && lock.tryLock()) {
                     try {
                         val best = agent.inventoryOps.findBestWeaponSlot()
                         if (best != null && best != player.inventory.selectedSlot) {
+                            if (launch != null) return@onMainThread scan
                             agent.inventoryOps.selectIfReady(player.inventory.getItem(best).itemId, ::ready)
                         } else if (ready() && agent.combat.withinMeleeReach(player, target)) {
                             val mob = scan.seen[scan.response.target]
@@ -294,10 +296,10 @@ class SelfDefenseMode : Mode {
                                     mob.distance, target.y - player.y, player.health >= 16f && player.foodData.foodLevel > FoodPolicy.HUNGRY,
                                     scan.isolatedAndUnarmed, agent.playerHabits.enabled, target.onGround(),
                                 ) && tick < 85 && agent.navigation.canTrack(target) &&
-                                player.onGround() && player.canJumpAttack() && !player.isSprinting &&
+                                player.onGround() && player.safeJumpMotion() && player.jumpWeapon() && !player.isSprinting &&
                                 player.deltaMovement.horizontalDistanceSqr() < 0.001 &&
                                 world.clearCounterSpace(player.position()) && ready()) {
-                                jump.launched(player.tickCount, player.position())
+                                jump.launched(player.tickCount, player.position(), player.inventory.selectedSlot, player.mainHandItem.item)
                                 player.jumpFromGround()
                             }
                         }

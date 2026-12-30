@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test
 class CounterJumpTest {
     private val start = Vec3(0.5, 65.0, -0.5)
     private val jump = CounterJump()
+    private val sword = Any()
 
     private fun allowed(
         elapsed: Int = 4, period: Float = 12.5f, type: String = "zombie", distance: Double = 2.4,
@@ -69,7 +70,7 @@ class CounterJumpTest {
     @Test fun onlyOurOwnJumpCanExcuseBeingAirborne() {
         val high = start.add(0.0, 1.25, 0.0)
         assertNull(jump.airborneOrigin(1, high, false))
-        jump.launched(4, start)
+        jump.launched(4, start, 2, sword)
         assertNull(jump.airborneOrigin(4, start, true))
         assertEquals(start, jump.airborneOrigin(10, high, false))
         assertEquals(start, jump.airborneOrigin(13, high.add(0.0, -0.3, 0.0), false))
@@ -79,13 +80,21 @@ class CounterJumpTest {
         assertFalse(allowed(16, 25f))
     }
 
+    @Test fun switchingItemsDisablesTheSwingButDoesNotRevokeSafeFlight() {
+        jump.launched(4, start, 2, sword)
+        assertTrue(jump.stillArmed(2, sword))
+        assertFalse(jump.stillArmed(3, sword))
+        assertFalse(jump.stillArmed(2, Any()))
+        assertEquals(start, jump.airborneOrigin(9, start.add(0.0, 1.1, 0.0), false))
+    }
+
     @Test fun knockbackFallsAndTimeoutRetireTheException() {
         for (offset in listOf(Vec3(0.3, 0.4, 0.3), Vec3(0.0, -0.1, 0.0), Vec3(0.0, 1.6, 0.0))) {
-            jump.launched(4, start)
+            jump.launched(4, start, 2, sword)
             assertNull(jump.airborneOrigin(9, start.add(offset), false))
             assertNull(jump.airborneOrigin(10, start, false))
         }
-        jump.launched(4, start)
+        jump.launched(4, start, 2, sword)
         assertNull(jump.airborneOrigin(18, start, false))
     }
 }
