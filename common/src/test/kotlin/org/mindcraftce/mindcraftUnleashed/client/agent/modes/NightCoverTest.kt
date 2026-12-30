@@ -14,6 +14,12 @@ class NightCoverTest {
     private val exposed = NightContext(false, false, timeOfDay = 15_000, busy = true)
     private val feet = BlockPos(-92, 67, 10)
 
+    @Test fun aGapBetweenActionsIsNotAnIdlePlanningWait() {
+        assertFalse(NightCover.idleGap(3000, null))
+        assertFalse(NightCover.idleGap(3000, 2500))
+        assertTrue(NightCover.idleGap(3000, 1000))
+    }
+
     @Test fun anOutstandingModelReplyDoesNotPreventCover() {
         assertTrue(NightCover.vulnerable(exposed, 15, idle = true))
         assertTrue(NightCover.vulnerable(exposed.copy(openSky = false), 13, idle = true))
@@ -28,8 +34,12 @@ class NightCoverTest {
 
     @Test fun twoPlanksCanSealAPocketButCannotBuildOpenGroundWalls() {
         val surface = { p: BlockPos -> if (p.y < feet.y) Cell.SOLID else Cell.AIR }
-        val pocket = ShelterPlanner.plan(feet, surface, 2) as ShelterPlanner.Plan.Pocket
-        assertEquals(1, pocket.seal.size)
+        val pocket = ShelterPlanner.quick(feet, surface, 2, false, -64, true) as ShelterPlanner.Plan.Pocket
+        assertEquals(feet.below(2), pocket.stand)
+        assertEquals(2, pocket.seal.size)
+        assertEquals(feet, pocket.seal.last())
+        assertNull(ShelterPlanner.quick(feet, surface, 1, false, -64, true))
+        assertTrue(ShelterPlanner.quick(feet, surface, 0, true, -64, true) is ShelterPlanner.Plan.Pocket)
         assertNull(ShelterPlanner.plan(feet, surface, 2, allowDig = false))
         assertNull(ShelterPlanner.plan(feet, { if (it == feet.below(3)) Cell.FLUID else surface(it) }, 2))
         assertTrue(ShelterPlanner.plan(feet, surface, 0, drops = { true }) is ShelterPlanner.Plan.Pocket)
@@ -37,6 +47,23 @@ class NightCoverTest {
         assertTrue(ShelterTool.expendable("dirt"))
         for (rare in listOf("diamond_block", "obsidian", "crafting_table", "bookshelf", "sand"))
             assertFalse(ShelterTool.expendable(rare))
+    }
+
+    @Test fun roofNeedsAnAnchorAndEveryStepHasSupport() {
+        val surface = { p: BlockPos -> if (p.y < feet.y) Cell.HARD else Cell.AIR }
+        fun plan(n: Int) = ShelterPlanner.quick(feet, surface, n, false, -64, false)
+        assertNull(plan(9))
+        val walls = plan(10) as ShelterPlanner.Plan.Walls
+        val placed = mutableSetOf<BlockPos>()
+        for (next in walls.place) {
+            assertTrue(net.minecraft.core.Direction.entries.any { dir ->
+                val adjacent = next.relative(dir)
+                adjacent in placed || surface(adjacent) == Cell.HARD
+            })
+            placed.add(next)
+        }
+        assertEquals(feet.above(2), walls.place.last())
+        assertTrue(ShelterPlanner.enclosed(feet) { if (it in placed) Cell.SOLID else surface(it) })
     }
 
     @Test fun aFailedAttemptNeedsANewSiteOrNewMaterials() {

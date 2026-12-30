@@ -34,6 +34,25 @@ import org.mindcraftce.mindcraftUnleashed.core.agent.TaskRoutine
 import org.mindcraftce.mindcraftUnleashed.core.agent.WorldPos
 import kotlin.math.abs
 
+// Baritone can set the game's key flags while pathing. Check bound physical controls
+// during travel so our own walking does not look like the player taking over.
+internal fun Agent.physicalInput(): Boolean {
+    val window = client.window
+    val k = client.options
+    return (listOf(k.keyUp, k.keyDown, k.keyLeft, k.keyRight, k.keyJump, k.keySprint, k.keyShift,
+        k.keyUse, k.keyAttack, k.keyDrop, k.keySwapOffhand, k.keyPickItem, k.keyInventory) + k.keyHotbarSlots)
+        .any { mapping ->
+            if (mapping.isUnbound) return@any false
+            val key = InputConstants.getKey(mapping.saveString())
+            when (key.type) {
+                InputConstants.Type.KEYSYM -> InputConstants.isKeyDown(window, key.value)
+                InputConstants.Type.MOUSE -> GLFW.glfwGetMouseButton(window.handle(), key.value) == GLFW.GLFW_PRESS
+                else -> mapping.isDown
+            }
+        }
+}
+
+
 /** Hold the risk assessment from spawn even when the last few steps look flat. */
 internal data class ReturnRisk(val combat: Boolean, val digging: Boolean, val avoid: Boolean) {
     companion object {
@@ -207,7 +226,7 @@ internal class RecoveryTrip(
             }
             val context = currentCoroutineContext()
             fun ready() = context.isActive && agent.deathWatcher.activeTrip() === this@RecoveryTrip &&
-                beforeAction(delegate.name, args) == null && !physicalInput()
+                beforeAction(delegate.name, args) == null && !agent.physicalInput()
             // Never use the fallback walker. It writes movement keys and releases them on exit.
             return when (delegate.name) {
                 "goToBlock" -> GoToBlockTool.approach(agent, args, ::ready)
@@ -237,29 +256,11 @@ internal class RecoveryTrip(
         return null
     }
 
-    // Baritone can set the game's key flags while pathing. Check bound physical controls
-    // during travel so our own walking does not look like the player taking over.
-    private fun physicalInput(): Boolean {
-        val window = agent.client.window
-        val k = agent.client.options
-        return (listOf(k.keyUp, k.keyDown, k.keyLeft, k.keyRight, k.keyJump, k.keySprint, k.keyShift,
-            k.keyUse, k.keyAttack, k.keyDrop, k.keySwapOffhand, k.keyPickItem, k.keyInventory) + k.keyHotbarSlots)
-            .any { mapping ->
-                if (mapping.isUnbound) return@any false
-                val key = InputConstants.getKey(mapping.saveString())
-                when (key.type) {
-                    InputConstants.Type.KEYSYM -> InputConstants.isKeyDown(window, key.value)
-                    InputConstants.Type.MOUSE -> GLFW.glfwGetMouseButton(window.handle(), key.value) == GLFW.GLFW_PRESS
-                    else -> mapping.isDown
-                }
-            }
-    }
-
     fun tick() {
         if (!leftSpawn || agent.actionManager.currentAction !in setOf("goToBlock", "collect")) return
         if (distance() <= 10.0 && player.tickCount % 3 == 0) observeDrops()
         val reason = when {
-            agent.client.currentScreen() != null || player.containerMenu !== player.inventoryMenu || physicalInput() ->
+            agent.client.currentScreen() != null || player.containerMenu !== player.inventoryMenu || agent.physicalInput() ->
                 "Manual control during recovery."
             !risk.combat && night() && kit(null) != null -> "Conditions changed. Equip protection before continuing."
             else -> unsafe() ?: return

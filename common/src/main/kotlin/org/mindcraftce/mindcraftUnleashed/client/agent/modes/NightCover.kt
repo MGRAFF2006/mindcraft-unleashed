@@ -4,6 +4,8 @@ import net.minecraft.core.BlockPos
 
 /** Planning isn't protection. Take an idle gap to get under cover before the next attack. */
 internal object NightCover {
+    fun idleGap(now: Long, since: Long?) = since != null && now - since >= 2_000L
+
     fun vulnerable(ctx: NightContext, skyLight: Int, idle: Boolean): Boolean {
         // Leaves above the player's head don't turn an exposed forest into a safe building.
         val outside = ctx.openSky || skyLight >= 12

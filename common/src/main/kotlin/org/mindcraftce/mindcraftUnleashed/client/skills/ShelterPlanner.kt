@@ -67,6 +67,38 @@ internal object ShelterPlanner {
         return wallCells(feet, cell)?.takeIf { it.size <= blocks }?.let { Plan.Walls(it) }
     }
 
+    /** A quick shelter needs a real face to place its roof against. Limit the
+     * emergency dig to two soft blocks, leaving only one step before it can be sealed. */
+    fun quick(
+        feet: BlockPos, cell: (BlockPos) -> Cell, stock: Int, canCollect: Boolean, minY: Int, dig: Boolean,
+    ): Plan? {
+        fun cap(at: BlockPos, available: Int, placed: List<BlockPos> = emptyList()): List<BlockPos>? {
+            if (cell(at) != Cell.AIR || available < 1) return null
+            val sides = SIDES.map { at.relative(it) }
+            if (sides.any { wall(cell(it)) } || roof(cell(at.above()))) return listOf(at)
+            if (available < 2) return null
+            val support = sides.firstOrNull { cell(it) == Cell.AIR && (it.below() in placed || wall(cell(it.below()))) } ?: return null
+            return listOf(support, at)
+        }
+        val plan = plan(feet, cell, stock, { canCollect }, minY, allowDig = dig)
+        if (plan is Plan.Pocket && plan.kind == "hillside" &&
+            cell(feet) == Cell.AIR && cell(feet.above()) == Cell.AIR) return plan
+        val stand = feet.below(2)
+        val soil = listOf(feet.below(), stand)
+        if (dig && stand.y > minY && wall(cell(stand.below())) &&
+            soil.all { pos -> cell(pos) == Cell.SOLID && SIDES.all { wall(cell(pos.relative(it))) } }) {
+            val seal = cap(feet, stock + if (canCollect) 2 else 0)
+            if (seal != null) return Plan.Pocket("shallow", soil, stand, seal)
+        }
+        val walls = wallCells(feet, cell) ?: return null
+        if (walls.isEmpty()) return null
+        val top = feet.above(2)
+        if (top !in walls) return walls.takeIf { it.size <= stock }?.let { Plan.Walls(it) }
+        val sides = walls - top
+        val cap = cap(top, stock - sides.size, sides) ?: return null
+        return Plan.Walls(sides + cap)
+    }
+
     fun wallsNeeded(feet: BlockPos, cell: (BlockPos) -> Cell): Int? = wallCells(feet, cell)?.size
 
     private fun wallCells(feet: BlockPos, cell: (BlockPos) -> Cell): List<BlockPos>? {
