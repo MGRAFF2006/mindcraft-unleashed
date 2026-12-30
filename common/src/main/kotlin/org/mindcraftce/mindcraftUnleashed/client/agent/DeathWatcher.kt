@@ -40,7 +40,7 @@ class DeathWatcher(private val agent: Agent) {
     private var wasDead = false
     @Volatile private var respawning = false
     @Volatile private var request = Any()
-    @Volatile private var causeKey: Pair<Long, String>? = null
+    private data class Cause(val parsed: ParsedDeath, val key: String = "")
 
     internal fun revokePending() { request = Any() }
 
@@ -49,7 +49,7 @@ class DeathWatcher(private val agent: Agent) {
     private var snapshotTicks = 0
 
     // latest death broadcast, can come a bit before or after health hits 0
-    @Volatile private var lastOwnDeath: Pair<Long, ParsedDeath>? = null
+    @Volatile private var lastOwnDeath: Pair<Long, Cause>? = null
 
     internal class Recovery(val death: DeathRecord, val directive: TaskDirective, val deadlineAt: Long) {
         fun owns(record: DeathRecord, current: TaskDirective?) = death === record && directive === current
@@ -135,9 +135,7 @@ class DeathWatcher(private val agent: Agent) {
 
     fun onSystemMessage(raw: String, component: Component?) {
         val parsed = component?.let(::parseComponent) ?: DeathMessages.fromText(raw, selfNames()) ?: return
-        val at = System.currentTimeMillis()
-        causeKey = (component?.contents as? TranslatableContents)?.let { at to it.key }
-        lastOwnDeath = at to parsed
+        lastOwnDeath = System.currentTimeMillis() to Cause(parsed, deathKey(component))
     }
 
     private class PendingDeath(
@@ -151,7 +149,7 @@ class DeathWatcher(private val agent: Agent) {
         try {
             if (!death.local) agent.actionManager.interrupt()
 
-            val parsed = awaitCause(death.at)
+            val (parsed, key) = awaitCause(death.at)
             val players = client.level?.players()?.map { it.name.string }?.toSet().orEmpty()
             val where = "(${death.x}, ${death.y}, ${death.z})"
             BrainEventBus.emit("death", mapOf(
@@ -202,7 +200,6 @@ class DeathWatcher(private val agent: Agent) {
                 return
             }
             if (death.local) {
-                val key = causeKey?.takeIf { it.first >= death.at - CAUSE_WINDOW_MS }?.second.orEmpty()
                 onMainThread {
                     if (death.token !== request || death.generation != agent.brain.currentGeneration() ||
                         death.goal == null || agent.goalManager.getActiveGoal() !== death.goal ||
@@ -388,21 +385,25 @@ class DeathWatcher(private val agent: Agent) {
         dimension = death.dimension, timeOfDay = death.timeOfDay, doing = death.doing, itemsLost = lost,
     )
 
-    private suspend fun awaitCause(deathAt: Long): ParsedDeath {
+    private suspend fun awaitCause(deathAt: Long): Cause {
         fun fresh() = lastOwnDeath?.takeIf { it.first >= deathAt - CAUSE_WINDOW_MS }?.second
         awaitUntil(CAUSE_WINDOW_MS, intervalMs = 100) { fresh() != null }
-        fresh()?.let { return it }
-        onMainThread { deathScreenCause() }?.let { return it }
-        val tracker = runCatching { client.player?.combatTracker?.deathMessage?.string?.trim() }.getOrNull()
-        return ParsedDeath(tracker?.takeIf { it.isNotBlank() } ?: "unknown cause")
+        val broadcast = fresh()
+        if (broadcast != null && broadcast.key.isNotBlank()) return broadcast
+        return onMainThread {
+            val fallback = deathScreenCause() ?: runCatching { client.player?.combatTracker?.deathMessage }.getOrNull()
+            val parsed = broadcast?.parsed ?: fallback?.let(::parseComponent)
+                ?: fallback?.let { DeathMessages.fromText(it.string, selfNames()) }
+                ?: ParsedDeath(fallback?.string?.trim()?.takeIf(String::isNotEmpty) ?: "unknown cause")
+            Cause(parsed, deathKey(fallback))
+        }
     }
 
     // causeOfDeath is private, 26.x is unobfuscated so the field name is stable
-    private fun deathScreenCause(): ParsedDeath? = runCatching {
+    private fun deathScreenCause(): Component? = runCatching {
         val screen = client.currentScreen() as? DeathScreen ?: return null
         val field = DeathScreen::class.java.getDeclaredField("causeOfDeath").apply { isAccessible = true }
-        val component = field.get(screen) as? Component ?: return null
-        parseComponent(component) ?: DeathMessages.fromText(component.string, selfNames())
+        field.get(screen) as? Component
     }.getOrNull()
 
     private fun parseComponent(component: Component): ParsedDeath? {
@@ -420,7 +421,6 @@ class DeathWatcher(private val agent: Agent) {
     fun reset() {
         revokePending()
         trip = null
-        causeKey = null
         lastOwnDeath = null
         recovery = null
     }
@@ -430,6 +430,9 @@ class DeathWatcher(private val agent: Agent) {
     }
 
     companion object {
+        internal fun deathKey(component: Component?): String =
+            (component?.contents as? TranslatableContents)?.key?.takeIf { it.startsWith("death.") }.orEmpty()
+
         private const val CAUSE_WINDOW_MS = 2_000L
 
         // Preserve the ordinary recovery path for goal-less tasks. A deliberate pause

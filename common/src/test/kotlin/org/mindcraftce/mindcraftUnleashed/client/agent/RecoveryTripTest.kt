@@ -53,6 +53,16 @@ class RecoveryTripTest {
         assertTrue(ReturnRisk.assess(surface, spawn, "death.attack.inWall", false).digging)
     }
 
+    @Test fun translatedDeathScreenRetainsTheHazardWhenThereWasNoChatBroadcast() {
+        val localized = surface.copy(cause = "Spieler ging in Flammen auf")
+        fun risk(key: String) = ReturnRisk.assess(localized, spawn,
+            DeathWatcher.deathKey(net.minecraft.network.chat.Component.translatable(key)), false)
+        assertTrue(risk("death.attack.inFire").avoid)
+        assertTrue(risk("death.attack.drown").avoid)
+        assertTrue(risk("death.attack.inWall").digging)
+        assertTrue(ReturnRisk.assess(surface.copy(cause = "went up in flames"), spawn, "", false).avoid)
+    }
+
     @Test fun daylightMobKillsAndNightTripsRequireProtection() {
         assertTrue(ReturnRisk.assess(surface.copy(killedByMob = true), spawn, "", false).combat)
         assertTrue(ReturnRisk.assess(surface, spawn, "", true).combat)

@@ -36,7 +36,7 @@ internal data class ReturnRisk(val combat: Boolean, val digging: Boolean, val av
             val cause = "$key ${death.cause}".lowercase()
             val depth = spawn.y - death.y
             val avoid = listOf("lava", "infire", "onfire", "outofworld", "fell out of", "burned", "drown",
-                "fell into the void").any { it in cause }
+                "went up in flames", "fell into the void").any { it in cause }
             val trapped = "inwall" in cause || "suffocat" in cause || "cramming" in cause
             val blast = "explosion" in cause || "blew up" in cause
             return ReturnRisk(blast || death.killedByMob || night || death.killer != null || depth >= 24,
@@ -139,7 +139,8 @@ internal class RecoveryTrip(
             val record = agent.memoryBank.world.containerAt(WorldPos(p.x, p.y, p.z, here.dimension)) ?: return@filter false
             ReturnRisk.usableCache(entry, here, agent.expeditionBank.confirmedChest(agent, record)) &&
                 agent.worldReader.inSight(p)
-        }.minByOrNull { it.pos.distSqr(player.blockPosition()) }
+        }.sortedBy { it.pos.distSqr(player.blockPosition()) }
+            .firstOrNull { entry -> entry.counts.isNotEmpty() && kit(entry) is Call }
     }
 
     private fun kit(cache: ContainerMemory.Entry?): RoutineStep? {
