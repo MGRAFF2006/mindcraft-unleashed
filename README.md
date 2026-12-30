@@ -1,7 +1,26 @@
-> [!NOTE]
-> **Control Deck fork** · [Planning threads, screenshots and installation](docs/control-deck/README.md)
->
-> The upstream downloads below contain the original dashboard. Build this fork for the redesigned Control Deck.
+# Mindcraft Unleashed · Control Deck
+
+[**Download preview 1 for Fabric 26.1.2**](https://github.com/MGRAFF2006/mindcraft-unleashed/releases/tag/control-deck-preview.1) · [Screenshots and controls](docs/control-deck/README.md) · [Upstream project](https://github.com/mindcraft-ce/mindcraft-unleashed)
+
+Give a Minecraft player a goal in plain language. The model decides what to do when the plan needs to change. Local routines handle familiar work such as preparing the hotbar, lighting a tunnel and crafting several pieces of equipment at one table.
+
+### Try an iron pickaxe
+
+1. Use a separate Fabric instance with a disposable singleplayer world. Follow the [preview installation steps](https://github.com/MGRAFF2006/mindcraft-unleashed/releases/tag/control-deck-preview.1) for the dependencies. Use one main JAR. This fork shares the upstream mod ID.
+2. Before launch, save the [example configuration](docs/control-deck/mindcraft.example.json) as `config/mindcraft.json`. Set `llm.model` to an installed, tool-capable Ollama model and start Ollama. The example disables auto-connect and the HTTP dashboard. **The agent controls your player in any world you join with this instance.** Keep it off multiplayer.
+3. Join the test world in survival. Press **F7**, type `Obtain an iron_pickaxe`, choose **Review goal**, then **Run goal**. Watch the inventory and use **Stop** to interrupt. Opening the panel leaves the game running.
+
+The preview uses world scanners and can find buried ore. It can also lose items or die. Reliable food supply, recovery after death and the transition from crafting to enchanting are still open problems.
+
+### How to compare runs
+
+Start each trial with an empty inventory on the same set of fresh seeds. Record the build, model, hardware, difficulty, observation rules and time limit. Check the inventory at each milestone. Count deaths, interventions and model calls, including failed attempts. Report the fraction of trials completed and the time to each milestone. For enchanted equipment, check all nine pieces for enchantments before calling the run complete.
+
+---
+
+## Original Mindcraft Unleashed documentation
+
+The following downloads, hosted services and compatibility tables refer to [Mindcraft CE’s upstream builds](https://github.com/mindcraft-ce/mindcraft-unleashed). The preview above is an independent fork.
 
 <div align="center">
 
