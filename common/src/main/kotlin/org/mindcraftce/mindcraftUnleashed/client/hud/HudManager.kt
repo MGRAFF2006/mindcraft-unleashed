@@ -3,13 +3,15 @@ package org.mindcraftce.mindcraftUnleashed.client.hud
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.screens.ChatScreen
+import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.compat.currentScreen
 import org.mindcraftce.mindcraftUnleashed.client.compat.isHudHidden
 import org.mindcraftce.mindcraftUnleashed.client.hud.modules.*
 import org.mindcraftce.mindcraftUnleashed.client.platform.ClientHooks
+import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
 
 object HudManager {
-    @Volatile var visible: Boolean = true
+    internal val display = HudDisplay()
     private var registered = false
 
     private var feed = HudFeed()
@@ -37,16 +39,27 @@ object HudManager {
         if (registered) feed.subscribe()
     }
 
+    internal fun actionText(agent: Agent) = actionLabel(
+        agent.currentAction, agent.currentActionAgeMs,
+        BrainEventBus.isPaused.get(), agent.isProcessing || feed.brainBusy,
+    )
+
     internal fun render(ctx: GuiGraphicsExtractor) {
-        if (!visible) return
+        if (display.mode == HudMode.HIDDEN) return
         val client = Minecraft.getInstance()
         if (client.isHudHidden()) return
         val agent = ClientHooks.agent ?: return
 
         val now = System.currentTimeMillis()
         val p = Painter(ctx, client.font, now)
-        val s = HudState(agent, client, feed, now)
         val w = ctx.guiWidth()
+        if (display.mode == HudMode.COMPACT) {
+            val bottom = drawCompact(p, agent, MARGIN)
+            AlertLayer.renderCompact(p, feed, MARGIN, bottom + GAP)
+            return
+        }
+
+        val s = HudState(agent, client, feed, now)
         val h = ctx.guiHeight()
 
         val byDock = HashMap<Dock, MutableList<Panel>>()

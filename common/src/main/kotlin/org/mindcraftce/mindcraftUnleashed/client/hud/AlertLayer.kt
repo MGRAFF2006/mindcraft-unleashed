@@ -5,11 +5,22 @@ object AlertLayer {
     private const val SLIDE = 200L
     private const val FADE = 800L
 
+    private fun recent(feed: HudFeed, now: Long, includeRoutine: Boolean) =
+        feed.alertsSnapshot(includeRoutine).filter { now - it.time in 0..LIFETIME }.takeLast(4)
+
+    fun renderCompact(p: Painter, feed: HudFeed, left: Int, top: Int) {
+        var y = top
+        for (a in recent(feed, p.now, includeRoutine = false)) {
+            val text = p.singleLine("${a.title}  ${a.text}", minOf(240, p.ctx.guiWidth() - left * 2 - 12))
+            p.fill(left, y, left + p.width(text) + 12, y + p.lineH + 6, 0xD0141817.toInt())
+            p.text(text, left + 6, y + 3, a.color)
+            y += p.lineH + 8
+        }
+    }
+
     fun render(p: Painter, s: HudState, screenW: Int) {
-        val alerts = s.feed.alertsSnapshot().filter { s.now - it.time in 0..LIFETIME }
-        if (alerts.isEmpty()) return
         var y = 3
-        for (a in alerts.takeLast(4)) {
+        for (a in recent(s.feed, s.now, includeRoutine = true)) {
             val age = s.now - a.time
             val slideT = (age.toFloat() / SLIDE).coerceIn(0f, 1f)
             val fadeT = ((LIFETIME - age).toFloat() / FADE).coerceIn(0f, 1f)

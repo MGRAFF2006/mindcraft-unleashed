@@ -3,6 +3,7 @@ package org.mindcraftce.mindcraftUnleashed.client.platform
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphicsExtractor
 import net.minecraft.client.gui.components.Button
+import net.minecraft.client.gui.components.CycleButton
 import net.minecraft.client.gui.components.MultiLineEditBox
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.network.chat.Component
@@ -10,8 +11,11 @@ import org.mindcraftce.mindcraftUnleashed.client.agent.Agent
 import org.mindcraftce.mindcraftUnleashed.client.agent.OperatorSession
 import org.mindcraftce.mindcraftUnleashed.client.compat.currentScreen
 import org.mindcraftce.mindcraftUnleashed.client.compat.showScreen
+import org.mindcraftce.mindcraftUnleashed.client.hud.HudManager
+import org.mindcraftce.mindcraftUnleashed.client.hud.HudMode
 import org.mindcraftce.mindcraftUnleashed.client.hud.HudTheme
 import org.mindcraftce.mindcraftUnleashed.client.hud.Painter
+import org.mindcraftce.mindcraftUnleashed.client.hud.singleLine
 
 /** A private editor. No chat messages, commands or HTTP requests. */
 internal class OperatorScreen private constructor(
@@ -41,7 +45,7 @@ internal class OperatorScreen private constructor(
     }
 
     private val panelWidth get() = minOf(width - 16, 404)
-    private val panelHeight get() = minOf(height - 16, 282)
+    private val panelHeight get() = minOf(height - 16, 248)
     private val left get() = (width - panelWidth) / 2 + 10
     private val top get() = (height - panelHeight) / 2
     private val innerWidth get() = panelWidth - 20
@@ -59,20 +63,20 @@ internal class OperatorScreen private constructor(
 
     override fun init() {
         editor = addRenderableWidget(MultiLineEditBox.builder()
-            .setX(left).setY(top + 74)
-            .setPlaceholder(Component.literal("What should the agent do?"))
+            .setX(left).setY(top + 84)
+            .setPlaceholder(Component.literal("Describe the goal…"))
             .setShowDecorations(false)
-            .build(font, innerWidth, panelHeight - 174, Component.literal("Private goal")))
+            .build(font, innerWidth, panelHeight - 164, Component.literal("Private goal")))
         editor.setCharacterLimit(OperatorSession.MAX_GOAL_LENGTH)
         editor.value = draft
 
         val half = (innerWidth - 4) / 2
-        review = button("Review goal", left, bottom - 94, half) {
+        review = button("Review goal", left, bottom - 55, half) {
             reviewed = draft.trim()
-            feedback = "Run goal will replace the current task. Edit to revise."
+            feedback = "Run goal replaces the current task. Edit to revise."
             updateButtons()
         }
-        run = button("Run goal", left + half + 4, bottom - 94, half) {
+        run = button("Run goal", left + half + 4, bottom - 55, half) {
             val goal = reviewed ?: return@button
             if (goal != draft.trim() || goal.length !in 1..OperatorSession.MAX_GOAL_LENGTH) return@button
             val error = agent.operator.goalError(scope)
@@ -82,7 +86,7 @@ internal class OperatorScreen private constructor(
             }
             agent.operator.runGoal(goal)
             editor.value = ""
-            feedback = "Goal sent to the agent."
+            feedback = "Goal sent."
         }
         editor.setValueListener {
             draft = it
@@ -92,16 +96,22 @@ internal class OperatorScreen private constructor(
         }
         updateButtons()
 
+        addRenderableWidget(CycleButton.builder<HudMode>({ Component.literal(it.label) }, HudManager.display.mode)
+            .withValues(HudMode.entries)
+            .create(left + innerWidth - 104, top + 8, 104, 20, Component.literal("HUD")) { _, mode ->
+                HudManager.display.mode = mode
+            })
+
         val side = innerWidth / 4
-        button("Refresh worker", left, bottom - 54, innerWidth - 2 * side - 8) {
+        button("Refresh worker", left, bottom - 30, innerWidth - 2 * side - 8) {
             feedback = if (agent.taskLoop.requestContextRefresh()) "Worker refresh queued." else "No active worker."
         }
-        button("Stop", left + innerWidth - 2 * side - 4, bottom - 54, side) {
+        button("Stop", left + innerWidth - 2 * side - 4, bottom - 30, side) {
             agent.operator.stop()
             feedback = "Stopped. Goal progress saved."
         }
         addRenderableWidget(Button.builder(Component.translatable("gui.done")) { onClose() }
-            .bounds(left + innerWidth - side, bottom - 54, side, 20).build())
+            .bounds(left + innerWidth - side, bottom - 30, side, 20).build())
     }
 
     private fun updateButtons() {
@@ -122,26 +132,29 @@ internal class OperatorScreen private constructor(
         privateFrame = true
         draftGeneration++
         val p = Painter(ctx, font, System.currentTimeMillis())
-        p.panel(left - 10, top, panelWidth, panelHeight, HudTheme.SYS)
-        p.text("Control Deck", left, top + 10, HudTheme.SYS)
-        p.textRight("Private input", left + innerWidth, top + 10, HudTheme.FG1)
-        p.fill(left, top + 24, left + innerWidth, top + 25, HudTheme.LINE2)
+        val right = left + innerWidth
+        p.fill(left - 10, top, right + 10, bottom, 0xFA151917.toInt())
+        p.text("Mindcraft", left, top + 14, HudTheme.FG0)
 
         fun row(label: String, value: String, y: Int) {
             p.text(label, left, y, HudTheme.FG1)
-            val text = value.replace('\n', ' ')
-            val available = innerWidth - 44
-            val visible = if (font.width(text) <= available) text else font.plainSubstrByWidth(text, available - 8) + "…"
-            p.text(visible, left + 44, y, HudTheme.FG0)
+            val text = p.singleLine(value, innerWidth - 44)
+            p.text(text, left + 44, y, HudTheme.FG0)
+            if (text != value && mouseX in left + 44 until right && mouseY in y until y + p.lineH) {
+                val lines = p.wrapLines(value, innerWidth - 20)
+                ctx.setTooltipForNextFrame(lines.take((height - 24) / p.lineH), mouseX, mouseY)
+            }
         }
-        row("Goal", agent.goalManager.getActiveGoal()?.description ?: "No active goal", top + 31)
-        row("Action", agent.currentAction ?: agent.currentObjective ?: if (agent.isProcessing) "Thinking" else "Idle", top + 44)
+        row("Goal", agent.goalManager.getActiveGoal()?.description ?: "No active goal", top + 36)
+        row("Action", HudManager.actionText(agent), top + 49)
 
-        p.text(if (reviewed == null) "New goal" else "Review before running", left, top + 61, HudTheme.TASK)
-        p.textRight("${draft.length} / ${OperatorSession.MAX_GOAL_LENGTH}", left + innerWidth, top + 61, HudTheme.FG1)
-        p.text(feedback ?: "Only Run goal sends your draft to the agent.", left, bottom - 68, HudTheme.FG0)
-        p.text("Defaults   E  Inventory    J  JourneyMap    F6  HUD", left, bottom - 26, HudTheme.FG1)
-        p.text("Discuss plans in the browser dashboard.", left, bottom - 14, HudTheme.FG1)
+        p.text(if (reviewed == null) "New goal (private)" else "Review before running", left, top + 70, 0xFFB9E6BF.toInt())
+        if (draft.isNotEmpty()) p.textRight("${draft.length} / ${OperatorSession.MAX_GOAL_LENGTH}", right, top + 70, HudTheme.FG1)
+        feedback?.let { message ->
+            p.wrapLines(message, innerWidth).take(2).forEachIndexed { i, line ->
+                p.ordered(line, left, bottom - 77 + i * p.lineH, HudTheme.FG0)
+            }
+        }
         super.extractRenderState(ctx, mouseX, mouseY, partialTick)
     }
 }

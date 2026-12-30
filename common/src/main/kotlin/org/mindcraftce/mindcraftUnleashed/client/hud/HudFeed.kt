@@ -29,7 +29,7 @@ class HudFeed {
         private set
 
     data class FeedEntry(val time: Long, val label: String, val text: String, val color: Int)
-    data class Alert(val time: Long, val title: String, val text: String, val color: Int)
+    data class Alert(val time: Long, val title: String, val text: String, val color: Int, val routine: Boolean = false)
 
     private val activity = ArrayDeque<FeedEntry>()
     private val alerts = ArrayDeque<Alert>()
@@ -38,15 +38,17 @@ class HudFeed {
     fun unsubscribe() = BrainEventBus.unsubscribe(::onEvent)
 
     fun activitySnapshot(): List<FeedEntry> = synchronized(lock) { activity.toList() }
-    fun alertsSnapshot(): List<Alert> = synchronized(lock) { alerts.toList() }
+    fun alertsSnapshot(includeRoutine: Boolean = true): List<Alert> = synchronized(lock) {
+        if (includeRoutine) alerts.toList() else alerts.filterNot { it.routine }
+    }
 
     private fun pushActivity(label: String, text: String, color: Int) = synchronized(lock) {
         activity.addLast(FeedEntry(System.currentTimeMillis(), label, text.replace('\n', ' ').trim(), color))
         while (activity.size > 40) activity.removeFirst()
     }
 
-    private fun pushAlert(title: String, text: String, color: Int) = synchronized(lock) {
-        alerts.addLast(Alert(System.currentTimeMillis(), title, text.replace('\n', ' ').trim(), color))
+    private fun pushAlert(title: String, text: String, color: Int, routine: Boolean = false) = synchronized(lock) {
+        alerts.addLast(Alert(System.currentTimeMillis(), title, text.replace('\n', ' ').trim(), color, routine))
         while (alerts.size > 8) alerts.removeFirst()
     }
 
@@ -104,7 +106,10 @@ class HudFeed {
             "rp_transform" -> lastRpAt = nowMs
 
             "death" -> pushAlert("DEATH", d["cause"] ?: "you died", HudTheme.RED)
-            "mode_triggered" -> d["mode_name"]?.let { pushAlert(it, "mode engaged", HudTheme.VIOLET) }
+            "mode_triggered" -> d["mode_name"]?.let {
+                val routine = it == "equipGear" || it == "autoEat" || it == "torchPlace" || it == "autoCollect"
+                pushAlert(it, "mode engaged", HudTheme.VIOLET, routine)
+            }
             "error" -> d["message"]?.let { pushAlert("ERROR", it, HudTheme.RED) }
             "paused" -> pushAlert("PAUSED", "awaiting intervention", HudTheme.GOLD)
         }
