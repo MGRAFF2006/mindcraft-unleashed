@@ -115,7 +115,8 @@ internal object LavaBridge {
                 Direction.Plane.HORIZONTAL.firstNotNullOfOrNull { side ->
                     val pos = cell.relative(side)
                     val id = BuiltInRegistries.BLOCK.getKey(world.getBlockState(pos).block)
-                    id.path.takeIf { id.namespace == "minecraft" && it in ores && !agent.blockInteraction.isOwnBlock(pos) &&
+                    id.path.takeIf { id.namespace == "minecraft" && it in ores && agent.worldReader.canSee(pos) &&
+                        !agent.blockInteraction.isOwnBlock(pos) &&
                         Direction.entries.none { d -> Hazards.isBurnHazard(world, pos.relative(d)) } }
                 }
             } ?: return@mapNotNull null

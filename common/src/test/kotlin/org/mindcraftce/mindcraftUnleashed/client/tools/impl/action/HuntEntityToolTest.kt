@@ -92,6 +92,19 @@ class HuntEntityToolTest {
     }
 
     @Test
+    fun unknownTerrainSuggestsDaylightWithoutRevealingTheSurfaceHeight() {
+        val animals = listOf("cow", "pig")
+        val deep = requireNotNull(HuntEntityTool.undergroundStop(animals, -34, null, null))
+        assertEquals(ToolStatus.BLOCKED, deep.status)
+        assertTrue("daylight" in deep.text && "goToYLevel" in deep.text)
+        assertTrue("near Y=" !in deep.text && "63" !in deep.text)
+        assertNull(HuntEntityTool.undergroundStop(animals, 61, null, null))
+        assertNull(HuntEntityTool.undergroundStop(listOf("zombie"), -34, null, null))
+        val known = requireNotNull(HuntEntityTool.undergroundStop(animals, -34, 79, null))
+        assertTrue("near Y=79" in known.text)
+    }
+
+    @Test
     fun foodHuntsDoNotExpandSingleNamesOrAcceptPartialLists() {
         assertEquals(listOf("cow", "sheep"), HuntEntityTool.livestockTypes(" Minecraft:Cow, SHEEP, cow "))
         for (query in listOf("CowFarmer", "cow", "cow,", ",pig", "cow,,pig", "pig,Steve", "cow,mod:pig",

@@ -601,7 +601,7 @@ object ObsidianCasting {
             if (have() >= n || tripBlocker(agent) != null) return
             val rimPour = onMainThread {
                 val player = agent.client.player ?: return@onMainThread null
-                val lavaCells = collectPoolSurface(world, pool.spots.first().source)
+                val lavaCells = collectPoolSurface(agent, world, pool.spots.first().source)
                 PoolFloodPlanner.findRimPour(
                     poolCells = lavaCells,
                     isSource = { world.getFluidState(it).isSource },
@@ -655,7 +655,7 @@ object ObsidianCasting {
                 }
 
                 try {
-                    waitPoolSolidify(world, rimPour.entry.y, rimPour.waterCell, n - have())
+                    waitPoolSolidify(agent, world, rimPour.entry.y, rimPour.waterCell, n - have())
                     val mined = mineFloodedSheet(agent, world, rimPour, n, have)
                     if (mined > 0) log += "flood-mined $mined obsidian from lava pool at Y=${rimPour.entry.y} (have ${have()}/$n)"
                 } finally {
@@ -665,11 +665,11 @@ object ObsidianCasting {
         }
     }
 
-    private fun collectPoolSurface(world: Level, seed: BlockPos): Set<BlockPos> {
+    private fun collectPoolSurface(agent: Agent, world: Level, seed: BlockPos): Set<BlockPos> {
         val cells = HashSet<BlockPos>()
         val q = ArrayDeque<BlockPos>()
         val y = seed.y
-        if (!Hazards.isLava(world, seed)) return cells
+        if (!Hazards.isLava(world, seed) || !agent.worldReader.canSee(seed)) return cells
         q.add(seed)
         cells.add(seed)
         while (q.isNotEmpty() && cells.size < 128) {
@@ -677,7 +677,7 @@ object ObsidianCasting {
             for (dir in Direction.Plane.HORIZONTAL) {
                 val nxt = cur.relative(dir)
                 if (nxt.y != y || nxt in cells) continue
-                if (!Hazards.isLava(world, nxt)) continue
+                if (!Hazards.isLava(world, nxt) || !agent.worldReader.canSee(nxt)) continue
                 val above = world.getBlockState(nxt.above())
                 if (!above.isAir && !(above.canBeReplaced() && above.fluidState.isEmpty)) continue
                 // skip cells under lava drips
@@ -689,7 +689,7 @@ object ObsidianCasting {
         return cells
     }
 
-    private suspend fun waitPoolSolidify(world: Level, lavaY: Int, waterCell: BlockPos, needed: Int) {
+    private suspend fun waitPoolSolidify(agent: Agent, world: Level, lavaY: Int, waterCell: BlockPos, needed: Int) {
         var lastCount = -1
         var stableSince = System.currentTimeMillis()
         val deadline = stableSince + 2_500L
@@ -698,7 +698,8 @@ object ObsidianCasting {
                 var c = 0
                 for (dx in -7..7) for (dz in -7..7) {
                     if (abs(dx) + abs(dz) > 8) continue
-                    if (world.getBlockState(BlockPos(waterCell.x + dx, lavaY, waterCell.z + dz)).`is`(Blocks.OBSIDIAN)) c++
+                    val cell = BlockPos(waterCell.x + dx, lavaY, waterCell.z + dz)
+                    if (world.getBlockState(cell).`is`(Blocks.OBSIDIAN) && agent.worldReader.canSee(cell)) c++
                 }
                 c
             }
@@ -727,7 +728,7 @@ object ObsidianCasting {
                 if (abs(dx) + abs(dz) > 8) continue
                 val p = BlockPos(rimPour.waterCell.x + dx, lavaY, rimPour.waterCell.z + dz)
                 if (p == rimPour.waterCell.below()) continue
-                if (!world.getBlockState(p).`is`(Blocks.OBSIDIAN)) continue
+                if (!world.getBlockState(p).`is`(Blocks.OBSIDIAN) || !agent.worldReader.canSee(p)) continue
                 if (world.getBlockState(p.below()).isAir) continue
                 if (Direction.Plane.HORIZONTAL.any { Hazards.isLava(world, p.relative(it)) }) continue
                 eligible.add(p)
@@ -784,6 +785,7 @@ object ObsidianCasting {
             agent.client.level?.entitiesForRendering()
                 ?.filterIsInstance<ItemEntity>()
                 ?.filter { !it.isRemoved && it.item.itemId == OBSIDIAN && it.blockPosition().distSqr(target) <= 36.0 }
+                ?.filter { agent.worldReader.canSee(it) }
                 ?.minByOrNull { it.blockPosition().distSqr(target) }
                 ?.blockPosition()
         } ?: return
@@ -1259,7 +1261,7 @@ object ObsidianCasting {
         }
         val piles = if (candidates.size > 1 && agent.inventoryOps.privateSurvivalHelper()) {
             world.getEntitiesOfClass(ItemEntity::class.java, AABB(target).inflate(6.0))
-                .filter { !it.isRemoved && agent.pickups.recentDump(it.blockPosition(), idString(it.item.itemId)) }
+                .filter { !it.isRemoved && agent.worldReader.canSee(it) && agent.pickups.recentDump(it.blockPosition(), idString(it.item.itemId)) }
                 .map { it.boundingBox }
         } else emptyList()
         return chooseMiningStand(playerPos, candidates, piles) { Hazards.isWater(world, it) }

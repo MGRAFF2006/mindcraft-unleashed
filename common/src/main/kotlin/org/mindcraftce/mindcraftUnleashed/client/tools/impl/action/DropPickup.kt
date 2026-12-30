@@ -39,6 +39,7 @@ object DropPickup {
         val origin: Vec3,
         val before: Map<Identifier, Int>,
         val items: List<ItemEntity>,
+        val firstSeen: BlockPos?,
         val dropIds: Set<Identifier>,
         val scanNote: String?
     )
@@ -61,22 +62,23 @@ object DropPickup {
         val player = agent.client.player ?: return disconnected
         val world = agent.client.level ?: return disconnected
         fun connected() = agent.client.player === player && agent.client.level === world && player.isAlive
-        val (origin, before, items, ids, note) = onMainThread {
+        val (origin, before, items, firstSeen, ids, note) = onMainThread {
             if (!connected()) return@onMainThread null
             val point = center ?: player.position()
             val visible = world.entitiesForRendering().filterIsInstance<ItemEntity>()
-                .filter { !it.isRemoved && it.position().distanceToSqr(point) <= radius * radius && match(it) }
+                .filter { !it.isRemoved && it.position().distanceToSqr(point) <= radius * radius }
+                .filter { agent.worldReader.canSee(it) && match(it) }
             val nearby = visible
                 .filter {
                     val id = it.item.itemId
                     wanted(id, targets, agent.pickups.recentDump(it.blockPosition(), idString(id)))
                 }
                 .sortedBy { it.distanceToSqr(player) }
-            Scan(point, InventorySnapshot.take(player), nearby, nearby.mapTo(mutableSetOf()) { it.item.itemId },
-                observe?.invoke(visible.isNotEmpty()))
+            Scan(point, InventorySnapshot.take(player), nearby, nearby.firstOrNull()?.blockPosition(),
+                nearby.mapTo(mutableSetOf()) { it.item.itemId }, observe?.invoke(visible.isNotEmpty()))
         } ?: return disconnected
-        if (items.isEmpty()) {
-            val result = note?.let { ToolResult.failed(it, ToolCodes.NOT_FOUND) } ?: noDrops(radius.toInt())
+        if (firstSeen == null) {
+            val result = note?.let { ToolResult.failed(it, ToolCodes.NOT_FOUND) } ?: noDrops(radius.toInt(), agent.fairPlay)
             return Report(result)
         }
         val remaining = items.iterator()
@@ -94,7 +96,7 @@ object DropPickup {
                 while (remaining.hasNext()) {
                     val item = remaining.next()
                     if (item.isRemoved || item.position().distanceToSqr(origin) > radius * radius) continue
-                    if (!agent.pickups.canApproach(item.blockPosition())) continue
+                    if (!agent.worldReader.canSee(item) || !agent.pickups.canApproach(item.blockPosition())) continue
                     if (!PickupRoutes.hasRoom(player, item.item)) continue
                     val id = item.item.itemId
                     return@onMainThread Approach(item.blockPosition(), id, agent.inventoryOps.countItem(id))
@@ -137,18 +139,21 @@ object DropPickup {
             // original, filtered pile now, including stacks the loop never reached.
             val noRoom = items.asSequence()
                 .filter { !it.isRemoved && !it.item.isEmpty && it.position().distanceToSqr(origin) <= radius * radius }
+                .filter { agent.worldReader.canSee(it) }
                 .filterNot { PickupRoutes.hasRoom(player, it.item) }
                 .map { it.item.itemId }.toSet()
             val spare = if (noRoom.isNotEmpty() && player.offhandItem.isEmpty) {
                 after.keys.firstOrNull { idString(it) in offhandCandidates }
             } else null
             val diff = InventorySnapshot.diff(before, after)
-            val result = outcome(diff, ids, items.first().blockPosition(), attempted, noRoom, hazard, spare, pickupHint)
+            val nearest = if (agent.fairPlay) firstSeen else items.first().blockPosition()
+            val result = outcome(diff, ids, nearest, attempted, noRoom, hazard, spare, pickupHint)
             Report(result, picked)
         }
     }
 
-    internal fun noDrops(radius: Int): ToolResult {
+    internal fun noDrops(radius: Int, sightOnly: Boolean = false): ToolResult {
+        if (sightOnly) return ToolResult.failed("No loose drops in sight. Move to a new vantage point before collecting again.", ToolCodes.NOT_FOUND)
         val advice = if (radius < 16) "Use collect() for a wider search if loose drops are visible."
             else "Gather fresh resources instead of repeating collect."
         return ToolResult.failed("No loose drops within $radius blocks. $advice", ToolCodes.NOT_FOUND)

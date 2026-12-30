@@ -56,7 +56,7 @@ object PlaceBlockTool : TypedTool {
             if (!agent.inventoryOps.privateSurvivalHelper() || !agent.config.behavior.fastMacros) return@onMainThread null
             val world = agent.client.level ?: return@onMainThread null
             val target = args.coordsArg()?.let { (x, y, z) -> BlockPos(x, y, z) }
-                ?.takeIf { world.isLoaded(it) }
+                ?.takeIf { world.isLoaded(it) && agent.worldReader.canSee(it) }
                 ?.let { BuiltInRegistries.BLOCK.getKey(world.getBlockState(it).block) }
             fluidAdvice(id, target, missingItem, agent.inventoryOps::countItem) {
                 ObtainTool.helperTripBlocker(agent)
@@ -157,6 +157,8 @@ object PlaceBlockTool : TypedTool {
 
         val assisted = coords != null && onMainThread { agent.buildAssistActive() }
         suspend fun checkTarget(pos: BlockPos): ToolResult? {
+            if (agent.fairPlay && !onMainThread { agent.worldReader.canSee(pos) })
+                return ToolResult.failed("Move into sight of the placement cell first.", ToolCodes.UNREACHABLE)
             if (!assisted) return null
             return onMainThread {
                 if (agent.client.level !== world || agent.client.player !== player || !agent.buildAssistActive())

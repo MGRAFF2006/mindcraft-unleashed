@@ -57,6 +57,7 @@ object ShelterTool : Tool {
             if (skip != null) return skip
         }
         nearestHostile(agent)?.let { (type, dist) ->
+            if (agent.fairPlay) return "Shelter not started: check for nearby threats and find a safe place to dig."
             return "Shelter not started: a $type is ${dist.toInt()} blocks away and would hit you while you dig. " +
                 "Fight it (huntEntity) or flee first, then shelter."
         }

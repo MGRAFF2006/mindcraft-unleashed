@@ -270,6 +270,8 @@ object ContainerTool : TypedTool {
                 PathResult.CANCELLED -> return ToolResult.ofPath(nav, "Navigation to ${pos.text()} cancelled")
                 else -> {}
             }
+            if (!onMainThread { agent.worldReader.canSee(pos) })
+                return ToolResult.failed("Move into sight of the container before opening it.", ToolCodes.UNREACHABLE)
             agent.blockInteraction.interactAndAwait(pos)
                 ?: return ToolResult.failed("Failed to open the ${blockName(agent, pos).lowercase()} at ${pos.text()} " +
                     "(no screen opened: not a container, or out of reach)", ToolCodes.OPEN_FAILED)
@@ -325,9 +327,11 @@ object ContainerTool : TypedTool {
         return null
     }
 
-    private fun blockName(agent: Agent, pos: BlockPos): String =
+    private suspend fun blockName(agent: Agent, pos: BlockPos): String = onMainThread {
+        if (!agent.worldReader.canSee(pos)) return@onMainThread "Block"
         agent.client.level?.getBlockState(pos)?.block?.let { BuiltInRegistries.BLOCK.getKey(it) }?.let { idString(it) }
             ?.let { if (':' in it) it else it.replace('_', ' ').replaceFirstChar { c -> c.uppercase() } } ?: "Block"
+    }
 
     private suspend fun summary(agent: Agent, menu: AbstractContainerMenu): String {
         val block = agent.menuOps.slots(menu).filter { it.block && !it.isEmpty }

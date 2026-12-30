@@ -59,6 +59,7 @@ object GoToYLevelTool : TypedTool {
 
                 if (!agent.activeSurvivalHelper() || !agent.config.behavior.fastMacros ||
                     !agent.config.behavior.baritoneAllowBreak || player.blockPosition() != startPos) return@onMainThread null
+                if (agent.fairPlay) return@onMainThread "Look for a visible side passage or dig a short test tunnel away from the obstruction."
                 // The worker can choose a separate horizontal dig. Never clear the abort or auto-retry.
                 tunnelExit(startPos, abort.hazardPos, ::clear) { feet ->
                     BlockPos.betweenClosed(feet.offset(-1, -1, -1), feet.offset(1, 2, 1)).none {

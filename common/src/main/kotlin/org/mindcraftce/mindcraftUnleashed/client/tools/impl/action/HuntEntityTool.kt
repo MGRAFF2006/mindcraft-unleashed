@@ -104,10 +104,12 @@ object HuntEntityTool : TypedTool {
         return undergroundStop(listOf(entityType), y, surfaceY, progress)
     }
 
-    internal fun undergroundStop(types: List<String>, y: Int, surfaceY: Int, progress: String?): ToolResult? {
-        if (surfaceY - y <= SEARCH_RADIUS || types.isEmpty() ||
+    internal fun undergroundStop(types: List<String>, y: Int, surfaceY: Int?, progress: String?): ToolResult? {
+        // With player sight, use sea level as a rough guide, never query the terrain overhead.
+        if ((surfaceY ?: 63) - y <= SEARCH_RADIUS || types.isEmpty() ||
             types.any { it.lowercase().removePrefix("minecraft:") !in surfaceAnimals }) return null
-        val reason = "No ${types.joinToString("/")} in range at Y=$y. The surface above you is near Y=$surfaceY. " +
+        val hint = if (surfaceY == null) "Look for daylight and open ground." else "The surface above you is near Y=$surfaceY."
+        val reason = "No ${types.joinToString("/")} in range at Y=$y. $hint " +
             "If safe, ascend in stages with goToYLevel and check for open ground before hunting again."
         return if (progress != null) ToolResult.partial("$progress $reason", ToolCodes.INCOMPLETE)
         else ToolResult.blocked(reason, reason, ToolCodes.NOT_FOUND)
@@ -120,7 +122,7 @@ object HuntEntityTool : TypedTool {
             if (agent.client.singleplayerServer?.isPublished != false || world.dimension() != Level.OVERWORLD ||
                 agent.client.gameMode?.playerMode != GameType.SURVIVAL) return@onMainThread null
             val feet = player.blockPosition()
-            val surfaceY = world.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, feet.x, feet.z)
+            val surfaceY = if (agent.fairPlay) null else world.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, feet.x, feet.z)
             undergroundStop(types, feet.y, surfaceY, progress)
         }
 
@@ -339,7 +341,8 @@ object HuntEntityTool : TypedTool {
             .filter { !(adultsOnly && it is Animal && it.isBaby) }
             .filter {
                 if (livestock == null) agent.worldReader.matchesEntity(it, entityType)
-                else it is Animal && livestockDrop(livestock, EntityType.getKey(it.type), it.hasCustomName()) != null
+                else it is Animal && agent.worldReader.canSee(it) &&
+                    livestockDrop(livestock, EntityType.getKey(it.type), it.hasCustomName()) != null
             }
             .filter { !inReachOnly || agent.combat.withinMeleeReach(player, it) }
             .minByOrNull { it.distanceToSqr(player) }

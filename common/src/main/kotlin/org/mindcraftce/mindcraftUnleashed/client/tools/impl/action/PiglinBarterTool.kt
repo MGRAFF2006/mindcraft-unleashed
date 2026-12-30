@@ -67,18 +67,20 @@ object PiglinBarter {
                 val adults = world.entitiesForRendering().filterIsInstance<Piglin>()
                     .filter { !it.isBaby && it.isAlive && it.distanceToSqr(player) <= PIGLIN_RANGE * PIGLIN_RANGE }
                 val hostile = adults.any { isHostile(it, player) }
-                val safe = adults.filter { p -> !isHostile(p, player) && brutes.none { b -> b.distanceToSqr(p) <= BRUTE_AVOID_SQ } }
+                val safe = adults.filter { p -> agent.worldReader.canSee(p) && !isHostile(p, player) && brutes.none { b -> b.distanceToSqr(p) <= BRUTE_AVOID_SQ } }
                     .sortedWith(compareBy<Piglin> { if (it.armPose == PiglinArmPose.ADMIRING_ITEM) 1 else 0 }.thenBy { it.distanceToSqr(player) })
                 Triple(safe, adults.isNotEmpty() && brutes.isNotEmpty(), hostile)
             }
             val (piglins, onlyNearBrute, anyHostile) = scan
             if (anyHostile) {
-                stopReason = "Nearby piglins are hostile; back off and make sure gold armor is worn."
+                stopReason = if (agent.fairPlay) "Unsafe to barter here. Back off and check your armor."
+                    else "Nearby piglins are hostile; back off and make sure gold armor is worn."
                 break
             }
             if (piglins.isEmpty()) {
                 if (onlyNearBrute) {
-                    stopReason = "Only piglins near a piglin brute are in range; move away from the bastion before bartering."
+                    stopReason = if (agent.fairPlay) "No safe piglins in sight. Search elsewhere."
+                        else "Only piglins near a piglin brute are in range; move away from the bastion before bartering."
                     break
                 }
                 if (++noPiglinStrikes >= 2) break
