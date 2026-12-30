@@ -10,13 +10,21 @@ internal object NightCover {
     fun canEnclose(allowPlace: Boolean, allowBreak: Boolean, canBreakOut: Boolean) =
         allowPlace && allowBreak && canBreakOut
 
-    // Check and interrupt together on the client thread. A bed or saved shelter
-    // remains useful even when block breaking is disabled.
     class Options(val bed: Boolean, knownShelter: Boolean, canBuild: Boolean) {
         val available = bed || knownShelter || canBuild
+    }
 
-        fun start(interrupt: () -> Unit): Boolean {
-            if (!available) return false
+    // Dusk is raised once. A temporary deferral must not consume the night's attempt.
+    class Fallback {
+        @Volatile var pending = false
+            private set
+
+        fun arm() { pending = true }
+        fun clear() { pending = false }
+
+        fun start(options: Options, canAct: Boolean, interrupt: () -> Unit): Boolean {
+            if (!pending || !canAct || !options.available) return false
+            pending = false
             interrupt()
             return true
         }
@@ -36,10 +44,8 @@ internal object NightCover {
     fun idleGap(now: Long, since: Long?, lastActionEnd: Long) =
         since != null && now - maxOf(since, lastActionEnd) >= 2_000L
 
-    fun vulnerable(ctx: NightContext, skyLight: Int, idle: Boolean): Boolean {
-        // Leaves above the player's head don't turn an exposed forest into a safe building.
-        val outside = ctx.openSky || skyLight >= 12
-        return idle && NightSchedule.needsNightSafety(ctx.copy(openSky = outside)) &&
+    fun vulnerable(ctx: NightContext, idle: Boolean): Boolean {
+        return idle && NightSchedule.needsNightSafety(ctx) &&
             !ctx.hostileNear && !ctx.safeOrHandling && !ctx.followingPlayer && !ctx.playerCompanionNear &&
             !NightSchedule.canStayOut(ctx.copy(busy = true))
     }

@@ -31,15 +31,15 @@ class NightCoverTest {
     }
 
     @Test fun anOutstandingModelReplyDoesNotPreventCover() {
-        assertTrue(NightCover.vulnerable(exposed, 15, idle = true))
-        assertTrue(NightCover.vulnerable(exposed.copy(openSky = false), 13, idle = true))
-        assertFalse(NightCover.vulnerable(exposed.copy(openSky = false), 0, idle = true))
-        assertFalse(NightCover.vulnerable(exposed, 15, idle = false))
+        assertTrue(NightCover.vulnerable(exposed, idle = true))
+        assertTrue(NightCover.vulnerable(exposed.copy(openSky = false, skyLight = 13), idle = true))
+        assertFalse(NightCover.vulnerable(exposed.copy(openSky = false), idle = true))
+        assertFalse(NightCover.vulnerable(exposed, idle = false))
         for (safe in listOf(exposed.copy(timeOfDay = 5_000), exposed.copy(isPeaceful = true),
             exposed.copy(safeOrHandling = true), exposed.copy(blockLight = 9),
             exposed.copy(health = 20f, weaponScore = 305, armor = 18),
             exposed.copy(hostileNear = true), exposed.copy(isOverworld = false)))
-            assertFalse(NightCover.vulnerable(safe, 15, idle = true))
+            assertFalse(NightCover.vulnerable(safe, idle = true))
     }
 
     @Test fun twoPlanksCanSealAPocketButCannotBuildOpenGroundWalls() {
@@ -84,16 +84,46 @@ class NightCoverTest {
         val noExit = NightCover.canEnclose(allowPlace = true, allowBreak = false, canBreakOut = true)
         val options = NightCover.Options(bed = false, knownShelter = false, canBuild = noExit)
         assertFalse(options.available)
-        val started = options.start {
+        val fallback = NightCover.Fallback().apply { arm() }
+        val started = fallback.start(options, canAct = true) {
             error("Must not invalidate the decision or stop the worker")
         }
         assertFalse(started)
+        assertTrue(fallback.pending)
+    }
+
+    @Test fun knownBedRemainsPendingUntilMovementKeyIsReleased() {
+        val bed = NightCover.Options(bed = true, knownShelter = false, canBuild = false)
+        val fallback = NightCover.Fallback().apply { arm() }
+        var interruptions = 0
+        fun attempt(keyDown: Boolean) = fallback.start(bed, canAct = !keyDown) { interruptions++ }
+        assertFalse(attempt(keyDown = true))
+        assertTrue(fallback.pending)
+        assertEquals(0, interruptions)
+        assertTrue(attempt(keyDown = false))
+        assertFalse(fallback.pending)
+        assertFalse(attempt(keyDown = false))
+        assertEquals(1, interruptions)
+        fallback.arm()
+        fallback.clear()
+        assertFalse(attempt(keyDown = false))
+    }
+
+    @Test fun aKnownShelterCanTakeOverFromQuickCoverUnderLeaves() {
+        val leaves = exposed.copy(openSky = false, skyLight = 12)
+        assertTrue(NightCover.vulnerable(leaves, idle = true))
+        assertTrue(NightSchedule.needsNightSafety(leaves))
+        assertTrue(NightSchedule.exposedFallbackDue(NightSchedule.EXPOSED_FALLBACK_MS, 0, leaves))
+        assertFalse(NightSchedule.needsNightSafety(leaves.copy(skyLight = 11)))
+        assertFalse(NightSchedule.needsNightSafety(leaves.copy(blockLight = 7)))
     }
 
     @Test fun lostBedOrUnreachableShelterAfterInterruptionRequiresAPlannerWake() {
         for (bed in listOf(true, false)) {
             val events = mutableListOf<String>()
-            val started = NightCover.Options(bed, knownShelter = !bed, canBuild = false).start {
+            val fallback = NightCover.Fallback().apply { arm() }
+            val options = NightCover.Options(bed, knownShelter = !bed, canBuild = false)
+            val started = fallback.start(options, canAct = true) {
                 events += "interrupt"
             }
             assertTrue(started)
@@ -104,7 +134,9 @@ class NightCoverTest {
     }
 
     @Test fun changedSiteAlertsThePlannerButAStopOrSuccessfulShelterDoesNot() {
-        assertTrue(NightCover.Options(bed = false, knownShelter = false, canBuild = true).start {})
+        val fallback = NightCover.Fallback().apply { arm() }
+        val options = NightCover.Options(bed = false, knownShelter = false, canBuild = true)
+        assertTrue(fallback.start(options, canAct = true) {})
         for (reason in listOf("Shelter failed: site changed.", "Shelter not started: hostile nearby",
                 "No shelter possible here: wet ground")) {
             assertEquals(reason, NightCover.fallbackFailure(ToolResult.fromText(reason)))
