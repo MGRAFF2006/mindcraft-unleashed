@@ -144,15 +144,12 @@ internal fun Agent.observeSurvival() {
 private fun Agent.nearbySites(feet: BlockPos, pos: WorldPos): Map<String, WorldPos> {
     val level = client.level ?: return emptyMap()
     val blocks = mutableMapOf<String, WorldPos>()
-    for (p in BlockPos.betweenClosed(feet.offset(-4, -3, -4), feet.offset(4, 3, 4))) {
-        if (!level.hasChunkAt(p)) continue
-        val state = level.getBlockState(p)
-        if (state.isAir) continue
+    worldReader.forEachSolidBlock(feet, 4, height = 3, loadedOnly = true) { p, state ->
         val id = idString(BuiltInRegistries.BLOCK.getKey(state.block))
-        if (!SurvivalMemory.interesting(id) || !worldReader.canSee(p)) continue
+        if (!SurvivalMemory.interesting(id)) return@forEachSolidBlock
         val found = WorldPos(p.x, p.y, p.z, pos.dimension)
-        if (blocks[id]?.let { it.distSqr(pos) <= found.distSqr(pos) } == true) continue
-        if (Direction.entries.any { face -> p.relative(face).let { level.hasChunkAt(it) && level.isEmptyBlock(it) } })
+        if (blocks[id]?.let { it.distSqr(pos) <= found.distSqr(pos) } == true) return@forEachSolidBlock
+        if (fairPlay || Direction.entries.any { face -> p.relative(face).let { level.hasChunkAt(it) && level.isEmptyBlock(it) } })
             blocks[id] = found
     }
     return blocks

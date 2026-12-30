@@ -620,7 +620,7 @@ class Crafting(
             // Optional optimization. An existing furnace can already have fuel.
             ?.let { craft(Identifier.parse(it.item), it.count) }
 
-        val candidates = furnacesWorthReusing(findFurnaces(itemId, 16, 8))
+        val candidates = furnacesWorthReusing(onMainThread { findFurnaces(itemId, 16, 8) })
 
         var busyNote: String? = null
         var reachNote: String? = null
@@ -686,7 +686,6 @@ class Crafting(
     }
 
     private fun findFurnaces(itemId: Identifier, radius: Int, limit: Int): List<BlockPos> {
-        val world = client.level ?: return emptyList()
         val center = client.player?.blockPosition() ?: return emptyList()
         val path = itemId.path
         val stations = buildSet {
@@ -695,9 +694,8 @@ class Crafting(
             if (path.startsWith("raw_") || path.endsWith("_ore") || path == "ancient_debris") add(BLAST_FURNACE)
         }
         val found = mutableListOf<Pair<BlockPos, Boolean>>()
-        for (pos in BlockPos.betweenClosed(center.offset(-radius, -radius, -radius), center.offset(radius, radius, radius))) {
-            val state = world.getBlockState(pos)
-            if (BuiltInRegistries.BLOCK.getKey(state.block) !in stations || !worldReader.canSee(pos)) continue
+        worldReader.forEachSolidBlock(center, radius) { pos, state ->
+            if (BuiltInRegistries.BLOCK.getKey(state.block) !in stations) return@forEachSolidBlock
             found.add(pos.immutable() to (state.hasProperty(BlockStateProperties.LIT) && state.getValue(BlockStateProperties.LIT)))
         }
         return found.sortedWith(compareBy({ it.second }, { it.first.distSqr(center) })).take(limit).map { it.first }

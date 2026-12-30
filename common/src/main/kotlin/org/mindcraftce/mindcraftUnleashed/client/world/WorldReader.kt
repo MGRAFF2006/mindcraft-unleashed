@@ -124,19 +124,23 @@ class WorldReader @JvmOverloads constructor(
         return blocks
     }
 
-    private inline fun forEachSolidBlock(center: BlockPos, radius: Int, action: (BlockPos, BlockState) -> Unit) {
+    internal fun forEachSolidBlock(
+        center: BlockPos, radius: Int, height: Int = radius, loadedOnly: Boolean = false,
+        action: (BlockPos, BlockState) -> Unit
+    ) {
         val world = client.level ?: return
         if (fairPlay()) {
             for ((pos, state) in visibleBlocks()) {
-                if (pos.distChessboard(center) <= radius) action(pos, state)
+                if (pos.distChessboard(center) <= radius && pos.y in center.y - height..center.y + height) action(pos, state)
             }
             return
         }
         val mutable = BlockPos.MutableBlockPos()
         for (x in -radius..radius) {
-            for (y in -radius..radius) {
+            for (y in -height..height) {
                 for (z in -radius..radius) {
                     mutable.set(center.x + x, center.y + y, center.z + z)
+                    if (loadedOnly && !world.isLoaded(mutable)) continue
                     val state = world.getBlockState(mutable)
                     if (!state.isAir) action(mutable, state)
                 }
@@ -195,7 +199,11 @@ class WorldReader @JvmOverloads constructor(
     }
 
     fun matchesEntity(entity: Entity, typeOrName: String): Boolean {
-        if (!canSee(entity)) return false
+        return canSee(entity) && matchesForSafety(entity, typeOrName)
+    }
+
+    // Only for vetoing a safety claim, never for target selection.
+    internal fun matchesForSafety(entity: Entity, typeOrName: String): Boolean {
         val id = BuiltInRegistries.ENTITY_TYPE.getKey(entity.type)
         return id.path.equals(typeOrName, ignoreCase = true) ||
             id.toString().equals(typeOrName, ignoreCase = true) ||

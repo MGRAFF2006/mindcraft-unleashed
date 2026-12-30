@@ -48,6 +48,11 @@ internal object CombatTactics {
         }
     }
 
+    // A normal use-key release fires a bow. Switch away from the held bow first on cancellation.
+    fun finishDraw(confirmed: Boolean, cancel: () -> Unit, release: () -> Unit) {
+        if (confirmed) release() else cancel()
+    }
+
     enum class Stationary { STOP, WAIT, STRIKE }
 
     fun stationaryStep(reachDist: Double, maxReach: Double, hasLos: Boolean, attackScale: Float): Stationary = when {
@@ -627,12 +632,30 @@ class Combat(
         val isCrossbow = weaponPath.contains("crossbow")
         val useKey = client.options.keyUse
         val start = System.currentTimeMillis()
+        var drawing = false
+        fun finishBow(confirmed: Boolean) {
+            if (drawing && client.player === player && player.isUsingItem &&
+                player.usedItemHand == InteractionHand.MAIN_HAND && player.useItem.itemId.path == "bow") {
+                CombatTactics.finishDraw(confirmed, cancel = {
+                    player.inventory.selectedSlot = (player.inventory.selectedSlot + 1) % 9
+                    player.stopUsingItem()
+                }, release = { client.gameMode?.releaseUsingItem(player) })
+            }
+            drawing = false
+            useKey.isDown = false
+        }
         // A tick can pass between main-thread calls. Recheck sight in the same call as each aim.
         suspend fun aim(press: Boolean): String? = onMainThread {
-            gone(entity)?.let { return@onMainThread it }
+            gone(entity)?.let {
+                if (drawing) finishBow(false)
+                return@onMainThread it
+            }
             if (press && !isCrossbow && countAmmo() == 0) return@onMainThread "Out of arrows"
             player.aimAt(aimPoint(entity))
-            if (press) useKey.isDown = true
+            if (press) {
+                drawing = !isCrossbow
+                useKey.isDown = true
+            } else finishBow(true)
             null
         }
         try {
@@ -653,7 +676,7 @@ class Combat(
             }
             return "Ranged attack timed out"
         } finally {
-            cleanup { onMainThread { useKey.isDown = false } }
+            cleanup { onMainThread { finishBow(false) } }
         }
     }
 

@@ -33,6 +33,14 @@ object FleeTool : TypedTool {
             .filter { it !== player && !it.isRemoved && (it !is LivingEntity || it.isAlive && !it.isDeadOrDying) }
             .filter { player.distanceToSqr(it) <= scanSq && agent.worldReader.matchesEntity(it, type) }
             .minByOrNull { player.distanceToSqr(it) }
+        fun separationUnverified(): Boolean {
+            if (!agent.fairPlay) return false
+            return level.entitiesForRendering().any {
+                it !== player && !it.isRemoved && (it !is LivingEntity || it.isAlive && !it.isDeadOrDying) &&
+                    player.distanceToSqr(it) < distance.toDouble() * distance &&
+                    agent.worldReader.matchesForSafety(it, type) && !agent.worldReader.canSee(it)
+            }
+        }
         fun unavailable() = agent.client.player !== player || agent.client.level !== level || !player.isAlive
         val target = onMainThread {
             if (unavailable()) return@onMainThread null
@@ -40,15 +48,18 @@ object FleeTool : TypedTool {
         }
         val interrupted = ToolResult.cancelled("Player or world changed while fleeing.")
         if (onMainThread { unavailable() }) return interrupted
-        checkDistance(type, distance, target?.second, attempted = false)?.let { return it }
+        checkDistance(type, distance, target?.second, attempted = false, uncertain = agent.fairPlay && target == null)?.let { return it }
         agent.combat.flee(requireNotNull(target).first, distance)
         return onMainThread {
             if (unavailable()) interrupted
-            else requireNotNull(checkDistance(type, distance, nearest()?.let { player.distanceToSqr(it) }, attempted = true))
+            else requireNotNull(checkDistance(type, distance, nearest()?.let { player.distanceToSqr(it) }, attempted = true,
+                uncertain = agent.fairPlay && (!agent.worldReader.canSee(target.first) || separationUnverified())))
         }
     }
 
-    internal fun checkDistance(type: String, distance: Int, nearestSq: Double?, attempted: Boolean): ToolResult? {
+    internal fun checkDistance(type: String, distance: Int, nearestSq: Double?, attempted: Boolean, uncertain: Boolean = false): ToolResult? {
+        if (uncertain) return ToolResult.failed("Cannot verify separation by sight. Check for danger before resuming.",
+            if (attempted) ToolCodes.INCOMPLETE else ToolCodes.NO_PROGRESS)
         val close = nearestSq != null && nearestSq < distance.toDouble() * distance
         if (attempted) {
             return if (close) ToolResult.failed("Still within $distance blocks of $type. Seek cover or change route.", ToolCodes.INCOMPLETE)

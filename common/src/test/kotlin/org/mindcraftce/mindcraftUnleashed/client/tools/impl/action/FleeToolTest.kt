@@ -7,6 +7,12 @@ import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
 
 class FleeToolTest {
+    @Test fun losingSightCannotVerifyAnEscape() {
+        for (sq in listOf(null, 400.0)) {
+            assertEquals(ToolCodes.INCOMPLETE, FleeTool.checkDistance("skeleton", 16, sq, true, uncertain = true)?.code)
+        }
+    }
+
     @Test
     fun distantSkeletonCannotProduceRepeatedEscapes() {
         for (sq in listOf(400.0, 256.0, null)) {

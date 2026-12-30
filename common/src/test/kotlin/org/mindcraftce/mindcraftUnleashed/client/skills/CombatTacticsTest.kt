@@ -9,6 +9,15 @@ import org.junit.jupiter.api.Test
 import org.mindcraftce.mindcraftUnleashed.client.skills.CombatTactics.Move
 
 class CombatTacticsTest {
+    @Test fun lostSightCancelsDrawWithoutReleasingAnArrow() {
+        val actions = mutableListOf<String>()
+        fun finish(seen: Boolean) = CombatTactics.finishDraw(seen, { actions += "cancel" }, { actions += "shoot" })
+        finish(false)
+        assertEquals(listOf("cancel"), actions)
+        finish(true)
+        assertEquals(listOf("cancel", "shoot"), actions)
+    }
+
     @Test
     fun queuedAimAndUseRequireSightWhenTheClientExecutesThem() {
         val visible = mutableSetOf("zombie")
