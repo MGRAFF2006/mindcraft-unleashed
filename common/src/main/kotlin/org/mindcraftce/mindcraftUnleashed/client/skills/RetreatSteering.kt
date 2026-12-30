@@ -74,6 +74,14 @@ internal object RetreatSteering {
         val jumpHead = feetY + JUMP_HEIGHT + PLAYER_HEIGHT
         val columns = mutableMapOf<BlockPos, Column>()
         val blocked = Column(Double.NEGATIVE_INFINITY, Double.NEGATIVE_INFINITY)
+        // Include headroom for a second jump from a higher landing.
+        fun ceilingAbove(pos: BlockPos): Double {
+            for (above in 1..(floor(jumpHead + 1.0).toInt() - pos.y)) {
+                if (cell(pos.above(above)) != Cell.OPEN) return pos.y + above.toDouble()
+            }
+            return Double.POSITIVE_INFINITY
+        }
+
         fun column(feet: BlockPos): Column = columns.getOrPut(feet) {
             for (offset in 1 downTo -3) {
                 val pos = feet.above(offset)
@@ -82,11 +90,7 @@ internal object RetreatSteering {
                 if (surface == Cell.BLOCKED) return@getOrPut blocked
                 val top = pos.y + surface.height
                 if (abs(top - feetY) > 2.0) return@getOrPut blocked
-                // Include headroom for a second jump from a higher landing.
-                for (above in 1..(floor(jumpHead + 1.0).toInt() - pos.y)) {
-                    if (cell(pos.above(above)) != Cell.OPEN) return@getOrPut Column(top, pos.y + above.toDouble())
-                }
-                return@getOrPut Column(top, Double.POSITIVE_INFINITY)
+                return@getOrPut Column(top, ceilingAbove(pos))
             }
             blocked
         }
@@ -94,6 +98,15 @@ internal object RetreatSteering {
         fun overlaps(bx: Int, bz: Int, px: Double, pz: Double) =
             bx < px + halfWidth && bx + 1 > px - halfWidth &&
                 bz < pz + halfWidth && bz + 1 > pz - halfWidth
+
+        // A straight sweep can only leave an occupied column once. Do not let
+        // a shoulder already over a cliff turn into a route across the cliff.
+        fun leaving(bx: Int, bz: Int, dx: Double, dz: Double): Boolean {
+            if (!overlaps(bx, bz, x, z)) return false
+            if ((x < bx && dx > 0) || (x >= bx + 1 && dx < 0)) return false
+            if ((z < bz && dz > 0) || (z >= bz + 1 && dz < 0)) return false
+            return true
+        }
 
         // Sweep the whole player box between samples, including diagonal corners.
         // Require a long dry landing for a jump or descent, even when boxed in.
@@ -119,10 +132,13 @@ internal object RetreatSteering {
                 var lowest = Double.POSITIVE_INFINITY
                 var partial = false
                 for (bx in x0..x1) for (bz in z0..z1) {
-                    val ground = column(BlockPos(bx, baseY, bz))
+                    val feet = BlockPos(bx, baseY, bz)
+                    val ground = column(feet)
                     if (ground === blocked || abs(ground.top - landing) > 1.0) {
-                        // Permit stepping away from an edge already under one shoulder.
-                        if (next <= 0.75 && overlaps(bx, bz, x, z)) {
+                        // Allow the whole footprint to clear its starting hazard, including diagonally.
+                        if (leaving(bx, bz, dx, dz)) {
+                            // Blocked columns have no cached ceiling. Keep the takeoff headroom check.
+                            if (clear == 0.0) ceiling = minOf(ceiling, ceilingAbove(feet.above()))
                             if (overlaps(bx, bz, nx, nz)) partial = true
                             continue
                         }

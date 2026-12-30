@@ -81,6 +81,50 @@ class RetreatSteeringTest {
         }
     }
 
+    @Test fun escapesFromTheMiddleOfAnExistingHazardDuringAFuse() {
+        val fuse = listOf(Threat(-2.0, 0.0, fusing = true))
+        for (height in listOf(63, 64)) {
+            val escape = choose(mobs = fuse) { pos ->
+                if (pos == BlockPos(0, height, 0)) Cell.BLOCKED else flat(pos)
+            }
+            assertEquals(1.0 to 0.0, escape)
+        }
+        val diagonal = requireNotNull(choose(mobs = listOf(Threat(2.0, 2.0, fusing = true))) { pos ->
+            if (pos == BlockPos(0, 63, 0)) Cell.BLOCKED else flat(pos)
+        })
+        assertTrue(diagonal.first < -0.6 && diagonal.second < -0.6)
+    }
+
+    @Test fun jumpingOffMagmaStillNeedsRoomAboveTheTakeoffBlock() {
+        fun escape(lowRoof: Boolean) = RetreatSteering.choose(
+            0.5, 64.0, 0.5, 0.3, listOf(Threat(-2.0, 0.0, fusing = true))
+        ) { pos ->
+            when {
+                pos.z != 0 || pos == BlockPos(0, 63, 0) -> Cell.BLOCKED
+                lowRoof && pos == BlockPos(0, 66, 0) -> Cell.SUPPORT
+                pos.x > 0 && pos.y == 64 -> Cell.SUPPORT
+                else -> flat(pos)
+            }
+        }
+        assertTrue(requireNotNull(escape(false)).jump)
+        assertNull(escape(true))
+    }
+
+    @Test fun leavingAHazardCannotCrossAnotherHazardOrAnOverlappedCliff() {
+        val fuse = listOf(Threat(-2.0, 0.0, fusing = true))
+        assertNull(choose(mobs = fuse) { pos ->
+            if (pos.z != 0 || (pos.x in 0..1 && pos.y == 63)) Cell.BLOCKED else flat(pos)
+        })
+        // A shoulder over the edge is not permission to run through the hole.
+        assertNull(RetreatSteering.choose(0.85, 64.0, 0.5, 0.3, fuse) { pos ->
+            when {
+                pos.z != 0 -> Cell.BLOCKED
+                pos.x == 1 -> Cell.OPEN
+                else -> flat(pos)
+            }
+        })
+    }
+
     @Test fun canStillLeaveAnEdgeAlreadyUnderOneShoulder() {
         val turn = requireNotNull(choose(z = 0.15) { pos ->
             if (pos.z < 0) Cell.OPEN else flat(pos)
