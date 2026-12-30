@@ -1,5 +1,10 @@
 package org.mindcraftce.mindcraftUnleashed.client.agent.modes
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import net.minecraft.core.BlockPos
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -107,6 +112,40 @@ class NightCoverTest {
         fallback.arm()
         fallback.clear()
         assertFalse(attempt(keyDown = false))
+    }
+
+    @Test fun interruptedTripNoLongerBlocksLocalCoverAfterCombat() = runBlocking {
+        val fallback = NightCover.Fallback().apply { arm() }
+        val home = NightCover.Options(bed = false, knownShelter = true, canBuild = false)
+        val owner = NightCover.Owner(playerId = 7, goalId = "gear", generation = 3, day = 12)
+        assertTrue(fallback.deferLocalCover(owner))
+        val trip = launch(start = CoroutineStart.UNDISPATCHED) {
+            check(fallback.start(home, canAct = true, owner = owner) {})
+            awaitCancellation() // interrupted before navigation returns a failure
+        }
+        trip.cancelAndJoin()
+        assertFalse(fallback.pending)
+        assertFalse(NightCover.vulnerable(exposed.copy(hostileNear = true), idle = true))
+        assertTrue(NightCover.idleGap(3_000, 1_000, 0))
+        assertTrue(NightCover.vulnerable(exposed, idle = true))
+        assertFalse(fallback.deferLocalCover(owner))
+
+        // Operator Stop and replacing a goal both advance the Brain generation.
+        assertTrue(fallback.deferLocalCover(owner.copy(generation = 4)))
+        assertTrue(fallback.deferLocalCover(owner.copy(goalId = "other")))
+        assertTrue(fallback.deferLocalCover(owner.copy(playerId = 8)))
+        assertTrue(fallback.deferLocalCover(owner.copy(day = 13)))
+        fallback.clear()
+        assertTrue(fallback.deferLocalCover(owner))
+    }
+
+    @Test fun deferringTravelForInputDoesNotGiveUpTheBed() {
+        val fallback = NightCover.Fallback().apply { arm() }
+        val bed = NightCover.Options(bed = true, knownShelter = false, canBuild = false)
+        val owner = NightCover.Owner(7, "gear", 3, 12)
+        assertFalse(fallback.start(bed, canAct = false, owner = owner) { error("operator has control") })
+        assertTrue(fallback.deferLocalCover(owner))
+        assertTrue(fallback.pending)
     }
 
     @Test fun aKnownShelterCanTakeOverFromQuickCoverUnderLeaves() {

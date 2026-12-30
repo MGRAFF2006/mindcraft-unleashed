@@ -14,16 +14,32 @@ internal object NightCover {
         val available = bed || knownShelter || canBuild
     }
 
+    data class Owner(val playerId: Int, val goalId: String, val generation: Int, val day: Long)
+
     // Dusk is raised once. A temporary deferral must not consume the night's attempt.
     class Fallback {
         @Volatile var pending = false
             private set
 
-        fun arm() { pending = true }
-        fun clear() { pending = false }
+        @Volatile private var attemptedBy: Owner? = null
 
-        fun start(options: Options, canAct: Boolean, interrupt: () -> Unit): Boolean {
+        fun arm() {
+            attemptedBy = null
+            pending = true
+        }
+
+        fun clear() {
+            attemptedBy = null
+            pending = false
+        }
+
+        // Combat can cancel travel before it returns a result. Only defer local
+        // cover while the preferred route still has its first attempt available.
+        fun deferLocalCover(owner: Owner) = attemptedBy != owner
+
+        fun start(options: Options, canAct: Boolean, owner: Owner? = null, interrupt: () -> Unit): Boolean {
             if (!pending || !canAct || !options.available) return false
+            attemptedBy = owner
             pending = false
             interrupt()
             return true

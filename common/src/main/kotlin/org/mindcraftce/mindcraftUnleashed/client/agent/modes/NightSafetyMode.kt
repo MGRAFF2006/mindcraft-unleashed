@@ -284,10 +284,12 @@ class NightSafetyMode : Mode {
         if (!NightCover.canRetry(previous?.at, here, previous?.stock ?: 0, stock)) return null
         if (!canEnclose(agent)) return null
         val plan = ShelterTool.quickPlan(agent) ?: return null
-        // Let ordinary dusk handling use a bed or an established shelter first.
-        if (failedShelter == null && (nearestKnownShelter(agent, here) != null || SleepTool.canTryBed(agent))) return null
-        return Cover(CoverAttempt(player, here, stock, day), plan, agent.brain.currentGeneration(),
-            RecoveryScroll.token, agent.goalManager.getActiveGoal()?.id ?: return null)
+        val goal = agent.goalManager.getActiveGoal()?.id ?: return null
+        val generation = agent.brain.currentGeneration()
+        val owner = NightCover.Owner(player.id, goal, generation, day)
+        if (fallback.deferLocalCover(owner) &&
+            (nearestKnownShelter(agent, here) != null || SleepTool.canTryBed(agent))) return null
+        return Cover(CoverAttempt(player, here, stock, day), plan, generation, RecoveryScroll.token, goal)
     }
 
     private suspend fun takeCover(agent: Agent, cover: Cover) {
@@ -420,7 +422,9 @@ class NightSafetyMode : Mode {
             if (!NightSchedule.needsNightSafety(latest) || NightSchedule.canStayOut(latest)) return@onMainThread null
             val options = if (helper) fallbackOptions(agent, player)
                 else NightCover.Options(bed = true, knownShelter = false, canBuild = false)
-            val started = fallback.start(options, canAct = current()) {
+            val owner = if (helper && goal != null)
+                NightCover.Owner(player.id, goal, generation, Math.floorDiv(latest.timeOfDay, 24_000L)) else null
+            val started = fallback.start(options, canAct = current(), owner = owner) {
                 // A late dusk response could otherwise cancel an ongoing shelter build.
                 if (helper && agent.config.behavior.fastMacros) agent.brain.invalidateAutomaticDecision()
                 if (agent.isProcessing) agent.stopTask()
