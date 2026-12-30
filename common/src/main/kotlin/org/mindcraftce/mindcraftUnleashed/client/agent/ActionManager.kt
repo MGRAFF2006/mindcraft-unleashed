@@ -119,7 +119,11 @@ class ActionManager(private val agent: Agent) {
             val idleTimeout = tool.timeoutFor(agent, args).takeIf { it > 0 } ?: agent.config.behavior.actionTimeoutMs
             // on agent.scope so a stuck cleanup can be abandoned
             val job = agent.scope.async(start = CoroutineStart.LAZY) {
-                if (!args.boolArg("plan")) TravelKit.prepare(agent, tool.name)
+                if (!args.boolArg("plan")) {
+                    ExpeditionPrep.prepare(agent, tool.name, args)?.let { return@async it }
+                    ensureActive()
+                    TravelKit.prepare(agent, tool.name)
+                }
                 ensureActive()
                 tool.perform(agent, args)
             }

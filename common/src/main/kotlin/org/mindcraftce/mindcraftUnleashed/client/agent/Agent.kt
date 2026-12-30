@@ -223,6 +223,8 @@ class Agent(
     )
     val modeRunner = ModeRunner(this)
     internal val assists = SurvivalAssists()
+    internal val shieldRoutine = ShieldRoutine()
+    internal val expeditionBank = ExpeditionBank()
     private val refill = HotbarRefill()
     val idleLook = IdleLook(this)
     val scriptEngine = ScriptEngine(this)
@@ -1414,10 +1416,11 @@ class Agent(
             scriptAvailable = scriptEngine.available,
             includeCaptureView = taskCanCaptureView(directive)
         ).let { tools ->
-            if (ToolRegistry.get(SurvivalAssistTool.name) === SurvivalAssistTool) tools + SurvivalAssistTool.name else tools
+            if (ToolRegistry.get(SurvivalAssistTool.name) !== SurvivalAssistTool) tools
+            else CoreTools.survivalTools(tools + SurvivalAssistTool.name, directive, assists.paused(SurvivalAssists.Feature.BUILD))
         }
     override fun toolSchemas(directive: TaskDirective?) =
-        if (directive == null) ToolRegistry.toSchemas(null) else ToolRegistry.toSchemas(coreSchemaTools(directive))
+        if (directive == null) ToolRegistry.toSchemas(null) else CoreTools.schemas(coreSchemaTools(directive))
     override fun availableTools(directive: TaskDirective?): Set<String>? = null
     override fun findTool(name: String) = ToolRegistry.get(name)
     suspend fun runTool(tool: Tool, args: Map<String, Any?>): ToolResult {

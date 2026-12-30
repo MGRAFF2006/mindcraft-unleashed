@@ -30,20 +30,27 @@ internal object TravelKit {
         "dirt", "granite", "diorite", "andesite", "tuff", "netherrack", "blackstone")
     private val keep = setOf("shield", "totem_of_undying", "bow", "crossbow", "golden_apple", "enchanted_golden_apple")
 
-    data class Stack(val slot: Int, val item: String, val count: Int = 1, val nutrition: Int = 0)
+    data class Stack(val slot: Int, val item: String, val count: Int = 1, val nutrition: Int = 0, val remaining: Int = Int.MAX_VALUE)
     data class Swap(val source: Int, val hotbar: Int)
 
     fun plan(stacks: List<Stack>, selected: Int): List<Swap> {
         val bag = stacks.filter { it.slot in 0..35 }.sortedBy { it.slot }
         val food = FoodPolicy.choose(bag.filter { it.nutrition > 0 && !FoodPolicy.isPrecious(it.item) }
             .map { FoodPolicy.Food(it.slot, it.item, it.nutrition) }, FoodPolicy.HUNGRY)
+        fun tool(candidates: List<Stack>) = candidates.maxWithOrNull(
+            compareBy<Stack> { it.remaining >= 12 }.thenBy { Threats.weaponScore(it.item) }.thenBy { it.remaining }
+        )?.slot
+        val picks = bag.filter { it.item.endsWith("_pickaxe") }
+        val pick = tool(picks)
+        val backup = if (picks.any { it.slot == pick && it.remaining < 64 }) tool(picks.filter { it.slot != pick }) else null
         val wanted = listOfNotNull(
-            bag.filter { Threats.weaponScore(it.item) >= 100 }.maxByOrNull { Threats.weaponScore(it.item) }?.slot,
-            bag.filter { it.item.endsWith("_pickaxe") }.maxByOrNull { Threats.weaponScore(it.item) }?.slot,
+            tool(bag.filter { Threats.weaponScore(it.item) >= 100 }),
+            pick,
             food,
             bag.firstOrNull { it.item == "water_bucket" }?.slot,
             bag.filter { it.item in blocks }.maxByOrNull { it.count }?.slot,
-            bag.firstOrNull { it.item == "torch" }?.slot
+            bag.firstOrNull { it.item == "torch" }?.slot,
+            backup
         )
         val occupied = bag.associateBy { it.slot }
         val spare = (8 downTo 0).filter { it != selected && it !in wanted && occupied[it]?.item !in keep }
@@ -58,7 +65,7 @@ internal object TravelKit {
         // Do not wait on enchanting, interrupt another mode or take ownership of an open menu.
         onMainThread {
             if (!agent.activeSurvivalHelper() || !agent.config.behavior.fastMacros ||
-                !agent.config.behavior.equipGear || agent.currentDirective !== directive ||
+                agent.assists.paused(SurvivalAssists.Feature.TRIP) || !agent.config.behavior.equipGear || agent.currentDirective !== directive ||
                 agent.client.currentScreen() != null || agent.modeRunner.isRunning || !context.isActive) return@onMainThread
             val player = agent.client.player ?: return@onMainThread
             val menu = player.inventoryMenu
@@ -72,7 +79,8 @@ internal object TravelKit {
                 val bag = inv.nonEmptyStacks().map { (slot, stack) ->
                     val id = stack.itemId
                     Stack(slot, if (id.namespace == "minecraft") id.path else "",
-                        stack.count, stack.get(DataComponents.FOOD)?.nutrition() ?: 0)
+                        stack.count, stack.get(DataComponents.FOOD)?.nutrition() ?: 0,
+                        if (stack.isDamageableItem) stack.maxDamage - stack.damageValue else Int.MAX_VALUE)
                 }
                 val ready = mutableListOf<String>()
                 for ((source, hotbar) in plan(bag, inv.selectedSlot)) {

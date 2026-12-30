@@ -11,6 +11,7 @@ import net.minecraft.client.player.LocalPlayer
 import net.minecraft.core.BlockPos
 import net.minecraft.resources.Identifier
 import net.minecraft.world.Difficulty
+import net.minecraft.world.InteractionHand
 import net.minecraft.world.entity.EntityType
 import net.minecraft.world.entity.EquipmentSlot
 import net.minecraft.world.entity.LivingEntity
@@ -24,6 +25,7 @@ import org.mindcraftce.mindcraftUnleashed.client.agent.SurvivalAssists.Feature
 import org.mindcraftce.mindcraftUnleashed.client.agent.assistsActive
 import org.mindcraftce.mindcraftUnleashed.client.agent.localDefense
 import org.mindcraftce.mindcraftUnleashed.client.agent.privateAssists
+import org.mindcraftce.mindcraftUnleashed.client.cleanup
 import org.mindcraftce.mindcraftUnleashed.client.compat.currentScreen
 import org.mindcraftce.mindcraftUnleashed.client.onMainThread
 import org.mindcraftce.mindcraftUnleashed.client.skills.FoodPolicy
@@ -31,6 +33,7 @@ import org.mindcraftce.mindcraftUnleashed.client.skills.Hazards
 import org.mindcraftce.mindcraftUnleashed.client.skills.StopCause
 import org.mindcraftce.mindcraftUnleashed.client.skills.StopKind
 import org.mindcraftce.mindcraftUnleashed.client.skills.Threats
+import org.mindcraftce.mindcraftUnleashed.client.skills.aimAt
 import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
 import org.mindcraftce.mindcraftUnleashed.core.api.BrainEventBus
 import org.mindcraftce.mindcraftUnleashed.core.config.BehaviorConfig
@@ -66,6 +69,13 @@ internal fun defenseCandidate(mob: Mob, player: LocalPlayer, local: Boolean): Bo
     if (mob is Slime && mob.type == EntityType.SLIME && mob.isTiny) return false
     if (mob.type == EntityType.SPIDER && !mob.isAggressive && player.lastHurtByMob !== mob) return false
     return (mob is Creeper && (mob.swellDir > 0 || mob.getSwelling(1f) > 0f)) || player.hasLineOfSight(mob)
+}
+
+// Never delay escape for a crowd, melee contact, splash damage or a critical wound.
+internal fun blockBeforeRetreat(seen: List<Threats.Seen>, health: Float): Boolean {
+    val threat = seen.singleOrNull() ?: return false
+    return health > 6f && threat.distance > 4.5 && threat.distance <= Threats.RANGED_RADIUS &&
+        threat.type in setOf("skeleton", "stray", "bogged", "pillager")
 }
 
 class SelfDefenseMode : Mode {
@@ -308,6 +318,9 @@ class SelfDefenseMode : Mode {
             return
         }
 
+        // Check for creepers both while guarding and immediately before handing off to navigation.
+        if (scan.local && mobs.size == 1) blockShot(agent, player, mobs.single(), seen, ::current)
+
         // A new creeper can cross a long route before selfDefense gets another mode tick.
         var started = false
         val interrupted = retreatUntilCreeper(
@@ -324,6 +337,51 @@ class SelfDefenseMode : Mode {
             },
         )
         if (interrupted) agent.combat.evadeCreeper(player, ::current)
+    }
+
+    private suspend fun blockShot(
+        agent: Agent, player: LocalPlayer, archer: Mob, seen: List<Threats.Seen>, current: () -> Boolean,
+    ) {
+        val context = currentCoroutineContext()
+        val client = agent.client
+        val keys = client.options
+        val lock = agent.inventoryOps.autoEquipLock
+        if (!lock.tryLock()) return
+        fun ready() = context.isActive && current() && agent.assistsActive() && !agent.assists.paused(Feature.SHIELD) &&
+            !agent.sheltered && !agent.navigation.isPathing && !agent.actionManager.isBusy &&
+            player.onGround() && !player.isInWater && !player.isInLava && !player.isOnFire && !player.isSleeping &&
+            player.containerMenu === player.inventoryMenu && player.inventoryMenu.carried.isEmpty &&
+            !keys.keyAttack.isDown && player.offhandItem.itemId == SHIELD &&
+            archer.isAlive && !archer.isRemoved && archer.distanceTo(player) > 4.5f && player.hasLineOfSight(archer) &&
+            player.health > 6f && agent.combat.closeCreeper(player) == null
+        fun blocking() = player.isUsingItem && player.usedItemHand == InteractionHand.OFF_HAND && player.useItem.itemId == SHIELD
+        var raised = false
+        try {
+            onMainThread {
+                if (!blockBeforeRetreat(seen, player.health) || !ready() || keys.keyUse.isDown || player.isUsingItem ||
+                    player.cooldowns.isOnCooldown(player.offhandItem)) return@onMainThread
+                player.aimAt(archer.eyePosition)
+                client.gameMode?.useItem(player, InteractionHand.OFF_HAND)
+                if (!blocking()) return@onMainThread
+                raised = true
+                agent.shieldRoutine.hold({ down ->
+                    keys.keyUse.isDown = down
+                    if (!down && client.player === player && blocking()) client.gameMode?.releaseUsingItem(player)
+                }, { ready() && blocking() })
+                BrainEventBus.emit("shield_raised", mapOf("target" to seen.single().type))
+            }
+            // One short guard, long enough for vanilla's five-tick windup. Never wait for another shot.
+            if (raised) repeat(10) {
+                delay(50)
+                if (!onMainThread { ready() && blocking() && keys.keyUse.isDown }) return
+            }
+        } finally {
+            try {
+                if (raised) cleanup { onMainThread { agent.shieldRoutine.release() } }
+            } finally {
+                lock.unlock()
+            }
+        }
     }
 
     private suspend fun followRetreat(
