@@ -1,5 +1,9 @@
 package org.mindcraftce.mindcraftUnleashed.client.agent
 
+import com.mojang.blaze3d.platform.InputConstants
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
+import org.lwjgl.glfw.GLFW
 import net.minecraft.core.BlockPos
 import net.minecraft.resources.Identifier
 import net.minecraft.world.entity.item.ItemEntity
@@ -12,6 +16,7 @@ import org.mindcraftce.mindcraftUnleashed.client.skills.itemId
 import org.mindcraftce.mindcraftUnleashed.client.skills.nonEmptyStacks
 import org.mindcraftce.mindcraftUnleashed.client.tools.Tool
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.DropPickup
+import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.GoToBlockTool
 import org.mindcraftce.mindcraftUnleashed.client.tools.impl.action.ContainerTool
 import org.mindcraftce.mindcraftUnleashed.client.world.idString
 import org.mindcraftce.mindcraftUnleashed.client.awaitUntil
@@ -161,13 +166,6 @@ internal class RecoveryTrip(
                 (!offhand.isDamageableItem || offhand.maxDamage - offhand.damageValue >= 2) } ?: "air", worn,
             player.armorValue, cache?.counts.orEmpty().filterKeys { it.namespace == "minecraft" }.mapKeys { it.key.path })
         val plan = RecoveryKit.next(state, risk.combat || night(), risk.digging)
-        if (plan is Call && plan.name == "craft") {
-            val table = agent.worldReader.findNearestBlock(Identifier.parse("crafting_table"), 16)
-            if (table != null && (table.distSqr(player.blockPosition()) > 16.0 || !agent.worldReader.inSight(table)))
-                return RoutineStep.Blocked("Move to a safe visible crafting table before preparing gear.")
-            if (table == null && !bag.containsKey("crafting_table"))
-                return RoutineStep.Blocked("Prepare a crafting table locally before making recovery equipment.")
-        }
         if (plan !is Call || plan.name != "container") return plan
         val pos = cache?.pos ?: return RoutineStep.Blocked("No owned supplies in reach.")
         return Call("container", plan.args + coords(pos))
@@ -189,6 +187,9 @@ internal class RecoveryTrip(
                 else beforeAction(delegate.name, args)
             }
             if (reason != null) return ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
+            if (delegate.name == "equip") return RecoveryEquip.equip(agent, args) {
+                agent.deathWatcher.activeTrip() === this@RecoveryTrip && beforeAction(delegate.name, args) == null
+            }
             if (delegate.name == "container") {
                 val pos = BlockPos(args["x"] as Int, args["y"] as Int, args["z"] as Int)
                 val item = Identifier.parse(args["item"] as String)
@@ -196,8 +197,15 @@ internal class RecoveryTrip(
                     agent.deathWatcher.activeTrip() === this@RecoveryTrip && unsafe() == null && cache()?.pos == pos
                 }
             }
-            if (delegate.name != "collect") return delegate.perform(agent, args)
-            return DropPickup.sweep(agent, 8.0, match = ::wantedDrop).result
+            val context = currentCoroutineContext()
+            fun ready() = context.isActive && agent.deathWatcher.activeTrip() === this@RecoveryTrip &&
+                beforeAction(delegate.name, args) == null && !physicalInput()
+            // Never use the fallback walker. It writes movement keys and releases them on exit.
+            return when (delegate.name) {
+                "goToBlock" -> GoToBlockTool.approach(agent, args, ::ready)
+                "collect" -> DropPickup.sweep(agent, 8.0, recoveryReady = ::ready, match = ::wantedDrop).result
+                else -> ToolResult.cancelled("Unexpected recovery action.")
+            }
         }
     }
 
@@ -206,6 +214,7 @@ internal class RecoveryTrip(
     // Check again when a dashboard approval or a safety action delayed execution.
     internal fun beforeAction(action: String, args: Map<String, Any?>): String? {
         unsafe()?.let { return it }
+        if (RecoveryEquip.manualInput(agent.client.options)) return "Manual control during recovery."
         if (agent.client.currentScreen() != null || player.containerMenu !== player.inventoryMenu ||
             !player.inventoryMenu.carried.isEmpty || player.isUsingItem || player.inventory.freeSlot < 0)
             return "Check inventory space and close menus before recovery."
@@ -220,11 +229,33 @@ internal class RecoveryTrip(
         return null
     }
 
+    // Baritone can set the game's key flags while pathing. Check bound physical controls
+    // during travel so our own walking does not look like the player taking over.
+    private fun physicalInput(): Boolean {
+        val window = agent.client.window
+        val k = agent.client.options
+        return (listOf(k.keyUp, k.keyDown, k.keyLeft, k.keyRight, k.keyJump, k.keySprint, k.keyShift,
+            k.keyUse, k.keyAttack, k.keyDrop, k.keySwapOffhand, k.keyPickItem, k.keyInventory) + k.keyHotbarSlots)
+            .any { mapping ->
+                if (mapping.isUnbound) return@any false
+                val key = InputConstants.getKey(mapping.saveString())
+                when (key.type) {
+                    InputConstants.Type.KEYSYM -> InputConstants.isKeyDown(window, key.value)
+                    InputConstants.Type.MOUSE -> GLFW.glfwGetMouseButton(window.handle(), key.value) == GLFW.GLFW_PRESS
+                    else -> mapping.isDown
+                }
+            }
+    }
+
     fun tick() {
         if (!leftSpawn || agent.actionManager.currentAction !in setOf("goToBlock", "collect")) return
         if (distance() <= 10.0 && player.tickCount % 3 == 0) observeDrops()
-        val reason = unsafe() ?: if (!risk.combat && night() && kit(null) != null)
-            "Conditions changed. Equip protection before continuing." else return
+        val reason = when {
+            agent.client.currentScreen() != null || player.containerMenu !== player.inventoryMenu || physicalInput() ->
+                "Manual control during recovery."
+            !risk.combat && night() && kit(null) != null -> "Conditions changed. Equip protection before continuing."
+            else -> unsafe() ?: return
+        }
         status = reason
         agent.actionManager.interrupt()
     }

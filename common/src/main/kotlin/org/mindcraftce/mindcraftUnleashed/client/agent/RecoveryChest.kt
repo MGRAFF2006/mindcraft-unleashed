@@ -106,7 +106,7 @@ internal object RecoveryChest {
             (client.currentScreen() as? AbstractContainerScreen<*>)?.menu === menu
         fun current() = context.isActive && sameSession() && client.gameMode === game && !client.isPaused &&
             !agent.modeRunner.isRunning && !player.isUsingItem && !player.isSecondaryUseActive &&
-            !client.options.keyShift.isDown && !client.options.keyUse.isDown && !client.options.keyAttack.isDown &&
+            !RecoveryEquip.manualInput(client.options) &&
             agent.memoryBank.world.containerAt(target) == record && agent.expeditionBank.confirmedChest(agent, record)
 
         suspend fun open(): Candidate<ChestMenu>? {

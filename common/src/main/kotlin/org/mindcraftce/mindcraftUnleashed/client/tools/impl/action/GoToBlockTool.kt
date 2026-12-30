@@ -35,7 +35,9 @@ object GoToBlockTool : TypedTool {
     )
     override val isAction = true
 
-    override suspend fun perform(agent: Agent, args: Map<String, Any?>): ToolResult {
+    override suspend fun perform(agent: Agent, args: Map<String, Any?>) = approach(agent, args, null)
+
+    internal suspend fun approach(agent: Agent, args: Map<String, Any?>, recoveryReady: (() -> Boolean)?): ToolResult {
         val (x, y, z) = args.coordsArg() ?: return ToolResult.failed("Invalid coordinates (need integer x, y, z)", ToolCodes.BAD_ARGS)
         val target = BlockPos(x, y, z)
         onMainThread { agent.deathWatcher.guardReturn(target) }?.let {
@@ -70,7 +72,7 @@ object GoToBlockTool : TypedTool {
                 level.getBlockEntity(target)?.let { idString(BuiltInRegistries.BLOCK.getKey(level.getBlockState(target).block)) }
             }
         }
-        val recovery = agent.deathWatcher.activeTrip()?.site == target
+        val recovery = recoveryReady != null
         if (!recovery && machine != null) {
             val nav = agent.navigation.goToGetBlockOutcome(target)
             if (nav.result == PathResult.CANCELLED && nav.cause?.kind == StopKind.HAZARD) {
@@ -85,7 +87,7 @@ object GoToBlockTool : TypedTool {
         val goal = agent.goalManager.getActiveGoal()
         val start = original?.blockPosition()
         val verifyFirst = onMainThread { agent.inventoryOps.privateSurvivalHelper() }
-        val nav = if (recovery) agent.navigation.goNearOutcome(target, 3, 120_000L)
+        val nav = if (recoveryReady != null) agent.navigation.finishApproach(target, 3, 120_000L, recoveryReady)
             else if (seen) agent.navigation.approachBlock(target, deferSuccess = verifyFirst)
             else agent.navigation.goNearOutcome(target, 1)
         val result = nav.result

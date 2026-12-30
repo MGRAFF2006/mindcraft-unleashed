@@ -145,9 +145,13 @@ class DeathWatcher(private val agent: Agent) {
         val local: Boolean, val goal: Goal?, val token: Any, val generation: Int,
     )
 
+    private fun pending(death: PendingDeath) = pendingRecovery(
+        death.token, request, death.generation, agent.brain.currentGeneration(), death.goal, agent.goalManager.getActiveGoal()
+    ) && !agent.llmPaused && !BrainEventBus.isPaused.get() && !client.isPaused && client.player?.isAlive == true
+
     private suspend fun handleDeath(death: PendingDeath) {
         try {
-            if (!death.local) agent.actionManager.interrupt()
+            if (!death.local && death.token === request) agent.actionManager.interrupt()
 
             val (parsed, key) = awaitCause(death.at)
             val players = client.level?.players()?.map { it.name.string }?.toSet().orEmpty()
@@ -201,13 +205,11 @@ class DeathWatcher(private val agent: Agent) {
             }
             if (death.local) {
                 onMainThread {
-                    if (death.token !== request || death.generation != agent.brain.currentGeneration() ||
-                        death.goal == null || agent.goalManager.getActiveGoal() !== death.goal ||
-                        agent.currentDirective != null || !agent.privateAssists() || agent.llmPaused ||
-                        BrainEventBus.isPaused.get() || client.isPaused || client.player?.isAlive != true) return@onMainThread
+                    if (!pending(death) || death.goal == null || agent.currentDirective != null || !agent.privateAssists())
+                        return@onMainThread
                     startPrivate(record, earlier, death, key)
                 }
-            } else applyRecoveryPolicy(record, earlier, death.recovering)
+            } else if (onMainThread { pending(death) }) applyRecoveryPolicy(record, earlier, death)
         } catch (e: Exception) {
             logger.warn("Respawn handling failed: ${e.message}")
         } finally {
@@ -253,21 +255,21 @@ class DeathWatcher(private val agent: Agent) {
         }
         val route = RecoveryTrip(agent, goal, record, decision.deadlineAt, risk)
         agent.brain.noteEvent("SYSTEM", "$died Checking equipment and safety before recovering the drops.")
-        agent.submitRoutine(TaskDirective("Recover lost items at $where", died)) { next ->
+        agent.submitRoutine(TaskDirective("Recover lost items at $where", died), valid = { pending(death) }) { next ->
             recovery = Recovery(record, next, decision.deadlineAt)
             trip = route
             route.bind(next)
         }
     }
 
-    private suspend fun applyRecoveryPolicy(record: DeathRecord, earlier: List<DeathRecord>, recovering: DeathRecord?) {
+    private suspend fun applyRecoveryPolicy(record: DeathRecord, earlier: List<DeathRecord>, death: PendingDeath) {
         val player = client.player ?: return
         val here = player.blockPosition()
         val respawnDim = WorldPos.normalizeDimension(client.level?.dimension()?.identifier()?.path)
         val respawnWorldPos = WorldPos(here.x, here.y, here.z, respawnDim)
         val brokenBedNote = missedBed(respawnWorldPos)
         val decision = RecoveryPolicy.decide(
-            record, earlier, recovering, System.currentTimeMillis(),
+            record, earlier, death.recovering, System.currentTimeMillis(),
             respawn = Triple(here.x, here.y, here.z),
             respawnDimension = respawnDim,
             isDay = RecoveryPolicy.isDay(agent.worldReader.getTimeOfDay()),
@@ -303,11 +305,11 @@ class DeathWatcher(private val agent: Agent) {
                     "them: $reason. $reactPrompt, then carry on with what you were " +
                     "doing, staying safe.")
             }
-            is RecoveryPolicy.Decision.Recover -> startRecovery(record, decision.deadlineAt, died, reactPrompt)
+            is RecoveryPolicy.Decision.Recover -> startRecovery(record, decision.deadlineAt, died, reactPrompt, death)
         }
     }
 
-    private suspend fun startRecovery(record: DeathRecord, deadlineAt: Long, died: String, reactPrompt: String) {
+    private suspend fun startRecovery(record: DeathRecord, deadlineAt: Long, died: String, reactPrompt: String, death: PendingDeath) {
         val where = "(${record.x}, ${record.y}, ${record.z})"
         val secondsLeft = (deadlineAt - System.currentTimeMillis()) / 1000
         val objective = "Recover the items you dropped when you died at $where"
@@ -320,14 +322,15 @@ class DeathWatcher(private val agent: Agent) {
             return
         }
         // Bind the normalized directive under the assignment lock. A retask can win before submission returns.
-        agent.submitRoutine(TaskDirective(objective, briefing)) { next ->
-            recovery = Recovery(record, next, deadlineAt)
-            null
+        onMainThread {
+            if (!pending(death)) return@onMainThread
+            agent.submitRoutine(TaskDirective(objective, briefing), valid = { pending(death) }) { next ->
+                recovery = Recovery(record, next, deadlineAt)
+                null
+            }
         }
         val assigned = recovery ?: return
         if (!assigned.owns(record, agent.currentDirective)) return
-        // cancel actions started after respawn, they belong to the replaced directive
-        agent.actionManager.interrupt()
         // A chat reaction on the same local model can stall the worker while drops despawn.
         if (agent.config.behavior.fastMacros && sharesRecoveryModel(agent.config, agent.llmConfig, agent.taskLlmConfig)) {
             val generation = agent.brain.currentGeneration()
@@ -437,6 +440,10 @@ class DeathWatcher(private val agent: Agent) {
 
         // Preserve the ordinary recovery path for goal-less tasks. A deliberate pause
         // is handled privately so the ordinary model-driven path cannot restart it.
+        internal fun pendingRecovery(
+            captured: Any, current: Any, generation: Int, now: Int, goal: Goal?, active: Goal?
+        ) = captured === current && generation == now && goal === active
+
         internal fun privateDeath(helper: Boolean, hasGoal: Boolean, paused: Boolean) =
             helper && (hasGoal || paused)
 

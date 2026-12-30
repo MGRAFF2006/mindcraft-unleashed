@@ -13,7 +13,6 @@ class RecoveryKitTest {
     private val armed = empty.copy(bag = mapOf("iron_axe" to 1), hand = "iron_axe")
 
     private fun equip(item: String, slot: String) = Call("equip", mapOf("item" to item, "slot" to slot))
-    private fun craft(item: String) = Call("craft", mapOf("item" to item, "count" to 1))
     private fun withdraw(item: String, count: Int) =
         Call("container", mapOf("action" to "withdraw", "item" to item, "count" to count))
 
@@ -57,23 +56,12 @@ class RecoveryKitTest {
         assertNull(RecoveryKit.next(carried.copy(hand = "stone_pickaxe"), false, true))
     }
 
-    @Test fun reserveMaterialsForTheWholeKitBeforeCrafting() {
-        val stock = mapOf("oak_planks" to 8, "iron_ingot" to 3, "cobbled_deepslate" to 2, "blackstone" to 1)
-        val short = empty.copy(bag = stock + ("iron_ingot" to 2))
-        assertTrue(RecoveryKit.next(short, combat = true, digging = true) is Blocked)
-        assertEquals(craft("stone_pickaxe"), RecoveryKit.next(empty.copy(bag = stock), true, true))
-        val pick = mapOf("stone_pickaxe" to 1, "stick" to 2, "oak_planks" to 6, "iron_ingot" to 3)
-        assertEquals(craft("iron_sword"), RecoveryKit.next(empty.copy(bag = pick), true, true))
-        val sword = mapOf("stone_pickaxe" to 1, "iron_sword" to 1, "stick" to 1, "oak_planks" to 6, "iron_ingot" to 1)
-        assertEquals(craft("shield"), RecoveryKit.next(empty.copy(bag = sword, hand = "iron_sword"), true, true))
-    }
-
-    @Test fun withdrawOnlyMissingIngredientsOfACompleteRecipe() {
-        val state = empty.copy(bag = mapOf("stick" to 1, "cobblestone" to 1), offhand = "shield",
-            supplies = mapOf("cobblestone" to 64))
-        assertEquals(withdraw("cobblestone", 1), RecoveryKit.next(state, true, false))
-        assertEquals(craft("stone_sword"), RecoveryKit.next(state.copy(bag = state.bag + ("cobblestone" to 2)), true, false))
-        assertTrue(RecoveryKit.next(state.copy(bag = emptyMap()), true, false) is Blocked)
+    @Test fun requestLocalPreparationInsteadOfStartingAnInterruptibleCraft() {
+        val stock = mapOf("oak_planks" to 8, "stick" to 4, "iron_ingot" to 6, "crafting_table" to 1)
+        for (state in listOf(empty.copy(bag = stock), empty.copy(supplies = stock))) {
+            val result = RecoveryKit.next(state, combat = true, digging = true) as Blocked
+            for (missing in listOf("sword", "shield", "pickaxe")) assertTrue(missing in result.reason)
+        }
     }
 
     @Test fun blockUnsafeSubstitutesAndKeepValuablesInStorage() {

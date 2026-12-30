@@ -46,6 +46,13 @@ class RecoveryTripTest {
         assertTrue(DeathWatcher.privateDeath(helper = true, hasGoal = true, paused = false))
     }
 
+    @Test fun stoppedOrSupersededRespawnCannotResumeEvenWithoutAGoal() {
+        val token = Any()
+        assertTrue(DeathWatcher.pendingRecovery(token, token, 3, 3, null, null))
+        assertFalse(DeathWatcher.pendingRecovery(token, Any(), 3, 3, null, null))
+        assertFalse(DeathWatcher.pendingRecovery(token, token, 3, 4, null, null))
+    }
+
     @Test fun noNakedReturnToTheDeepSuffocationSite() {
         val risk = ReturnRisk.assess(surface.copy(y = -41, cause = "suffocated in a wall"), spawn, "", false)
         assertTrue(risk.combat && risk.digging)
