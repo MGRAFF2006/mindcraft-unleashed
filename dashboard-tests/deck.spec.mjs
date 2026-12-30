@@ -791,13 +791,16 @@ test('a lost final delivery is shown as failed without becoming an active goal',
   await expect(work.getByText('Goal failed · Items lost on death')).toBeVisible();
   await expect(work.getByRole('heading', { name:'Obtain 3 diamonds' })).toBeVisible();
   await expect(work).not.toContainText('Current goal');
+  deck.status.objective = 'Get to safety';
+  await expect(work.getByRole('heading', { name:'Get to safety' })).toBeVisible({ timeout:8000 });
+  delete deck.status.objective;
   delete deck.status.failedDelivery;
   await expect(work).toHaveCount(0, { timeout:8000 });
 });
 
 test('after death the current goal shows held gear and keeps old acquisitions in history', async ({ page, deck }) => {
   const goal = {
-    id:'gear', status:'ACTIVE', description:'Enchant a full set of diamond gear',
+    id:'gear', status:'ACTIVE', description:'Obtain full enchanted diamond equipment in survival.',
     inventoryProgress:'1/9 held · 0/9 enchanted & ready',
     recentProgress:['obtain: obtain diamond_chestplate x1: SUCCESS. Inventory gains: 1 diamond_chestplate'],
     subGoals:[{ id:'chest', status:'COMPLETED', description:'Get a diamond chestplate' }],

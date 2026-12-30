@@ -19,7 +19,8 @@ object ObjectiveModule : HudModule {
         val queue = s.goals.filter {
             it !== active && (it.status == GoalStatus.ACTIVE || it.status == GoalStatus.PAUSED)
         }
-        if (active == null && directive == null && sg.isNullOrBlank() && queue.isEmpty()) return null
+        val failed = if (active == null && directive == null && sg.isNullOrBlank()) s.agent.goalManager.failedDelivery() else null
+        if (active == null && directive == null && sg.isNullOrBlank() && queue.isEmpty() && failed == null) return null
 
         return p.build(W, HudTheme.SYS) {
             section("Objective", HudTheme.SYS)
@@ -46,6 +47,8 @@ object ObjectiveModule : HudModule {
                 active.progressLog.lastOrNull()?.let { wrap("· $it", HudTheme.FG2, 1, indent = 8) }
             } else if (!sg.isNullOrBlank()) {
                 wrap(sg, HudTheme.FG0, 2)
+            } else if (failed != null) {
+                wrap("Lost on death · ${failed.description}", HudTheme.RED, 2)
             }
 
             if (queue.isNotEmpty()) {

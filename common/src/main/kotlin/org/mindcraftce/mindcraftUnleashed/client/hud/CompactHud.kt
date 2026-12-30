@@ -55,8 +55,8 @@ internal fun taskLabel(objective: String, paused: Boolean) =
 internal fun displayGoal(agent: Agent): String? =
     agent.goalManager.getActiveGoal()?.let { goal ->
         agent.inventoryProgress(goal.id)?.let { "$it · ${goal.description}" } ?: goal.description
-    } ?: agent.goalManager.failedDelivery()?.let { "Lost on death · ${it.description}" }
-        ?: agent.currentObjective ?: agent.selfPrompter.currentGoal
+    } ?: agent.currentObjective ?: agent.selfPrompter.currentGoal
+        ?: agent.goalManager.failedDelivery()?.let { "Lost on death · ${it.description}" }
 
 internal fun drawCompact(p: Painter, agent: Agent, margin: Int): Int {
     val maxWidth = minOf(200, p.ctx.guiWidth() / 2)

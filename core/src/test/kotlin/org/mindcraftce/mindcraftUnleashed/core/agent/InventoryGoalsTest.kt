@@ -11,7 +11,7 @@ class InventoryGoalsTest {
     private val sword = "minecraft:diamond_sword"
     private var bag = mapOf(diamond to 3, sword to 1)
     private var gear = EnchantedGear(emptyMap(), emptySet(), true)
-    private val items = InventoryGoals({ it == diamond || it == sword }, { bag[it] ?: 0 })
+    private val items = InventoryGoals({ it == diamond || it == sword || it == "minecraft:iron_ingot" || it == "minecraft:oak_log" }, { bag[it] ?: 0 })
     private val goals = GoalManager({ gear }, items)
 
     @Test fun onlyExplicitPossessionRequestsAreCounted() {
@@ -27,9 +27,9 @@ class InventoryGoalsTest {
         gear = gear.copy(carried = setOf(sword))
         val owned = setOf(sword, "minecraft:diamond_helmet", "other:diamond_axe", diamond)
         assertEquals("2/9 held · 1/9 enchanted & ready", goals.inventoryProgress(goal, owned))
-        assertTrue(goals.beginDeathCheck())
+        assertTrue(goals.beginDeathCheck(owned.associateWith { 1 }, gear))
         gear = gear.copy(carried = emptySet())
-        goals.afterDeath(owned)
+        goals.afterDeath(emptyMap())
         assertEquals("0/9 held · 0/9 enchanted & ready", goals.inventoryProgress(goal, emptySet()))
         assertFalse(goals.completeCurrentGoal())
         assertEquals(GoalStatus.ACTIVE, goal.status)
@@ -42,10 +42,10 @@ class InventoryGoalsTest {
         val location = goals.addSubGoal(parent.id, "Reach Y=10")!!
         assertTrue(goals.completeGoal(item.id))
         assertTrue(goals.completeGoal(location.id))
-        goals.beginDeathCheck()
+        goals.beginDeathCheck(bag, gear)
         assertFalse(goals.completeIfActive(parent.id, parent.id))
         bag = emptyMap()
-        goals.afterDeath(setOf(sword))
+        goals.afterDeath(bag)
         assertEquals(GoalStatus.COMPLETED, location.status)
         assertEquals(GoalStatus.FAILED, item.status)
         assertFalse(goals.completeCurrentGoal())
@@ -60,10 +60,11 @@ class InventoryGoalsTest {
 
     @Test fun latestCompletedDeliveryCanFailAndRecoverWithoutRestarting() {
         val delivery = goals.addGoal("Obtain 3 diamonds")
+        val child = goals.addSubGoal(delivery.id, "Get 3 diamonds")!!
         assertTrue(goals.completeCurrentGoal())
-        goals.beginDeathCheck()
+        goals.beginDeathCheck(bag, gear)
         bag = mapOf(diamond to 1)
-        goals.afterDeath(setOf(diamond))
+        goals.afterDeath(bag)
         assertEquals(GoalStatus.FAILED, delivery.status)
         assertEquals(delivery.id, goals.failedDelivery()?.id)
         assertNull(goals.getActiveGoal())
@@ -71,6 +72,7 @@ class InventoryGoalsTest {
         bag = mapOf(diamond to 3)
         assertTrue(goals.checkAutomaticGoals { true }.isEmpty())
         assertEquals(GoalStatus.COMPLETED, delivery.status)
+        assertEquals(GoalStatus.COMPLETED, child.status)
         assertNull(goals.getActiveGoal())
         assertNull(goals.failedDelivery())
     }
@@ -79,28 +81,73 @@ class InventoryGoalsTest {
         val root = goals.addGoal("Travel to camp")
         val step = goals.addSubGoal(root.id, "Obtain 3 diamonds")!!
         assertTrue(goals.completeGoal(step.id))
-        goals.beginDeathCheck()
-        goals.afterDeath(setOf(diamond))
+        goals.beginDeathCheck(bag, gear)
+        goals.afterDeath(bag)
         assertEquals(GoalStatus.COMPLETED, step.status)
         bag = emptyMap()
-        goals.beginDeathCheck()
-        goals.afterDeath(setOf(sword))
+        goals.beginDeathCheck(bag, gear)
+        goals.afterDeath(bag)
         assertEquals(GoalStatus.COMPLETED, step.status)
         assertTrue(goals.completeCurrentGoal())
     }
 
-    @Test fun delayedDeathCannotChangePausedOrReplacementGoals() {
+    @Test fun partialRemainderCannotUndoAnAlreadySpentOrStoredDelivery() {
+        val delivery = goals.addGoal("Obtain 3 diamonds")
+        assertTrue(goals.completeCurrentGoal())
+        bag = mapOf(diamond to 1)
+        goals.beginDeathCheck(bag, gear)
+        bag = emptyMap()
+        goals.afterDeath(bag)
+        assertEquals(GoalStatus.COMPLETED, delivery.status)
+    }
+
+    @Test fun losingASpareAfterStoringTheEnchantedSetDoesNotFailTheSet() {
+        val delivery = goals.addGoal("Obtain full enchanted diamond equipment")
+        gear = EnchantedGear(listOf("helmet", "boots", "chestplate", "leggings").associateWith { "minecraft:diamond_$it" },
+            setOf(sword, "minecraft:diamond_hoe", "minecraft:diamond_pickaxe", "minecraft:diamond_axe",
+                "minecraft:diamond_shovel"), true)
+        assertTrue(goals.completeCurrentGoal())
+        gear = EnchantedGear(emptyMap(), emptySet(), true)
+        goals.beginDeathCheck(mapOf(sword to 1), gear)
+        goals.afterDeath(emptyMap())
+        assertEquals(GoalStatus.COMPLETED, delivery.status)
+    }
+
+    @Test fun repeatDeathBeforeFirstRespawnSettlesRetainsTheOriginalInventory() {
+        val delivery = goals.addGoal("Obtain 3 diamonds")
+        assertTrue(goals.completeCurrentGoal())
+        goals.beginDeathCheck(bag, gear)
+        bag = emptyMap()
+        goals.beginDeathCheck(bag, gear)
+        goals.afterDeath(bag)
+        assertEquals(GoalStatus.FAILED, delivery.status)
+    }
+
+    @Test fun genericWoodAndSpentIngredientsDoNotBlockAnUnrelatedCompletedProject() {
+        assertNull(items.target("gather wood"))
+        assertNull(items.target("get logs"))
+        assertEquals(GoalTarget.InventoryItem("minecraft:iron_ingot", 3), items.target("get 3 iron ingots"))
+        val parent = goals.addGoal("Build a shelter")
+        goals.addSubGoal(parent.id, "Gather 64 diamonds")
+        bag = emptyMap()
+        assertTrue(goals.completeCurrentGoal())
+    }
+
+    @Test fun delayedLossPreservesPauseAndDoesNotTouchReplacementGoals() {
         val root = goals.addGoal("Prepare the kit")
         val step = goals.addSubGoal(root.id, "Collect 3 diamonds")!!
         assertTrue(goals.completeGoal(step.id))
-        goals.beginDeathCheck()
+        goals.beginDeathCheck(bag, gear)
         goals.pauseGoal(root.id)
         val next = goals.addGoal("Get a diamond sword")
         bag = emptyMap()
-        goals.afterDeath(setOf(sword, diamond))
+        goals.afterDeath(bag)
         assertEquals(GoalStatus.PAUSED, root.status)
-        assertEquals(GoalStatus.COMPLETED, step.status)
+        assertEquals(GoalStatus.FAILED, step.status)
         assertEquals(GoalStatus.ACTIVE, next.status)
+        assertFalse(goals.completeCurrentGoal())
+        goals.pauseGoal(next.id)
+        goals.resumeGoal(root.id)
         assertFalse(goals.completeCurrentGoal())
     }
 }

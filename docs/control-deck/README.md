@@ -34,6 +34,12 @@ For discussion, open the configured dashboard URL in a modern browser. All dashb
 2. **Review goal** opens an editable draft from your input or a reply. Include any constraints that matter. **Run goal** sends just that reviewed text to the coordinator. It pauses other active goals. Running the same goal again resumes its saved progress. The player's own speech follows its configuration.
 3. The dashboard shows the goal, current milestone and up to four recent progress notes, newest first. During a conversation, choose **Details** to expand the latest update. In helper mode a complex milestone can get a fresh advisory plan before the worker starts. The coordinator can also ask about a blocker with `planStep` or look up recipe chains with `planObtain`. In private survival with fast macros, the helper can consult `planStep` once per idle or end-of-task decision. Player requests can still explore multiple steps. Advice cannot call tools or change the assignment. The worker chooses its actions and checks results.
 
+### Reading goal progress
+
+For a full enchanted set, **held** counts distinct matching pieces in the inventory, including worn armor and the offhand. **Enchanted & ready** counts enchanted armor in the correct slots and enchanted tools in the inventory or offhand. Two helmets still count as one piece. Activity history keeps the earlier crafting and pickup records.
+
+In private singleplayer survival Helper mode the bot checks inventory again after respawn. If it lost a required item, the affected step fails until the player recovers or replaces it. The unfinished main goal stays active. The most recent completed item goal in this session can also fail without restarting the task. Items stored before death are outside the carried count. The check uses the observed loss, so it leaves past crafting and travel milestones alone.
+
 ### Recovering dropped items
 
 In private singleplayer survival, Helper mode can recover items without waiting for the model. This needs an active goal, auto-respawn, the coordinator and fast macros. For a safe return the player approaches the recorded site and checks for visible drops. A mob death or nighttime return requires a held stone-or-better sword or axe and either an equipped shield or eight armor points. Deep returns also require a stone-or-better pickaxe.

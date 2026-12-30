@@ -42,7 +42,7 @@ function progressNote(entry) {
 
 function Progress({ status, goal, compact }) {
   const [expanded, setExpanded] = useState(false)
-  const failed = !goal && !status.goal && status.failedDelivery
+  const failed = !goal && !status.goal && !status.objective && status.failedDelivery
   const title = goal?.description || status.goal || failed
   const inventory = goal?.inventoryProgress
   const milestones = goal?.subGoals || []

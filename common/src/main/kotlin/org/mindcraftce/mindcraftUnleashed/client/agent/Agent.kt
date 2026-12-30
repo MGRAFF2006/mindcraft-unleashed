@@ -214,6 +214,7 @@ class Agent(
     val actionManager = ActionManager(this)
     override val goalManager = GoalManager(botState::enchantedGear, InventoryGoals(
         known = { BuiltInRegistries.ITEM.containsKey(Identifier.parse(it)) },
+        enabled = inventoryOps::privateSurvivalHelper,
         count = { id -> client.player?.takeIf { it.isAlive }?.let { inventoryOps.countItem(Identifier.parse(id)) } },
     ))
 
@@ -224,7 +225,10 @@ class Agent(
     private fun refreshHoldings() {
         val goal = goalManager.getActiveGoal()
         val player = client.player
-        holdings = if (goal == null || player == null || !player.isAlive) null else {
+        holdings = if (goal == null || player == null) null
+        else if (goalManager.checkingInventory(goal)) goal.id to "Checking inventory after death…"
+        else if (!player.isAlive) null
+        else {
             val owned = player.inventory.nonEmptyStacks().mapTo(mutableSetOf()) { it.value.itemId.toString() }
             goalManager.inventoryProgress(goal, owned)?.let { goal.id to it }
         }
