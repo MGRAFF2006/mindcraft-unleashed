@@ -18,7 +18,7 @@ class RetreatSteeringTest {
         mobs: List<Threat> = listOf(Threat(-2.0, 0.0)),
         nearby: List<Threat> = emptyList(),
         cell: (BlockPos) -> Cell = ::flat,
-    ) = RetreatSteering.choose(0.5, 64.0, z, 0.3, mobs, nearby, cell)?.direction
+    ) = RetreatSteering.choose(0.5, 64.0, z, 0.3, mobs, nearby, cell = cell)?.direction
 
     @Test fun straightOnOpenGroundButTurnsBeforeTheDitchBeyondTheFirstBlock() {
         assertEquals(1.0 to 0.0, choose())
