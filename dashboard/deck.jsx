@@ -215,7 +215,7 @@ function App() {
       <div className="banner" role="alert">{error || statusError || 'Player is out of world.'}</div>}
     <div className="workspace">
       {covered && <button className="shade" aria-label="Dismiss panel" onClick={() => setView(null)}/>}
-      <main inert={covered ? '' : undefined}>
+      <main aria-hidden={covered} inert={covered ? '' : undefined}>
         {back && <div className="back column">
           <button onClick={main}><ArrowLeft size={15}/> Conversation</button>
           <h1>{plans.archived?.title || 'Activity'}</h1>

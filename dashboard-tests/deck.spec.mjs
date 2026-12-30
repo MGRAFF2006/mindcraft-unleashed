@@ -876,5 +876,5 @@ test('resuming a pending action uses only the reviewed request ID', async ({ pag
   const resumed = page.waitForRequest(request => request.url().includes('/api/brain/unpause'));
   await button(page, 'Resume').click();
   expect(new URL((await resumed).url()).searchParams.get('id')).toEqual('pending-call');
-  expect(deck.posts.map(p => p.path)).toEqual(['/api/brain/unpause']);
+  await expect.poll(() => deck.posts.map(p => p.path)).toEqual(['/api/brain/unpause']);
 });
