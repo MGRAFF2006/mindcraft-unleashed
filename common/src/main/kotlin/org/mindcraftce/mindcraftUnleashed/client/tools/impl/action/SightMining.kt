@@ -112,6 +112,10 @@ internal object SightMining {
         }
     }
 
+    // A slab or soul sand can share the feet cell. Check the full footprint, including edges.
+    internal fun supportsPlayer(pos: BlockPos, bounds: AABB): Boolean =
+        pos.y < bounds.minY && (bounds.intersects(AABB(pos)) || bounds.intersects(AABB(pos.above())))
+
     internal fun cropBlocker(age: Int, maxAge: Int): String? =
         if (age == maxAge) null else "Wait for the crop to mature or find a fully grown plant."
 
@@ -193,7 +197,7 @@ internal object SightMining {
         fun digBlocker(pos: BlockPos, target: Boolean): String? {
             if (!withinLeash(pos) || !agent.worldReader.canSee(pos))
                 return "Move closer to a clearly exposed face."
-            if (pos.y < player.blockPosition().y && player.boundingBox.intersects(AABB(pos.above())))
+            if (supportsPlayer(pos, player.boundingBox))
                 return "Step onto safe ground beside the block before mining it."
             val state = world.getBlockState(pos)
             val block = state.block

@@ -183,7 +183,7 @@ object MineTool : TypedTool {
             if (!agent.fairPlay && guard.tryInPlaceOnce(abort, player.blockPosition())) {
                 ReachableLog.harvest(agent, blockNames, count)?.let { return it }
             }
-            val reason = "Mining ${blockNames.joinToString("/")} already stalled here. ${abort.detail}"
+            val reason = "Mining ${blockNames.joinToString("/")} already stalled here. ${abort.forTools(agent.fairPlay).detail}"
             return ToolResult.blocked(reason, reason, ToolCodes.BLOCKED)
         }
         // Obtain also enters here. Do not start a Baritone mine, even as a fallback.

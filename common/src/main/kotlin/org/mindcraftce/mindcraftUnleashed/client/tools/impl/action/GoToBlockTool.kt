@@ -42,10 +42,9 @@ object GoToBlockTool : TypedTool {
         agent.client.player?.blockPosition()?.let { here ->
             agent.navigation.recentBlockHazardAbort(target, here)?.let { abort ->
                 val ago = ((System.currentTimeMillis() - abort.atMs) / 1000).coerceAtLeast(1)
-                val at = "(${abort.hazardPos.x}, ${abort.hazardPos.y}, ${abort.hazardPos.z})"
                 return ToolResult.failed(
                     "Refused goToBlock($x, $y, $z): pathing to this spot was aborted ${ago}s ago " +
-                        "(${abort.detail} at $at). Pick a different destination or move at least " +
+                        "(${abort.description(agent.fairPlay)}). Pick a different destination or move at least " +
                         "${HazardAbortGuard.DEFAULT_BLOCK_CLEARANCE} blocks around the hazard first.",
                     ToolCodes.REPEATED_FAILURE
                 )

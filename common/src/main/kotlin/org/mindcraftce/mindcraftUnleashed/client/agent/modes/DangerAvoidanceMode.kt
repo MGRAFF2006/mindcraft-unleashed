@@ -99,7 +99,8 @@ class DangerAvoidanceMode : Mode {
                 agent.navigation.stop(StopCause(
                     StopKind.HAZARD,
                     "hazard: lava near (${adjacentLava.x}, ${adjacentLava.y}, ${adjacentLava.z})",
-                    adjacentLava
+                    adjacentLava,
+                    lava = true
                 ))
                 BrainEventBus.emit("hazard", mapOf(
                     "kind" to "near lava",
@@ -151,7 +152,7 @@ class DangerAvoidanceMode : Mode {
                 else -> "on fire"
             }
             val at = "(${snap.hazardPos.x}, ${snap.hazardPos.y}, ${snap.hazardPos.z})"
-            agent.navigation.stop(StopCause(StopKind.HAZARD, "hazard: $kind at $at", snap.hazardPos))
+            agent.navigation.stop(StopCause(StopKind.HAZARD, "hazard: $kind at $at", snap.hazardPos, lava = snap.inLava))
             BrainEventBus.emit("hazard", mapOf(
                 "kind" to kind,
                 "x" to snap.pos.x.toString(),

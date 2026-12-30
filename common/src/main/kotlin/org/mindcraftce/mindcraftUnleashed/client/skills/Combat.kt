@@ -40,6 +40,14 @@ internal object CombatTactics {
         return fusing || (visible && (escaping || distance <= 5.5))
     }
 
+    // Check at execution time on the client thread. A throw without a target goes straight ahead.
+    fun <T : Any> trackedAction(target: T?, canTrack: (T) -> Boolean, action: () -> Unit): () -> Boolean = {
+        if (target != null && !canTrack(target)) false else {
+            action()
+            true
+        }
+    }
+
     enum class Stationary { STOP, WAIT, STRIKE }
 
     fun stationaryStep(reachDist: Double, maxReach: Double, hasLos: Boolean, attackScale: Float): Stationary = when {
@@ -154,6 +162,7 @@ class Combat(
     internal fun strike(entity: Entity): Boolean {
         val player = client.player ?: return false
         val interactionManager = client.gameMode ?: return false
+        if (!navigation.canTrack(entity)) return false
         val reach = player.entityInteractionRange().coerceAtMost(3.2)
         if (entity.boundingBox.distanceToSqr(player.eyePosition) > reach * reach || !player.hasLineOfSight(entity)) return false
         client.options.keyUse.isDown = false
@@ -532,6 +541,9 @@ class Combat(
         placed >= 2
     }
 
+    private suspend fun actOnTarget(target: Entity?, action: () -> Unit): Boolean =
+        onMainThread(CombatTactics.trackedAction(target, navigation.canTrack, action))
+
     suspend fun kite(entity: Entity, minRange: Int, maxRange: Int, durationMs: Long = 30_000): String = withCombatCleanup {
         val player = client.player ?: return@withCombatCleanup "Not connected"
         prepareToFight(entity)
@@ -552,7 +564,7 @@ class Combat(
                         cancelOwnedBaritone()
                         usedBaritone = false
                     }
-                    onMainThread {
+                    val acted = actOnTarget(entity) {
                         client.options.keyUse.isDown = false
                         if (snap.backClear) {
                             player.aimAt(aimPoint(entity))
@@ -564,6 +576,7 @@ class Combat(
                             runFrom(entity)
                         }
                     }
+                    if (!acted) return@withCombatCleanup LOST_SIGHT
                     delay(50)
                 }
                 snap.feetDist > maxD -> {
@@ -572,10 +585,11 @@ class Combat(
                             cancelOwnedBaritone()
                             usedBaritone = false
                         }
-                        onMainThread {
+                        val acted = actOnTarget(entity) {
                             client.options.keyUse.isDown = false
                             approachEntity(entity)
                         }
+                        if (!acted) return@withCombatCleanup LOST_SIGHT
                         delay(50)
                     } else {
                         baritoneApproach(entity, maxRange - 1)
@@ -588,7 +602,7 @@ class Combat(
                         cancelOwnedBaritone()
                         usedBaritone = false
                     }
-                    onMainThread {
+                    val acted = actOnTarget(entity) {
                         val im = client.gameMode
                         player.aimAt(aimPoint(entity))
                         if (im != null && snap.attackScale >= 1.0f && snap.reachDist <= snap.attackReach && snap.hasLos) {
@@ -600,6 +614,7 @@ class Combat(
                         }
                         strafeAround(entity)
                     }
+                    if (!acted) return@withCombatCleanup LOST_SIGHT
                     delay(50)
                 }
             }
@@ -645,10 +660,11 @@ class Combat(
     suspend fun throwAt(target: Entity?, durationMs: Long = 600): String {
         val player = client.player ?: return "Not connected"
         try {
-            onMainThread {
+            val thrown = actOnTarget(target) {
                 target?.let { player.aimAt(aimPoint(it)) }
                 client.options.keyUse.isDown = true
             }
+            if (!thrown) return LOST_SIGHT
             delay(durationMs)
         } finally {
             cleanup { onMainThread { client.options.keyUse.isDown = false } }

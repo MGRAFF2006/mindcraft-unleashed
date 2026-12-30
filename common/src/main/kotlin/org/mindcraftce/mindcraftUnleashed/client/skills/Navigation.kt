@@ -47,8 +47,16 @@ data class StopCause(
     val kind: StopKind,
     val detail: String,
     val pos: BlockPos? = null,
-    val atMs: Long = System.currentTimeMillis()
-)
+    val atMs: Long = System.currentTimeMillis(),
+    val lava: Boolean = false,
+) {
+    // Keep the anchor and climb information for avoidance, but never pass a hidden
+    // location to a tool through its text or blocker.
+    internal fun forTools(fairPlay: Boolean): StopCause =
+        if (fairPlay && kind == StopKind.HAZARD && pos != null) copy(detail = NEARBY_HAZARD) else this
+}
+
+private const val NEARBY_HAZARD = "nearby hazard"
 
 data class PathOutcome(
     val result: PathResult,
@@ -608,7 +616,7 @@ class Navigation @JvmOverloads constructor(
 
     fun stop(cause: StopCause? = null) {
         val effective = cause ?: StopCause(StopKind.STOPPED, "stopped")
-        activeDeferred?.complete(PathOutcome(PathResult.CANCELLED, effective))
+        activeDeferred?.complete(PathOutcome(PathResult.CANCELLED, effective.forTools(fairPlay())))
         activeCheck = null
         activeFailFast = null
         activeDeferred = null
@@ -889,16 +897,20 @@ class HazardAbortGuard(
         val targetY: Int,
         val direction: Int,
         val hazardPos: BlockPos,
-        val detail: String,
+        private val detail: String,
         val atMs: Long,
-    )
+    ) {
+        fun description(fairPlay: Boolean) = cooldownDescription(detail, hazardPos, fairPlay)
+    }
 
     data class BlockAbort(
         val target: BlockPos,
         val hazardPos: BlockPos,
-        val detail: String,
+        private val detail: String,
         val atMs: Long,
-    )
+    ) {
+        fun description(fairPlay: Boolean) = cooldownDescription(detail, hazardPos, fairPlay)
+    }
 
     private val yAborts = ArrayList<YAbort>()
     private var lastClimb: Pair<String, YAbort>? = null
@@ -1025,6 +1037,10 @@ class HazardAbortGuard(
     }
 
     companion object {
+        // Cooldowns survive a Fair play toggle, including details recorded in ordinary mode.
+        private fun cooldownDescription(detail: String, pos: BlockPos, fairPlay: Boolean) =
+            if (fairPlay) NEARBY_HAZARD else "$detail at (${pos.x}, ${pos.y}, ${pos.z})"
+
         const val DEFAULT_TTL_MS = 60_000L
         const val DEFAULT_Y_CLEARANCE = 12
         const val DEFAULT_BLOCK_CLEARANCE = 12

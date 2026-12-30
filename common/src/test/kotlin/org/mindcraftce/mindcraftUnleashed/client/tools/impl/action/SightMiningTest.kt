@@ -2,14 +2,43 @@ package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
 import net.minecraft.core.BlockPos
 import net.minecraft.core.Direction
+import net.minecraft.resources.Identifier
+import net.minecraft.world.phys.AABB
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.mindcraftce.mindcraftUnleashed.client.skills.RequiredDimension
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolCodes
 import org.mindcraftce.mindcraftUnleashed.core.tools.ToolStatus
 
 class SightMiningTest {
+    @Test
+    fun fullAndPartialSupportsAreProtectedAcrossTheEntireFootprint() {
+        val block = BlockPos(2, -59, 4)
+        for (height in listOf(0.5, 0.875, 1.0)) {
+            val feet = block.y + height
+            val bounds = AABB(2.6, feet, 4.2, 3.2, feet + 1.8, 4.8)
+            assertTrue(SightMining.supportsPlayer(block, bounds))
+            assertTrue(SightMining.supportsPlayer(block.east(), bounds))
+            assertFalse(SightMining.supportsPlayer(block.south(), bounds))
+            assertFalse(SightMining.supportsPlayer(block.above(), bounds))
+        }
+    }
+
+    @Test
+    fun cropPickupAndProgressCountOnlyProduceEvenWhenSeedsAlsoDrop() {
+        for ((crop, item) in listOf("minecraft:wheat" to "wheat", "beetroots" to "beetroot")) {
+            val targets = listOf(crop)
+            val produce = Identifier.parse(item)
+            val seeds = Identifier.parse("${item}_seeds")
+            assertEquals(setOf(produce), MiningOutcome.dropsOf(targets))
+            assertEquals(0, MiningOutcome.targetGain(targets, mapOf(seeds to 4)))
+            assertEquals(2, MiningOutcome.targetGain(targets, mapOf(seeds to 4, produce to 2)))
+        }
+    }
+
     @Test
     fun onlyARecognizedOreFamilySuggestsTunnelingAtDepth() {
         val surface = RequiredDimension.OVERWORLD
