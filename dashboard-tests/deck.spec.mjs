@@ -784,6 +784,54 @@ test('compatible server maps use the deck controls in an isolated frame with no 
   await expect(page.locator('iframe')).toHaveCount(0);
 });
 
+test('a lost final delivery is shown as failed without becoming an active goal', async ({ page, deck }) => {
+  deck.status.failedDelivery = 'Obtain 3 diamonds';
+  await page.reload();
+  const work = page.getByRole('region', { name:'Current work' });
+  await expect(work.getByText('Goal failed · Items lost on death')).toBeVisible();
+  await expect(work.getByRole('heading', { name:'Obtain 3 diamonds' })).toBeVisible();
+  await expect(work).not.toContainText('Current goal');
+  deck.status.objective = 'Get to safety';
+  await expect(work.getByRole('heading', { name:'Get to safety' })).toBeVisible({ timeout:8000 });
+  delete deck.status.objective;
+  delete deck.status.failedDelivery;
+  await expect(work).toHaveCount(0, { timeout:8000 });
+});
+
+test('after death the current goal shows held gear and keeps old acquisitions in history', async ({ page, deck }) => {
+  const goal = {
+    id:'gear', status:'ACTIVE', description:'Obtain full enchanted diamond equipment in survival.',
+    inventoryProgress:'1/9 held · 0/9 enchanted & ready',
+    recentProgress:['obtain: obtain diamond_chestplate x1: SUCCESS. Inventory gains: 1 diamond_chestplate'],
+    subGoals:[{ id:'chest', status:'COMPLETED', description:'Get a diamond chestplate' }],
+  };
+  deck.goals = [
+    { id:'ore', status:'PAUSED', description:'Mine diamonds', inventoryProgress:'1/3 diamonds held' },
+    goal,
+  ];
+  await page.reload();
+  const work = page.getByRole('region', { name:'Current work' });
+  await expect(work.getByText('1/9 held · 0/9 enchanted & ready')).toBeInViewport();
+  await expect(work).not.toContainText('1 / 1 done');
+  await textbox(page, 'Message').fill('What should we enchant first?');
+  await button(page, 'Discuss').click();
+  await expect(page.getByText(deck.reply)).toBeVisible();
+  await expect(work.getByText('1/9 held · 0/9 enchanted & ready')).toBeInViewport();
+
+  goal.inventoryProgress = '0/9 held · 0/9 enchanted & ready';
+  goal.subGoals[0].status = 'FAILED';
+  await expect(work.getByText(goal.inventoryProgress)).toBeInViewport({ timeout:8000 });
+  await expect(work).not.toContainText('1/9 held');
+  await expect(work).not.toContainText('Obtained');
+  await button(page, 'Details').click();
+  await expect(work.getByText(goal.inventoryProgress)).toBeInViewport();
+  await expect(work.getByRole('heading', { name:'Activity history' })).toBeVisible();
+  await expect(work.getByRole('listitem')).toHaveText('Obtained 1 diamond chestplate');
+  const player = page.getByRole('complementary', { name:'Player' });
+  await player.getByText('Tasks', { exact:true }).click();
+  await expect(player.getByText('Failed · Get a diamond chestplate')).toBeVisible();
+});
+
 test('the goal journal collapses during discussion without losing the latest result or a draft', async ({ page, deck }) => {
   await page.setViewportSize({ width: 360, height: 640 });
   const constraints = 'Keep the spare diamonds for repairs. '.repeat(5);
@@ -806,7 +854,7 @@ test('the goal journal collapses during discussion without losing the latest res
   await input.fill('Which piece next?');
   await input.press('Enter');
   await expect(page.getByText(deck.reply)).toBeVisible();
-  await expect(work.getByText('Obtained 1 diamond chestplate')).toBeInViewport();
+  await expect(work.getByText('Last activity · Obtained 1 diamond chestplate')).toBeInViewport();
   await expect(work.getByRole('list')).toHaveCount(0);
   await input.fill('Another question');
   await button(page, 'Details').click();

@@ -21,6 +21,7 @@ import org.mindcraftce.mindcraftUnleashed.client.skills.InventorySnapshot
 import org.mindcraftce.mindcraftUnleashed.client.world.idString
 import org.slf4j.LoggerFactory
 import org.mindcraftce.mindcraftUnleashed.core.agent.Goal
+import org.mindcraftce.mindcraftUnleashed.core.agent.EnchantedGear
 import org.mindcraftce.mindcraftUnleashed.core.agent.TaskDirective
 import org.mindcraftce.mindcraftUnleashed.core.agent.RecoveryPolicy
 import org.mindcraftce.mindcraftUnleashed.core.config.AgentMode
@@ -47,6 +48,8 @@ class DeathWatcher(private val agent: Agent) {
     // snapshot while alive, server clears the inventory before the client sees the death
     @Volatile private var aliveInventory: Map<String, Int> = emptyMap()
     private var snapshotTicks = 0
+    private var aliveGear: EnchantedGear? = null
+    private var settleTicks = 0
 
     // latest death broadcast, can come a bit before or after health hits 0
     @Volatile private var lastOwnDeath: Pair<Long, Cause>? = null
@@ -94,6 +97,11 @@ class DeathWatcher(private val agent: Agent) {
             return
         }
         val dead = player.isDeadOrDying || player.health <= 0f
+        val privateHelper = agent.inventoryOps.privateSurvivalHelper()
+        if (dead && !wasDead && privateHelper) {
+            val counts = aliveInventory.mapKeys { (id, _) -> if (':' in id) id else "minecraft:$id" }
+            if (agent.goalManager.beginDeathCheck(counts, aliveGear)) settleTicks = 30
+        }
         when {
             dead && !wasDead && !respawning -> {
                 wasDead = true
@@ -125,9 +133,14 @@ class DeathWatcher(private val agent: Agent) {
             !dead -> {
                 wasDead = false
                 activeTrip()?.tick()
-                if (++snapshotTicks >= 10) {
+                // Wait for respawn inventory packets, including when the player respawns manually.
+                if (privateHelper || ++snapshotTicks >= 10 || settleTicks > 0) {
                     snapshotTicks = 0
-                    aliveInventory = InventorySnapshot.take(player).mapKeys { idString(it.key) }
+                    val stacks = InventorySnapshot.take(player)
+                    aliveInventory = stacks.mapKeys { idString(it.key) }
+                    aliveGear = if (privateHelper) agent.botState.enchantedGear() else null
+                    if (settleTicks > 0 && --settleTicks == 0)
+                        agent.goalManager.afterDeath(stacks.mapKeys { it.key.toString() })
                 }
             }
         }
@@ -423,6 +436,9 @@ class DeathWatcher(private val agent: Agent) {
 
     fun reset() {
         revokePending()
+        settleTicks = 0
+        aliveGear = null
+        aliveInventory = emptyMap()
         trip = null
         lastOwnDeath = null
         recovery = null

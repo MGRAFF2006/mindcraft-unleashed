@@ -119,7 +119,9 @@ function Tasks({ status, goals, error }) {
     {active.map(goal => <div key={goal.id}>
       <div className="task">{goal.status === 'PAUSED' && 'Paused · '}{goal.description}</div>
       {goal.subGoals?.map(sub => <div key={sub.id} className="task sub">
-        {sub.status === 'COMPLETED' ? <Check size={14}/> : <Circle size={12}/>}{sub.description}
+        {sub.status === 'FAILED' ? <X className="failed" size={14}/> :
+          sub.status === 'COMPLETED' ? <Check size={14}/> : <Circle size={12}/>}
+        {sub.status === 'FAILED' && 'Failed · '}{sub.description}
       </div>)}
     </div>)}
     {error ? <p>Goals unavailable</p> : !tasks.length && !active.length && <p>No active tasks</p>}

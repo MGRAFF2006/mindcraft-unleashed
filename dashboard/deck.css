@@ -141,7 +141,7 @@ pre { margin: 5px 0; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12
 .progress-heading [aria-expanded=true] svg { transform: rotate(180deg) }
 .progress h1 { flex: none; font-size: clamp(21px, 2vw, 29px); line-height: 1.32; font-weight: 580; letter-spacing: -.035em; margin: 10px 0; white-space: pre-line }
 .progress p { flex: none; margin: 2px 0; color: var(--muted); white-space: pre-line }
-.progress .objective { color: var(--accent) }
+.progress .objective, .progress .inventory-progress { color: var(--accent) }
 .progress .truncate { white-space: nowrap }
 .progress p.truncate { font-size: 13px }
 .progress.condensed { padding: 12px 0; max-height: 32dvh; border-bottom: 1px solid var(--border) }
@@ -193,6 +193,7 @@ pre { margin: 5px 0; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12
 .task, .item { font-size: 13px; color: var(--muted); padding: 4px 0 }
 .task { align-items: baseline }
 .task svg { color: var(--accent) }
+.task svg.failed { color: var(--danger) }
 .sub { margin-left: 18px }
 .inventory { margin: 0; padding: 0 }
 .item { gap: 11px; padding-block: 4px }

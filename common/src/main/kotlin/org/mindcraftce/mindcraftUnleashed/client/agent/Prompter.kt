@@ -93,6 +93,7 @@ class Prompter(private val agent: Agent) {
         val goal = agent.goalManager.getActiveGoal() ?: return "none (just complete the assigned task)"
         val sub = goal.subGoals.firstOrNull { it.status == GoalStatus.ACTIVE }
         return goal.description +
+            (agent.inventoryProgress(goal.id)?.let { " (currently $it)" } ?: "") +
             (sub?.let { " -> current sub-goal: ${it.description}" } ?: "") +
             " (your assigned task is one step of this; the Brain owns the larger plan)"
     }
