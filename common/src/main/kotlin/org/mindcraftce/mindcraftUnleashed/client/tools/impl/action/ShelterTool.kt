@@ -2,6 +2,7 @@ package org.mindcraftce.mindcraftUnleashed.client.tools.impl.action
 
 import kotlinx.coroutines.delay
 import net.minecraft.core.BlockPos
+import net.minecraft.resources.Identifier
 import net.minecraft.world.Difficulty
 import net.minecraft.world.entity.EntityType
 import net.minecraft.world.entity.monster.Monster
@@ -161,9 +162,19 @@ object ShelterTool : Tool {
 
     internal fun expendable(path: String) = path in filler || path.endsWith("_planks")
 
-    private fun blocks(agent: Agent, quick: Boolean) = agent.building.shelterBlocks().filter { (id, _) ->
-        !quick || (id.namespace == "minecraft" && expendable(id.path))
+    internal fun selectable(slot: Int, id: Identifier) =
+        slot in 0..35 && id.namespace == "minecraft" && expendable(id.path)
+
+    private fun blocks(agent: Agent, quick: Boolean): List<Pair<Identifier, Int>> {
+        if (!quick) return agent.building.shelterBlocks()
+        val inv = agent.client.player?.inventory ?: return emptyList()
+        return inv.nonEmptyStacks().mapNotNull { (slot, stack) ->
+            val id = stack.itemId
+            if (selectable(slot, id)) id to stack.count else null
+        }.sortedBy { it.first.path.endsWith("_planks") }
     }
+
+    internal fun quickStock(agent: Agent) = blocks(agent, true).sumOf { it.second }
 
     private fun classify(agent: Agent, pos: BlockPos, quick: Boolean): Cell {
         val world = agent.client.level ?: return Cell.OTHER
@@ -189,16 +200,16 @@ object ShelterTool : Tool {
         val world = agent.client.level ?: return null
         val cfg = agent.config.behavior
         if (!cfg.baritoneAllowPlace) return null
-        val stock = blocks(agent, true).sumOf { it.second }
+        val stock = quickStock(agent)
         val dig = cfg.baritoneAllowBreak && !agent.fairPlay
         return ShelterPlanner.quick(player.blockPosition(), { classify(agent, it, true) }, stock,
-            canCollect = player.inventory.freeSlot >= 0, minY = world.minY, dig = dig)
+            freeSlots = (0..35).count { player.inventory.getItem(it).isEmpty }, minY = world.minY, dig = dig)
     }
 
     private suspend fun build(agent: Agent, quick: QuickBuild?): String {
         val player = agent.client.player ?: return "Shelter failed: not connected"
         val world = agent.client.level ?: return "Shelter failed: not connected"
-        val carried = blocks(agent, quick != null).sumOf { it.second }
+        val carried = if (quick == null) agent.building.shelterBlocks().sumOf { it.second } else 0
         fun classify(pos: BlockPos) = classify(agent, pos, false)
         fun drops(pos: BlockPos): Boolean {
             val st = world.getBlockState(pos)
@@ -258,7 +269,7 @@ object ShelterTool : Tool {
         if (plan.stand != feet && (quick == null || plan.kind == "hillside")) stepInto(agent, plan.stand, plan.seal, quick)
         if (player.blockPosition() != plan.stand) return Pocket(false, "could not get into the pocket")
         if (quick != null) awaitUntil(850, 50) {
-            onMainThread { !quick.ready() || blocks(agent, true).sumOf { it.second } >= plan.seal.size }
+            onMainThread { !quick.ready() || quickStock(agent) >= plan.seal.size }
         }
         val placed = placeAll(agent, plan.seal, quick)
             ?: return Pocket(true, "Shelter failed: could not seal the ${plan.kind} pocket (no block placed)")

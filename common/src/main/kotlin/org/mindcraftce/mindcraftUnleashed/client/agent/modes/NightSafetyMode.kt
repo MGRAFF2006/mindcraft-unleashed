@@ -245,7 +245,7 @@ class NightSafetyMode : Mode {
                 idle = !agent.actionManager.isBusy && agent.actionManager.currentAction == null)) return null
         val day = Math.floorDiv(ctx.timeOfDay, 24_000L)
         val previous = lastCover?.takeIf { it.player === player && it.day == day }
-        val stock = agent.building.shelterBlocks().sumOf { it.second }
+        val stock = ShelterTool.quickStock(agent)
         if (!NightCover.canRetry(previous?.at, here, previous?.stock ?: 0, stock)) return null
         val plan = ShelterTool.quickPlan(agent) ?: return null
         // Let ordinary dusk handling use a bed or an established shelter first.

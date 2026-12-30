@@ -1,6 +1,7 @@
 package org.mindcraftce.mindcraftUnleashed.client.skills
 
 import net.minecraft.core.BlockPos
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
@@ -94,10 +95,11 @@ internal object RetreatSteering {
                 val next = clear + STEP
                 val nx = x + dx * next
                 val nz = z + dz * next
+                // Touching a wall is not an overlap. The upper faces are exclusive.
                 val x0 = floor(minOf(x + dx * clear, nx) - halfWidth).toInt()
-                val x1 = floor(maxOf(x + dx * clear, nx) + halfWidth).toInt()
+                val x1 = ceil(maxOf(x + dx * clear, nx) + halfWidth).toInt() - 1
                 val z0 = floor(minOf(z + dz * clear, nz) - halfWidth).toInt()
-                val z1 = floor(maxOf(z + dz * clear, nz) + halfWidth).toInt()
+                val z1 = ceil(maxOf(z + dz * clear, nz) + halfWidth).toInt() - 1
                 var support = Double.NEGATIVE_INFINITY
                 for (bx in x0..x1) for (bz in z0..z1) {
                     val ground = column(BlockPos(bx, baseY, bz))

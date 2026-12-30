@@ -35,6 +35,21 @@ class RetreatSteeringTest {
         assertTrue(turn.first >= 0 && turn.first < 0.3)
     }
 
+    @Test fun canPeelAwayFromExactWallContactOnEitherAxis() {
+        val half = 0.3f.toDouble()
+        for (alongX in listOf(true, false)) for (wall in listOf(-3, 1)) {
+            val edge = wall - half
+            val threat = if (alongX) Threat(2.0, 0.0) else Threat(0.0, 2.0)
+            val exit = requireNotNull(RetreatSteering.choose(
+                if (alongX) edge else 0.5, 64.0, if (alongX) 0.5 else edge, half, listOf(threat)
+            ) { pos ->
+                val axis = if (alongX) pos.x else pos.z
+                if (axis == wall && pos.y in 64..65) Cell.SUPPORT else flat(pos)
+            })
+            assertEquals(-1.0, if (alongX) exit.direction.first else exit.direction.second, 1e-6)
+        }
+    }
+
     @Test fun shoulderClearanceIncludesTheOtherSideOfANegativeBlockBoundary() {
         val turn = requireNotNull(choose(z = 0.15) { pos ->
             if (pos.x == 2 && pos.z == -1 && pos.y == 65) Cell.SUPPORT else flat(pos)

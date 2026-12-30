@@ -70,7 +70,7 @@ internal object ShelterPlanner {
     /** A quick shelter needs a real face to place its roof against. Limit the
      * emergency dig to two soft blocks, leaving only one step before it can be sealed. */
     fun quick(
-        feet: BlockPos, cell: (BlockPos) -> Cell, stock: Int, canCollect: Boolean, minY: Int, dig: Boolean,
+        feet: BlockPos, cell: (BlockPos) -> Cell, stock: Int, freeSlots: Int, minY: Int, dig: Boolean,
     ): Plan? {
         fun cap(at: BlockPos, available: Int, placed: List<BlockPos> = emptyList()): List<BlockPos>? {
             if (cell(at) != Cell.AIR || available < 1) return null
@@ -80,14 +80,17 @@ internal object ShelterPlanner {
             val support = sides.firstOrNull { cell(it) == Cell.AIR && (it.below() in placed || wall(cell(it.below()))) } ?: return null
             return listOf(support, at)
         }
-        val plan = plan(feet, cell, stock, { canCollect }, minY, allowDig = dig)
+        // Each soil drop might be a different item. Reserve one free slot per needed drop.
+        val budget = stock + freeSlots.coerceIn(0, 2)
+        val plan = plan(feet, cell, if (dig) budget else stock, minY = minY, allowDig = dig)
+        if (plan == Plan.Enclosed) return null
         if (plan is Plan.Pocket && plan.kind == "hillside" &&
             cell(feet) == Cell.AIR && cell(feet.above()) == Cell.AIR) return plan
         val stand = feet.below(2)
         val soil = listOf(feet.below(), stand)
         if (dig && stand.y > minY && wall(cell(stand.below())) &&
             soil.all { pos -> cell(pos) == Cell.SOLID && SIDES.all { wall(cell(pos.relative(it))) } }) {
-            val seal = cap(feet, stock + if (canCollect) 2 else 0)
+            val seal = cap(feet, budget)
             if (seal != null) return Plan.Pocket("shallow", soil, stand, seal)
         }
         val walls = wallCells(feet, cell) ?: return null
